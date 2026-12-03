@@ -48,7 +48,7 @@ function Icon({ name }: { name: IconName }) {
   }
 }
 
-interface NavItem { href: string; label: string; icon: IconName; exact?: boolean; badge?: number }
+interface NavItem { href: string; label: string; icon: IconName; exact?: boolean; badge?: number; also?: string[] }
 
 export default function AdminRail() {
   const pathname = usePathname() || "";
@@ -71,33 +71,26 @@ export default function AdminRail() {
     // this the badges keep their first-load counts after work is cleared.
   }, [pathname]);
 
-  const isActive = (href: string, exact?: boolean) =>
-    exact ? pathname === href : pathname === href || pathname.startsWith(href + "/");
+  const under = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const isActive = (href: string, exact?: boolean, also?: string[]) =>
+    (exact ? pathname === href : under(href)) || (also ?? []).some(under);
 
+  // Six entries, one per job (2026-12 restructure). Pages that used to have their
+  // own entry now live under one: Approvals + Inbox → Home's To do list, the import
+  // pages → Add projects tabs, Uploads → Semester close-out, Admins → Settings tab.
+  // `also` keeps the entry lit on those sub-pages.
+  const todoCount = approvalCount + inboxCount;
   const groups: { title: string; items: NavItem[] }[] = [
-    { title: "Catalog", items: [
-      { href: "/admin", label: "Command center", icon: "command", exact: true },
+    { title: "Work", items: [
+      { href: "/admin", label: "Home", icon: "command", exact: true, badge: todoCount, also: ["/admin/approvals", "/admin/suggestions"] },
       { href: "/admin/projects", label: "Projects", icon: "projects" },
       { href: "/admin/people", label: "People", icon: "people" },
+      { href: "/admin/import/pd", label: "Add projects", icon: "import", also: ["/admin/import", "/admin/new", "/admin/inbox"] },
+      { href: "/admin/closeout", label: "Semester close-out", icon: "approvals", also: ["/admin/uploads", "/admin/bulk-uploads"] },
     ]},
-    { title: "Pipeline", items: [
-      { href: "/admin/approvals", label: "Approvals", icon: "approvals", badge: approvalCount },
-      { href: "/admin/inbox", label: "Import inbox", icon: "inbox", badge: inboxCount },
-      { href: "/admin/import/pd", label: "Import PDs", icon: "import" },
-      { href: "/admin/import", label: "Import CSV", icon: "import", exact: true },
-      // Suggestions are rows in the Approvals queue now, and Bulk uploads is a tab
-      // of Uploads — both were separate entries pointing at work that already had
-      // a home, which is how this rail reached eleven items.
-      { href: "/admin/uploads", label: "Uploads", icon: "media" },
-    ]},
-    // Admins is for everyone: any admin may add a scoped admin to their own team
-    // (canAddAdmin). Settings is hidden rather than disabled for non-supers — it's
-    // super-only at the API, so it would be a dead end.
+    // Settings is for every admin now: non-supers see only its Admins tab.
     { title: "Admin", items: [
-      { href: "/admin/users", label: "Admins", icon: "admins" as IconName },
-      ...(actor?.isSuper
-        ? [{ href: "/admin/settings", label: "Settings", icon: "settings" as IconName }]
-        : []),
+      { href: "/admin/settings", label: "Settings", icon: "settings", also: ["/admin/users"] },
     ]},
   ];
 
@@ -119,7 +112,7 @@ export default function AdminRail() {
           <div key={g.title}>
             <div className="rail-grp">{g.title}</div>
             {g.items.map((it) => (
-              <Link key={it.href} href={it.href} className={`rail-link${isActive(it.href, it.exact) ? " on" : ""}`}>
+              <Link key={it.href} href={it.href} className={`rail-link${isActive(it.href, it.exact, it.also) ? " on" : ""}`}>
                 <Icon name={it.icon} />
                 <span>{it.label}</span>
                 {it.badge != null && it.badge > 0 && <span className="rail-badge">{it.badge}</span>}
