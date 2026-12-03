@@ -3059,7 +3059,9 @@ export async function approveCloseout(
     await client.query(
       `UPDATE projects
           SET blurb = $2, tech = $3, topics = $4, repo_url = $5, prod_url = $6,
-              images = $7, status = 'complete'
+              images = $7, status = 'complete',
+              -- A lead-approved description must not be overwritten by the next PD sync.
+              blurb_locked = true
         WHERE id = $1`,
       [projectId, v.blurb, v.tech, v.topics, v.repoUrl || null, v.prodUrl || null, keys]
     );

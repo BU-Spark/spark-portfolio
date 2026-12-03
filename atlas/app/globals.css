@@ -755,7 +755,7 @@ details[open] > summary .section__caret { transform: rotate(90deg); }
 .co-topic { font-family: var(--body); font-size: 13px; border-radius: 999px; padding: 6px 12px; cursor: pointer; border: 1px solid var(--field); background: #fff; color: var(--sec); transition: border-color .15s, background .15s; }
 .co-topic[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 12%, #fff); color: color-mix(in oklab, var(--accent) 72%, #000); }
 .co-team { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.co-team th { text-align: left; padding: 0 8px 6px 0; }
+.co-team th { display: table-cell; text-align: left; padding: 0 8px 6px 0; } /* .lab sets display:block */
 .co-team td { padding: 0 8px 8px 0; vertical-align: top; }
 .co-team th.x, .co-team td.x { width: 30px; padding-right: 0; }
 .co-team td.x { padding-top: 8px; }
