@@ -312,7 +312,7 @@ const LOGISTICS: RegExp[] = [
   /\bto be provided by\b/i,
 ];
 const BLURB_TEMPLATE = /\b(?:insert|briefly describe|describe the project|provide a (?:brief )?(?:summary|description))\b|lorem ipsum/i;
-const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.]+/;
+export const EMAIL_RE = /[\w.+-]+@[\w-]+\.[\w.]+/;
 const PM_ROLE = /^(?:pm|project manager)$/i;
 const TPM_ROLE = /^(?:tpm|technical project manager)$/i;
 
@@ -667,8 +667,8 @@ export function checkPd(
 // Findings that mean a value must not be written by the automatic sync: each is
 // wrong on any page, not a style note. "Talks to students" is left out on purpose —
 // on current PDs it fires on fine third-person text ("Students will build…").
-const HOLD_BLURB = new Set(["blurb.email", "blurb.logistics", "blurb.template", "blurb.duplicated"]);
-const HOLD_TECH = new Set(["tech.contacts_bleed"]);
+export const HOLD_BLURB = new Set(["blurb.email", "blurb.logistics", "blurb.template", "blurb.duplicated"]);
+export const HOLD_TECH = new Set(["tech.contacts_bleed"]);
 
 /**
  * Why the sync should NOT write this description / tech note, as messages
