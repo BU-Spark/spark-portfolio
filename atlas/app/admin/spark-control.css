@@ -50,7 +50,7 @@
 .spark-control .rail-nav::-webkit-scrollbar{width:0;}
 .spark-control .rail-grp{font-family:var(--mono); font-size:9px; letter-spacing:.2em; text-transform:uppercase; color:var(--rail-txt-dim);
   padding:16px 12px 9px;}
-.spark-control .rail-link{display:flex; align-items:center; gap:12px; padding:9px 12px; border-radius:10px; color:var(--rail-txt);
+.spark-control .rail-link{text-decoration:none; display:flex; align-items:center; gap:12px; padding:9px 12px; border-radius:10px; color:var(--rail-txt);
   font-size:13.5px; font-weight:500; position:relative; transition:background .15s,color .15s; margin-bottom:2px; cursor:pointer;}
 .spark-control .rail-link svg{width:17px; height:17px; flex-shrink:0; opacity:.85;}
 .spark-control .rail-link:hover{background:rgba(255,255,255,.05); color:#e8efec;}
@@ -172,3 +172,6 @@
   .spark-control .rail-brand .wm,.spark-control .rail-brand .sub,.spark-control .rail-grp,.spark-control .rail-link span,.spark-control .rail-foot .who{display:none;}
   .spark-control .rail-link{justify-content:center;} .spark-control .rail-foot{justify-content:center;}
   .spark-control .rail-badge{position:absolute; top:4px; right:4px; padding:0 5px; min-width:0;} }
+
+/* Links styled as buttons never carry the browser underline. */
+.spark-control a.btn, .spark-control a.btn-sm, .spark-control a.tab{text-decoration:none;}
