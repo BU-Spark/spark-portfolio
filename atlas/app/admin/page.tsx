@@ -260,7 +260,7 @@ export default function AdminDashboardPage() {
             return (
               <Link
                 key={p.id}
-                href={`/admin/edit/${p.id}`}
+                href={`/admin/projects/${p.id}`}
                 onMouseEnter={() => setHoveredRow(p.id)}
                 onMouseLeave={() => setHoveredRow((cur) => (cur === p.id ? null : cur))}
                 onFocus={() => setFocusedRow(p.id)}

@@ -1209,14 +1209,14 @@ export default function ManageProjectsPage() {
                       {busy === p.id ? "…" : "Mark ready"}
                     </button>
                     {mine(p) ? (
-                      <Link href={`/admin/edit/${p.id}`} className="editlink" style={{ fontSize: 11 }}>
+                      <Link href={`/admin/projects/${p.id}`} className="editlink" style={{ fontSize: 11 }}>
                         Edit
                       </Link>
                     ) : (
                       // Still linked, because the edit page renders read-only for
                       // another team's project — useful for looking, not changing.
                       <Link
-                        href={`/admin/edit/${p.id}`}
+                        href={`/admin/projects/${p.id}`}
                         className="editlink"
                         title={lockedTitle(p)}
                         style={{ fontSize: 11, opacity: 0.55 }}
@@ -1224,15 +1224,6 @@ export default function ManageProjectsPage() {
                         View only
                       </Link>
                     )}
-                    <Link
-                      href={`/admin/projects/${p.id}`}
-                      className="editlink"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ fontSize: 11, color: "var(--sec)" }}
-                    >
-                      View ↗
-                    </Link>
                   </div>
                 ))}
               </div>
@@ -1317,17 +1308,8 @@ export default function ManageProjectsPage() {
                             </span>
                           ))}
                         </div>
-                        <Link href={`/admin/edit/${p.id}`} className="editlink" style={{ fontSize: 11 }}>
+                        <Link href={`/admin/projects/${p.id}`} className="editlink" style={{ fontSize: 11 }}>
                           Edit
-                        </Link>
-                        <Link
-                          href={`/admin/projects/${p.id}`}
-                          className="editlink"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ fontSize: 11, color: "var(--sec)" }}
-                        >
-                          View ↗
                         </Link>
                       </div>
                     );
@@ -1564,9 +1546,9 @@ export default function ManageProjectsPage() {
                       <span style={{ fontSize: 16, lineHeight: 1 }}>{p.featured ? "★" : "☆"}</span>
                     </button>
                     <Link
-                      href={`/admin/edit/${p.id}`}
+                      href={`/admin/projects/${p.id}`}
                       className="rec-tool edit"
-                      title="Open the full edit form"
+                      title="Open the project page"
                     >
                       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.1} strokeLinecap="round" strokeLinejoin="round">
                         <path d="M12 20h9" />

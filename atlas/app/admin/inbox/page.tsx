@@ -252,7 +252,7 @@ export default function ImportInboxPage() {
       // (it's bare and needs filling/publishing). Other actions just refresh.
       if (action === "create" && d.projectId) {
         notify("ok", `Created draft ${d.projectId} — opening…`);
-        router.push(`/admin/edit/${d.projectId}`);
+        router.push(`/admin/projects/${d.projectId}`);
         return;
       }
       notify(
@@ -890,7 +890,7 @@ export default function ImportInboxPage() {
                       <CopyButton value={a.nameKey} title="Copy name key" />
                       <span style={{ color: "var(--ink-4)" }}>→</span>
                       <Link
-                        href={`/admin/edit/${a.projectId}`}
+                        href={`/admin/projects/${a.projectId}`}
                         style={{ color: "var(--ink)", fontWeight: 600 }}
                       >
                         {a.projectId}

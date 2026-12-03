@@ -134,7 +134,7 @@ function SuggestionsInner() {
             return (
               <div key={s.id} className="card" style={{ padding: 20, marginBottom: 16 }}>
                 <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
-                  <Link href={`/admin/edit/${s.projectId}`} style={{ fontWeight: 700, fontSize: 16 }}>
+                  <Link href={`/admin/projects/${s.projectId}`} style={{ fontWeight: 700, fontSize: 16 }}>
                     {s.projectTitle || s.projectId}
                   </Link>
                   <span style={{ fontSize: 12.5, color: "var(--ink-4)" }}>
