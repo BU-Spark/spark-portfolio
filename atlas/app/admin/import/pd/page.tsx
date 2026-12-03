@@ -35,19 +35,53 @@ interface Result {
   projectId?: string;
 }
 
-const VERDICT: Record<PdVerdict, { icon: string; label: string; color: string }> = {
-  ok: { icon: "✅", label: "Compatible", color: ACCENT },
-  warn: { icon: "⚠️", label: "Imports, but the PD should be fixed", color: "#b7791f" },
-  fix: { icon: "⛔", label: "Fix the PD first", color: "#c53030" },
+// Verdict and severity tokens, from the design system's badge palette.
+const DANGER = { color: "var(--danger)", background: "#fbeceb", border: "1px solid #f1cfcc" };
+const VERDICT: Record<PdVerdict, { label: string; cls: string; edge: string; style?: React.CSSProperties }> = {
+  ok: { label: "Compatible", cls: "badge badge-ok", edge: "var(--ok-ink)" },
+  warn: { label: "Needs fixes", cls: "badge badge-warn", edge: "#e0b44a" },
+  fix: { label: "Blocked", cls: "badge", edge: "var(--danger)", style: DANGER },
 };
-const SEV_ICON = { blocker: "⛔", warning: "⚠️", info: "ℹ️" } as const;
+const SEV: Record<PdFinding["severity"], { label: string; color: string }> = {
+  blocker: { label: "Blocker", color: "var(--danger)" },
+  warning: { label: "Fix", color: "var(--amber-ink)" },
+  info: { label: "Note", color: "var(--faint)" },
+};
 const ROLE_LABEL: Record<string, string> = {
   sparkProgramLead: "Program Lead", pm: "PM", tpm: "TPM",
   seniorAdvisor: "Senior Advisor", techAdvisor: "Tech Advisor", eir: "EIR",
 };
 
 const label: React.CSSProperties = {
-  fontFamily: "var(--mono)", fontSize: 11, color: "var(--faint)", textTransform: "uppercase",
+  fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: "0.12em", color: "var(--muted)", textTransform: "uppercase",
+};
+const summaryStyle: React.CSSProperties = {
+  cursor: "pointer", fontFamily: "var(--mono)", fontSize: 11, letterSpacing: "0.1em",
+  textTransform: "uppercase", color: "var(--sec)", padding: "10px 0", listStyle: "revert",
+};
+
+// Change rows: readable labels instead of the importer's field paths.
+const FIELD_LABEL: Record<string, string> = {
+  blurb: "Description", blurbTerm: "Description term", partner: "Partner", techNote: "Tech note",
+  tech: "Tech tags", repoUrl: "Repository", driveUrl: "Drive folder", pdUrl: "PD link",
+  pm: "PM", tpm: "TPM", eir: "EIR", seniorAdvisor: "Senior advisor", techAdvisor: "Tech advisor",
+  sparkProgramLead: "Program lead", course: "Course", discipline: "Discipline",
+};
+function prettyField(field: string): string {
+  const m = field.match(/^runs\[(.+?)\](?:\.(\w+))?$/);
+  if (m) return m[2] ? `${m[1]} · ${FIELD_LABEL[m[2]] ?? m[2]}` : `${m[1]} run`;
+  return FIELD_LABEL[field] ?? field;
+}
+function prettyValue(v: string): string {
+  const t = (v || "").replace(/\s+/g, " ").trim();
+  if (!t) return "";
+  if (/^https?:\/\/docs\.google\.com\/document\//.test(t)) return "Google Doc";
+  if (/^https?:\/\/drive\.google\.com\//.test(t)) return "Drive folder";
+  if (/^https?:\/\/github\.com\//.test(t)) return t.replace(/^https?:\/\/github\.com\//, "github.com/");
+  return t;
+}
+const clamp2: React.CSSProperties = {
+  display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
 };
 
 function matchText(r: Result): string {
@@ -71,6 +105,8 @@ export default function ImportPdPage() {
   const [paste, setPaste] = useState("");
   const [results, setResults] = useState<Record<string, Result>>({});
   const [busy, setBusy] = useState<"" | "check" | "import">("");
+  const [dragging, setDragging] = useState(false);
+  const [showPaste, setShowPaste] = useState(false);
 
   useEffect(() => {
     fetch("/api/admin/terms")
@@ -169,141 +205,264 @@ export default function ImportPdPage() {
     }
   };
 
+  const checked = pds.filter((p) => results[p.key]);
+  const tally = (v: PdVerdict) => checked.filter((p) => results[p.key].verdict === v).length;
+  const removePd = (key: string) => {
+    setPds((l) => l.filter((x) => x.key !== key));
+    setResults((r) => {
+      const { [key]: _drop, ...rest } = r;
+      return rest;
+    });
+  };
+
   return (
     <>
-      <div className="wrap">
+      <div className="wrap narrow">
         <div className="page-eyebrow">Ingestion</div>
         <h1 className="page">Import from PDs</h1>
         <p className="subcopy">
-          Upload Project Description docs as plain text (in Google Docs: File → Download →
-          Plain text .txt). Each PD is checked first; nothing is written until you import.
-          For tracker CSVs use <Link href="/admin/import" style={{ color: ACCENT }}>Import CSV</Link>.
+          Add Project Description docs, check them, then import the ones that pass. Nothing is
+          written until you import. For tracker CSVs use{" "}
+          <Link href="/admin/import">Import CSV</Link>.
         </p>
 
-        <div className="card" style={{ padding: 18, display: "grid", gap: 14 }}>
-          <label style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={label}>Semester</span>
-            <select value={term} onChange={(e) => { setTerm(e.target.value); setResults({}); }}>
-              {termOptions.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
-          </label>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            <input ref={fileRef} type="file" accept=".txt,text/plain" multiple onChange={(e) => onFiles(e.target.files)} />
-            <span style={{ ...label, textTransform: "none" }}>{pds.length}/{MAX_FILES} PDs · 1 MB each</span>
+        {/* ── 1. Semester + PDs ── */}
+        <div className="card" style={{ marginTop: 28, padding: 24 }}>
+          <div style={{ display: "flex", gap: 20, alignItems: "flex-end", flexWrap: "wrap" }}>
+            <div style={{ width: 220 }}>
+              <label className="lab" htmlFor="pd-term">Semester</label>
+              <select id="pd-term" className="fld" value={term} onChange={(e) => { setTerm(e.target.value); setResults({}); }}>
+                {termOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </div>
+            <div className="hint" style={{ flex: 1, minWidth: 220, margin: 0, paddingBottom: 12 }}>
+              Defaults to the current term. A PD whose header names another semester is flagged.
+            </div>
           </div>
-          <div>
-            <textarea
-              value={paste}
-              onChange={(e) => setPaste(e.target.value)}
-              placeholder="…or paste PD text here (lower fidelity than the .txt export: the contact table loses its layout)"
-              rows={4}
-              style={{ width: "100%", fontFamily: "var(--mono)", fontSize: 12 }}
-            />
-            <button className="btn btn-ghost btn-sm" onClick={addPaste} disabled={!paste.trim()}>Add pasted PD</button>
+
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => fileRef.current?.click()}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") fileRef.current?.click(); }}
+            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => { e.preventDefault(); setDragging(false); onFiles(e.dataTransfer.files); }}
+            style={{
+              marginTop: 20,
+              border: `2px dashed ${dragging ? ACCENT : "var(--field)"}`,
+              borderRadius: 12,
+              padding: "30px 24px",
+              textAlign: "center",
+              cursor: "pointer",
+              background: dragging ? `color-mix(in oklab, ${ACCENT} 6%, #fff)` : "#fbfbfb",
+              transition: "border-color .15s, background .15s",
+            }}
+          >
+            <input ref={fileRef} type="file" accept=".txt,text/plain" multiple onChange={(e) => onFiles(e.target.files)} style={{ display: "none" }} />
+            <div style={{ fontSize: 26, lineHeight: 1, marginBottom: 10, color: dragging ? ACCENT : "#c4c7c5" }}>⬆</div>
+            <div style={{ fontFamily: "var(--display)", fontWeight: 600, fontSize: 15, color: "var(--ink)" }}>
+              Drop PD .txt files here, or click to browse
+            </div>
+            <div className="hint" style={{ marginTop: 6 }}>
+              In Google Docs: File → Download → Plain text (.txt) · up to {MAX_FILES} files, 1 MB each
+            </div>
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
+
+          <div style={{ marginTop: 12 }}>
+            {showPaste ? (
+              <div>
+                <textarea
+                  className="fld"
+                  value={paste}
+                  onChange={(e) => setPaste(e.target.value)}
+                  placeholder="Paste the whole PD here"
+                  rows={5}
+                  autoFocus
+                />
+                <div className="hint">Pasting loses the contact table&apos;s layout, so contact checks are less reliable than with the .txt export.</div>
+                <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                  <button className="btn-sm accent" onClick={addPaste} disabled={!paste.trim()}>Add PD</button>
+                  <button className="btn-sm" onClick={() => { setShowPaste(false); setPaste(""); }}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <button className="btn-sm" onClick={() => setShowPaste(true)}>Paste text instead</button>
+            )}
+          </div>
+
+          {!!pds.length && (
+            <ul style={{ listStyle: "none", margin: "20px 0 0", padding: 0, borderTop: "1px solid var(--rowsep)" }}>
+              {pds.map((p) => {
+                const r = results[p.key];
+                return (
+                  <li key={p.key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderBottom: "1px solid var(--rowsep)" }}>
+                    <span className="mono" style={{ fontSize: 12.5, color: "var(--ink)", flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {p.name}
+                    </span>
+                    {p.source === "paste" && <span className="badge badge-draft">Pasted</span>}
+                    {r && <span className={VERDICT[r.verdict].cls} style={VERDICT[r.verdict].style}>{VERDICT[r.verdict].label}</span>}
+                    <button className="xbtn" aria-label={`Remove ${p.name}`} onClick={() => removePd(p.key)}
+                      style={{ border: "none", background: "none", cursor: "pointer", color: "var(--faint)", fontSize: 16, padding: "0 4px" }}>×</button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 22 }}>
             <button className="btn btn-dark" onClick={check} disabled={!pds.length || !!busy}>
-              {busy === "check" ? "Checking…" : "Check PDs"}
+              {busy === "check" ? "Checking…" : pds.length ? `Check ${pds.length} PD${pds.length === 1 ? "" : "s"}` : "Check PDs"}
             </button>
-            <button className="btn btn-dark" onClick={doImport} disabled={!chosen.length || !!busy} style={{ background: ACCENT }}>
-              {busy === "import" ? "Importing…" : `Import selected (${chosen.length})`}
-            </button>
+            {!!checked.length && (
+              <button className="btn btn-accent" onClick={doImport} disabled={!chosen.length || !!busy}
+                style={!chosen.length || busy ? { opacity: 0.45, cursor: "not-allowed", transform: "none" } : undefined}>
+                {busy === "import" ? "Importing…" : `Import ${chosen.length} selected`}
+              </button>
+            )}
+            {!!checked.length && (
+              <span style={{ display: "flex", gap: 6, marginLeft: "auto" }}>
+                {(["ok", "warn", "fix"] as const).map((v) => tally(v) ? (
+                  <span key={v} className={VERDICT[v].cls} style={VERDICT[v].style}>{tally(v)} {VERDICT[v].label}</span>
+                ) : null)}
+              </span>
+            )}
           </div>
         </div>
 
-        <div style={{ display: "grid", gap: 14, marginTop: 18 }}>
+        {/* ── 2. Results ── */}
+        {!!checked.length && (
+          <div className="divider-label"><span className="tx neutral">Results · {term}</span><span className="ln" /></div>
+        )}
+        <div style={{ display: "grid", gap: 14 }}>
           {pds.map((p) => {
             const r = results[p.key];
-            const v = r ? VERDICT[r.verdict] : null;
-            const f = r?.fields;
+            if (!r) return null;
+            const v = VERDICT[r.verdict];
+            const f = r.fields;
+            const counts = (sev: PdFinding["severity"]) => r.findings.filter((x) => x.severity === sev).length;
             return (
-              <div key={p.key} className="card" style={{ padding: 16, borderLeft: v ? `4px solid ${v.color}` : undefined }}>
-                <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-                  <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 600 }}>
-                    <input type="checkbox" checked={p.selected} disabled={!importable(p)} onChange={(e) => update(p.key, { selected: e.target.checked })} />
-                    {f?.title || p.name}
-                  </label>
-                  <span style={{ display: "flex", gap: 8 }}>
-                    {v && <span style={{ color: v.color, fontWeight: 600 }}>{v.icon} {v.label}</span>}
-                    <button className="btn btn-ghost btn-sm" onClick={() => {
-                      setPds((l) => l.filter((x) => x.key !== p.key));
-                      edit(p.key, {});
-                    }}>Remove</button>
-                  </span>
-                </div>
-                <div style={{ ...label, textTransform: "none", marginTop: 4 }}>
-                  {p.name}{p.source === "paste" ? " · pasted (lower fidelity)" : ""}
-                  {r && r.outcome !== "preview" ? ` · ${r.outcome.replace("_", " ")}` : ""}
-                  {r?.projectId && <> · <Link href={`/admin/projects/${r.projectId}`} style={{ color: ACCENT }}>open project</Link></>}
-                </div>
-                <label style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 10 }}>
-                  <span style={label}>PD link</span>
-                  <input value={p.pdUrl} onChange={(e) => edit(p.key, { pdUrl: e.target.value })} placeholder="https://docs.google.com/document/d/… (optional)" style={{ flex: 1 }} />
-                </label>
-
-                {r && f && (
-                  <>
-                    <div style={{ marginTop: 10 }}>{matchText(r)}</div>
+              <div key={p.key} className="card" style={{ padding: "18px 22px", borderLeft: `4px solid ${v.edge}` }}>
+                <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Import ${f?.title || p.name}`}
+                    checked={p.selected && importable(p)}
+                    disabled={!importable(p)}
+                    onChange={(e) => update(p.key, { selected: e.target.checked })}
+                    style={{ marginTop: 5, accentColor: ACCENT, width: 16, height: 16 }}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 17, color: "var(--ink)" }}>
+                        {f?.title || p.name}
+                      </span>
+                      <span className={v.cls} style={v.style}>{v.label}</span>
+                      {!["preview", "blocked"].includes(r.outcome) && <span className="badge badge-accent">{r.outcome.replace("_", " ")}</span>}
+                    </div>
+                    <div style={{ fontSize: 13.5, color: "var(--sec)", marginTop: 4 }}>
+                      {matchText(r)}
+                      {r.projectId && <> · <Link href={`/admin/projects/${r.projectId}`} className="inlink">Open project</Link></>}
+                    </div>
                     {r.match?.kind === "fuzzy" && r.outcome === "preview" && (
-                      <div style={{ display: "flex", gap: 14, marginTop: 6 }}>
-                        <label><input type="radio" checked={p.choice === "same"} onChange={() => update(p.key, { choice: "same" })} /> Same project</label>
-                        <label><input type="radio" checked={p.choice === "new"} onChange={() => update(p.key, { choice: "new" })} /> New project</label>
+                      <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                        {(["same", "new"] as const).map((c) => (
+                          <button key={c} className={p.choice === c ? "btn-sm accent" : "btn-sm"} onClick={() => update(p.key, { choice: c })}>
+                            {c === "same" ? "Same project" : "New project"}
+                          </button>
+                        ))}
                       </div>
                     )}
+                  </div>
+                </div>
 
-                    <details style={{ marginTop: 10 }} open={r.verdict !== "ok"}>
-                      <summary style={{ cursor: "pointer" }}>What Atlas will store</summary>
-                      <dl style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "4px 12px", fontSize: 13, marginTop: 8 }}>
-                        <dt style={label}>Title</dt><dd>{f.title || "—"}</dd>
-                        <dt style={label}>Partner</dt><dd>{f.partner || "—"}</dd>
-                        <dt style={label}>Course</dt><dd>{f.course || "—"}{f.discipline ? ` · ${f.discipline}` : ""}</dd>
-                        <dt style={label}>Blurb</dt><dd style={{ whiteSpace: "pre-line" }}>{f.blurb || "—"}</dd>
-                        <dt style={label}>Tech</dt><dd>{f.tech.join(", ") || "—"}</dd>
-                        <dt style={label}>Staff</dt>
-                        <dd>{Object.entries(f.roles).map(([k, c]) => `${ROLE_LABEL[k] ?? k}: ${c?.name}`).join(" · ") || "—"}</dd>
-                        <dt style={label}>Links</dt>
-                        <dd>{[f.pdUrl && "PD", f.repoUrl && `repo ${f.repoUrl}`, f.driveUrl && "Drive folder"].filter(Boolean).join(" · ") || "—"}</dd>
-                      </dl>
-                    </details>
-
-                    {!!r.changes?.length && (
-                      <details style={{ marginTop: 8 }} open>
-                        <summary style={{ cursor: "pointer" }}>Changes ({r.changes.length})</summary>
-                        <table style={{ fontFamily: "var(--mono)", fontSize: 12, marginTop: 6, borderCollapse: "collapse" }}>
-                          <tbody>
-                            {r.changes.map((c, i) => (
-                              <tr key={i}>
-                                <td style={{ padding: "3px 10px 3px 0", verticalAlign: "top" }}>{c.field}</td>
-                                <td style={{ padding: "3px 10px 3px 0", color: "var(--faint)", verticalAlign: "top" }}>{(c.from || "∅").slice(0, 120)}</td>
-                                <td style={{ padding: "3px 0", verticalAlign: "top" }}>→ {(c.to || "∅").slice(0, 120)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </details>
-                    )}
-
-                    {!!r.findings.length && (
-                      <ul style={{ listStyle: "none", padding: 0, margin: "10px 0 0", display: "grid", gap: 6, fontSize: 13 }}>
+                <div style={{ marginTop: 6, paddingLeft: 28 }}>
+                  {!!r.findings.length && (
+                    <details open={r.verdict !== "ok"} style={{ marginTop: 6 }}>
+                      <summary style={summaryStyle}>
+                        Findings · {[
+                          counts("blocker") && `${counts("blocker")} blocking`,
+                          counts("warning") && `${counts("warning")} to fix`,
+                          counts("info") && `${counts("info")} note${counts("info") === 1 ? "" : "s"}`,
+                        ].filter(Boolean).join(" · ")}
+                      </summary>
+                      <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 10 }}>
                         {r.findings.map((x, i) => (
-                          <li key={i}>
-                            {SEV_ICON[x.severity]} <span style={label}>{x.section}</span> {x.message}
-                            {x.quote && <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--faint)", marginLeft: 22 }}>“{x.quote}”</div>}
-                            {x.fix && <div style={{ marginLeft: 22 }}>Fix: {x.fix}</div>}
+                          <li key={i} style={{ borderLeft: `2px solid ${SEV[x.severity].color}`, paddingLeft: 12 }}>
+                            <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+                              <span style={{ ...label, color: SEV[x.severity].color }}>{SEV[x.severity].label}</span>
+                              <span style={label}>{x.section}</span>
+                            </div>
+                            <div style={{ fontSize: 14, color: "var(--ink)", marginTop: 2 }}>{x.message}</div>
+                            {x.quote && <div className="mono" style={{ fontSize: 12, color: "var(--sec)", background: "#f6f7f6", borderRadius: 5, padding: "5px 8px", marginTop: 5 }}>“{x.quote}”</div>}
+                            {x.fix && <div style={{ fontSize: 13, color: "var(--sec)", marginTop: 4 }}>→ {x.fix}</div>}
                           </li>
                         ))}
                       </ul>
-                    )}
-                    {r.fixList && (
-                      <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={() =>
-                        navigator.clipboard.writeText(r.fixList).then(
-                          () => notify("ok", "Fix list copied"),
-                          () => notify("err", "Could not copy")
-                        )
-                      }>Copy fix list</button>
-                    )}
-                  </>
-                )}
+                      {r.fixList && (
+                        <button className="btn-sm" style={{ marginTop: 12 }} onClick={() =>
+                          navigator.clipboard.writeText(r.fixList).then(
+                            () => notify("ok", "Fix list copied"),
+                            () => notify("err", "Could not copy")
+                          )
+                        }>Copy fix list for the PD author</button>
+                      )}
+                    </details>
+                  )}
+
+                  {f && (
+                    <details style={{ marginTop: 4 }}>
+                      <summary style={summaryStyle}>What Atlas will store</summary>
+                      <dl style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: "8px 14px", fontSize: 13.5, margin: 0, color: "var(--ink)" }}>
+                        <dt style={label}>Title</dt><dd style={{ margin: 0 }}>{f.title || "—"}</dd>
+                        <dt style={label}>Partner</dt><dd style={{ margin: 0 }}>{f.partner || "—"}</dd>
+                        <dt style={label}>Course</dt><dd style={{ margin: 0 }}>{f.course || "—"}{f.discipline ? ` · ${f.discipline}` : ""}</dd>
+                        <dt style={label}>Description</dt><dd style={{ margin: 0, whiteSpace: "pre-line", lineHeight: 1.5 }}>{f.blurb || "—"}</dd>
+                        <dt style={label}>Tech</dt>
+                        <dd style={{ margin: 0, display: "flex", flexWrap: "wrap", gap: 5 }}>
+                          {f.tech.length ? f.tech.map((t) => <span key={t} className="chip">{t}</span>) : "—"}
+                        </dd>
+                        <dt style={label}>Staff</dt>
+                        <dd style={{ margin: 0 }}>{Object.entries(f.roles).map(([k, c]) => `${ROLE_LABEL[k] ?? k}: ${c?.name}`).join(" · ") || "—"}</dd>
+                        <dt style={label}>Links</dt>
+                        <dd style={{ margin: 0 }}>{[f.pdUrl && "PD", f.repoUrl && `repo ${f.repoUrl}`, f.driveUrl && "Drive folder"].filter(Boolean).join(" · ") || "—"}</dd>
+                      </dl>
+                    </details>
+                  )}
+
+                  {!!r.changes?.length && (
+                    <details open style={{ marginTop: 4 }}>
+                      <summary style={summaryStyle}>What changes on the existing project · {r.changes.length}</summary>
+                      <div style={{ display: "grid", gap: 0, border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden" }}>
+                        {r.changes.map((c, i) => {
+                          const from = prettyValue(c.from), to = prettyValue(c.to);
+                          return (
+                            <div key={i} style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 14, padding: "9px 12px", background: i % 2 ? "#fbfbfb" : "#fff", fontSize: 13.5 }}>
+                              <span style={label}>{prettyField(c.field)}</span>
+                              <span style={{ minWidth: 0 }}>
+                                <span style={{ ...clamp2, color: "var(--ink)" }} title={c.to}>
+                                  {!from && <span className="badge badge-accent" style={{ marginRight: 6 }}>New</span>}
+                                  {to || <span style={{ color: "var(--faint)" }}>cleared</span>}
+                                </span>
+                                {from && (
+                                  <span style={{ ...clamp2, color: "var(--faint)", fontSize: 12.5, marginTop: 2 }} title={c.from}>
+                                    was: {from}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
+                  <div style={{ marginTop: 14 }}>
+                    <label className="lab" htmlFor={`pdurl-${p.key}`}>PD link (optional)</label>
+                    <input id={`pdurl-${p.key}`} className="fld" value={p.pdUrl} onChange={(e) => edit(p.key, { pdUrl: e.target.value })}
+                    placeholder="https://docs.google.com/document/d/…" style={{ padding: "8px 11px", fontSize: 13.5 }} />
+
+                  </div>
+                </div>
               </div>
             );
           })}
