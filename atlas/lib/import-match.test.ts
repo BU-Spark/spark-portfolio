@@ -1,6 +1,24 @@
 import { describe, it, expect } from "vitest";
-import { buildIndex, findMatch, coerceRows } from "./import-match";
+import { buildIndex, findMatch, coerceRows, ensureRunForTerm } from "./import-match";
 import type { Project } from "./types";
+
+describe("ensureRunForTerm", () => {
+  const spring = { term: "Spring 2026", course: "DS519", discipline: "SWE", students: ["x"], pm: "A B" };
+  it("returns the existing run untouched", () => {
+    const runs = [spring];
+    const r = ensureRunForTerm(runs, "spring 2026", "DS488");
+    expect(r).toEqual({ runs, idx: 0, added: false });
+    expect(r.runs).toBe(runs);
+  });
+  it("appends a run with discipline from course when the term has none", () => {
+    const r = ensureRunForTerm([spring], "Fall 2026", "DS488", "https://docs.example.org/pd");
+    expect(r.added).toBe(true);
+    expect(r.idx).toBe(1);
+    expect(r.runs[1]).toEqual({
+      term: "Fall 2026", course: "DS488", discipline: "UX", students: [], teamId: null, pdUrl: "https://docs.example.org/pd",
+    });
+  });
+});
 
 // buildIndex/findMatch only read id + title, so a narrow fixture is honest here —
 // widening it would just be noise that rots when Project gains fields.

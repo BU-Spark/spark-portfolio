@@ -12,7 +12,35 @@
 // Anything earlier always beats anything later, so an exact same-org hit can never
 // lose to a fuzzy near-twin.
 import { matchKey, splitClientProject, editDistance } from "./gdocs";
-import type { Project } from "./types";
+import { disciplineFromCourse } from "./data";
+import { termsEqual } from "./semester";
+import type { Project, Run } from "./types";
+
+/**
+ * The run for `term`, appending a new one (course, discipline from course, pdUrl)
+ * when the project has none. Pure: returns a new array only when it added a run.
+ * Exists because runImport used to drop per-run roles on the floor whenever the
+ * tracker's semester had no run yet (runIdx = -1).
+ */
+export function ensureRunForTerm(
+  runs: Run[],
+  term: string,
+  course?: string | null,
+  pdUrl?: string | null
+): { runs: Run[]; idx: number; added: boolean } {
+  const idx = runs.findIndex((rn) => termsEqual(rn.term, term));
+  if (idx >= 0) return { runs, idx, added: false };
+  const c = (course || "").trim();
+  const run: Run = {
+    term: term.trim(),
+    course: c,
+    discipline: disciplineFromCourse(c),
+    students: [],
+    teamId: null,
+    pdUrl: pdUrl || null,
+  };
+  return { runs: [...runs, run], idx: runs.length, added: true };
+}
 
 // The tracker-row contract and its validator live here rather than in import.ts
 // for the same reason the matchers do: import.ts is `server-only`, so nothing in

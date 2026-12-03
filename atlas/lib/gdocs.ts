@@ -50,7 +50,17 @@ const END_RE = new RegExp(
  * Returns "" when no usable heading is found (caller logs it as noBlurb).
  */
 export function extractPdBlurb(docText: string): string {
-  if (!docText) return "";
+  const { body } = descriptionSection(docText);
+  return body === null ? "" : cleanBlurb(trimNonNarrative(body));
+}
+
+/**
+ * The raw text under the Description heading (null when there is no heading) and
+ * whether an end heading bounds it. Exposed so the PD check can see what the
+ * blurb cleaner trims, without a second copy of these regexes.
+ */
+export function descriptionSection(docText: string): { body: string | null; hasEnd: boolean } {
+  if (!docText) return { body: null, hasEnd: false };
   const text = docText.replace(/\r\n/g, "\n");
 
   // Bound the search at the end marker so a stray heading after it can't win.
@@ -59,11 +69,9 @@ export function extractPdBlurb(docText: string): string {
   const before = text.slice(0, endIdx);
 
   const heads = [...before.matchAll(HEAD_RE)];
-  if (!heads.length) return "";
+  if (!heads.length) return { body: null, hasEnd: !!end };
   const last = heads[heads.length - 1];
-  const body = before.slice((last.index ?? 0) + last[0].length);
-
-  return cleanBlurb(trimNonNarrative(body));
+  return { body: before.slice((last.index ?? 0) + last[0].length), hasEnd: !!end };
 }
 
 // Internal planning sections PMs write INSIDE the description block (no
