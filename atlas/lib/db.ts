@@ -3005,6 +3005,7 @@ export interface CloseoutApply {
   prodUrl: string;
   contributors: ContributorInput[];
   images: string[]; // the final ordered set the approver chose
+  submittedAt: string; // ISO time of the submission the approver reviewed
 }
 
 /**
@@ -3035,13 +3036,15 @@ export async function approveCloseout(
           SET status = 'approved', reviewed_at = now(), reviewed_by = $2
         WHERE u.token = $1 AND u.kind = 'closeout' AND u.status = 'submitted'
           AND ($4 OR EXISTS (SELECT 1 FROM projects p WHERE p.id = u.project_id AND p.owner_org = $3))
+          -- ms precision: that is all a JS Date round-trip keeps.
+          AND date_trunc('milliseconds', u.submitted_at) = $5::timestamptz
         RETURNING u.project_id, u.term, u.images`,
-      [token, actor.email, actor.org, actor.isSuper]
+      [token, actor.email, actor.org, actor.isSuper, v.submittedAt || null]
     );
     const req = claim.rows[0];
     if (!req) {
       await client.query("ROLLBACK");
-      return { ok: false, error: "Close-out not found or not awaiting sign-off." };
+      return { ok: false, error: "Close-out not found, not awaiting sign-off, or resubmitted since you opened it — reload the page." };
     }
     projectId = req.project_id;
     pending = req.images ?? [];

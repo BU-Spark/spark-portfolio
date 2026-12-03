@@ -23,8 +23,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   }
 
   let images: unknown;
+  let submittedAt: unknown;
   try {
-    ({ images } = await req.json());
+    ({ images, submittedAt } = await req.json());
   } catch {
     return Response.json({ error: "Invalid body" }, { status: 400 });
   }
@@ -39,6 +40,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     prodUrl: draft.prodUrl,
     contributors: draft.contributors,
     images: keys,
+    // The version the approver saw; approveCloseout refuses if the PM resubmitted since.
+    submittedAt: typeof submittedAt === "string" ? submittedAt : "",
   });
   if (!r.ok) return Response.json({ error: r.error }, { status: 400 });
   revalidateTag("projects", { expire: 0 });

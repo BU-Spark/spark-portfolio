@@ -67,7 +67,8 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
       const res = await fetch(`/api/closeout/${encodeURIComponent(token)}/${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(path === "approve" ? { images: keep } : { note }),
+        // submittedAt pins the version on screen: a resubmit in between makes approve fail, not apply unseen edits.
+        body: JSON.stringify(path === "approve" ? { images: keep, submittedAt: d?.request.submittedAt ?? null } : { note }),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
