@@ -86,9 +86,9 @@ jobs:
                    -H 'Content-Length: 0')
 
           echo "HTTP $code"
-          # The token travels in the header, never the body, so echoing the response
-          # cannot leak it.
-          cat response.json; echo
+          # Public repo, public logs: the message text now names program leads, so
+          # print only the response's numbers/flags, never its text.
+          jq -c 'with_entries(select(.value|type=="number" or type=="boolean"))' response.json 2>/dev/null || echo "(non-JSON response)"
 
           if [ "$code" != "200" ]; then
             echo "::error::Digest endpoint returned HTTP $code"
