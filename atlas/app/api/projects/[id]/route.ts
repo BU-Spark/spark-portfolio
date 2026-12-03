@@ -8,6 +8,7 @@
 import { revalidateTag } from "next/cache";
 import { requireAdmin, requireProject, requireSuper } from "@/lib/actor";
 import {
+  getGallerySettings,
   getProjectAdmin,
   getProjectOrgs,
   removeProject,
@@ -24,6 +25,7 @@ import {
   VISIBILITIES,
 } from "@/lib/data";
 import { parseAliases, publishBlockers } from "@/lib/project";
+import { canonicalTerm } from "@/lib/semester";
 
 export async function GET(
   _req: Request,
@@ -124,10 +126,23 @@ export async function PATCH(
     }
     patch.status = next;
   }
-  if (Array.isArray(body.topics))
-    patch.topics = (body.topics as unknown[])
-      .map((t) => String(t).trim())
-      .filter(Boolean);
+  if (Array.isArray(body.topics)) {
+    const topics = [...new Set((body.topics as unknown[]).map((t) => String(t).trim()).filter(Boolean))];
+    // Topics come from the admin-editable list in Settings (so not a DB CHECK).
+    // A topic already on the project stays allowed, so removing one from Settings
+    // never blocks unrelated edits to projects that still carry it.
+    const [settings, current] = await Promise.all([getGallerySettings(), getProjectAdmin(id)]);
+    // Case-insensitive, stored in the Settings spelling ("criminal justice…" → "Criminal Justice…").
+    const allowed = new Map([...(current?.topics ?? []), ...(settings.topics ?? [])].map((t) => [t.toLowerCase(), t]));
+    const unknown = topics.filter((t) => !allowed.has(t.toLowerCase()));
+    if (unknown.length) {
+      return Response.json(
+        { error: `Unknown topic: ${unknown.join(", ")}. Topics come from Admin → Settings.` },
+        { status: 400 }
+      );
+    }
+    patch.topics = [...new Set(topics.map((t) => allowed.get(t.toLowerCase())!))];
+  }
   // Alternate names. Validated here; trimmed/deduped against the title in updateProject.
   if (body.aliases !== undefined) {
     const a = parseAliases(body.aliases);
@@ -161,7 +176,7 @@ export async function PATCH(
     };
     const runs: Run[] = (body.runs as Record<string, unknown>[])
       .map((r) => ({
-        term: String(r.term ?? "").trim(),
+        term: canonicalTerm(String(r.term ?? "")),
         course: String(r.course ?? "").trim(),
         discipline: disciplineFromCourse(String(r.course ?? "").trim()) || String(r.discipline ?? "").trim(),
         students: Array.isArray(r.students)

@@ -10,6 +10,7 @@ import {
   type NewProject,
 } from "@/lib/db";
 import { disciplineFromCourse, VISIBILITIES } from "@/lib/data";
+import { canonicalTerm } from "@/lib/semester";
 import { parseAliases, publishBlockers } from "@/lib/project";
 
 function slugify(s: string): string {
@@ -60,7 +61,7 @@ export async function POST(req: Request) {
   };
   const runs = rawRuns
     .map((r) => ({
-      term: String(r.term ?? "").trim(),
+      term: canonicalTerm(String(r.term ?? "")),
       course: String(r.course ?? "").trim(),
       discipline: disciplineFromCourse(String(r.course ?? "").trim()) || String(r.discipline ?? "").trim(),
       students: Array.isArray(r.students)

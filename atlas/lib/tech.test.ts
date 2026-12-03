@@ -163,3 +163,18 @@ describe("PD noise (contact table, headings, template)", () => {
     expect(parseTechStack("• SQL if needed\n• Python )").tags).toEqual(["SQL", "Python"]);
   });
 });
+
+describe("cleanTechNote: template lines and trailing sections (2026-12-03 sweep)", () => {
+  it("drops template prompts and logistics lines found in real PDs", () => {
+    expect(cleanTechNote("• Python\nAny branding or design assets the students need? (logo, colors, etc)")).toBe("• Python");
+    expect(cleanTechNote("• Current brand guidelines, marketing strategies\n• Figma")).toBe("• Figma");
+    expect(cleanTechNote("• Please speak with Professor X for guidance\n• R")).toBe("• R");
+    expect(cleanTechNote("• Python, Excel, PowerBI\nBU access to Power BI (Windows Only)")).toBe("• Python, Excel, PowerBI");
+    expect(cleanTechNote("React\nNOTE: client owns the repo")).toBe("React");
+  });
+
+  it("cuts at an old-template section that is never tech", () => {
+    expect(cleanTechNote("• Pandas\nProblem to be solved\nI run a small lab and")).toBe("• Pandas");
+    expect(cleanTechNote("• Python\nSuggested steps:\n1. Scrape the site")).toBe("• Python");
+  });
+});

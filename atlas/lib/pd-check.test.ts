@@ -1,7 +1,7 @@
 // Fixtures are hand-written in the shape of the Google Docs plain-text export
 // (BOM, tab-led table cells). All names and emails are fictional.
 import { describe, it, expect } from "vitest";
-import { parsePdHeader, checkPd, judgePdFields, parsePd, quote, fixListText } from "./pd-check";
+import { parsePdHeader, checkPd, judgePdFields, parsePd, quote, fixListText, syncHolds } from "./pd-check";
 
 const HEADER = "﻿Acme Foundation: Data Portal\nSpring 2026 SWE Project Description\nSPARK – CDS – COURSE/TRACK: DS519 \nLink to Notion Here\n________________\n\n";
 const DESC =
@@ -159,5 +159,23 @@ describe("helpers", () => {
   });
   it("fix list leaves out info findings", () => {
     expect(fixListText("T", [{ code: "a", severity: "info", section: "Links", message: "", fix: "" }])).toBe("");
+  });
+});
+
+describe("syncHolds", () => {
+  it("holds a description with an email, logistics, template text or a double paste", () => {
+    expect(syncHolds("We build a tool. Email jane@example.org with questions.", "").blurb).toHaveLength(1);
+    expect(syncHolds("The team meets every Wednesday at 9:00am at the school.", "").blurb.length).toBeGreaterThan(0);
+    const twice = "The project maps every eviction filing in the city since 2019. ";
+    expect(syncHolds(twice + twice, "").blurb).toHaveLength(1);
+  });
+
+  it("lets ordinary third-person text through, including 'Students will…'", () => {
+    expect(syncHolds("Students will build a dashboard that helps the city track repairs.", "• Python").blurb).toEqual([]);
+  });
+
+  it("holds a tech note with credentials or contact details", () => {
+    expect(syncHolds("", "DATABASE_URL=postgresql://u:secret@db.proxy.example.net:5432/x").tech).toHaveLength(1);
+    expect(syncHolds("", "• React\n• Postgres").tech).toEqual([]);
   });
 });
