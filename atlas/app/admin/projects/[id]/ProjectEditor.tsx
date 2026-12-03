@@ -1041,7 +1041,7 @@ export default function ProjectEditor({
                   alignItems: "center",
                 }}
               >
-                <span>Auto-fill from latest semester&apos;s PD doc</span>
+                <span>Fill from latest semester&apos;s PD doc</span>
                 {latestPd.trim() && urlOk(latestPd) && (
                   <a
                     href={latestPd.trim()}
@@ -1058,19 +1058,17 @@ export default function ProjectEditor({
                 accent="#0a8576"
                 initialUrl={latestPd}
                 onUrlChange={setLatestPd}
-                onFetched={(blurb, _full, tech) =>
-                  setForm((f) => {
-                    if (!f) return f;
-                    const next = { ...f, blurb };
-                    if (tech) {
-                      if (tech.raw) next.techNote = tech.raw;
-                      // Fill tags only when none yet — never clobber curated tech.
-                      if (tech.tags.length && f.tech.length === 0)
-                        next.tech = tech.tags;
-                    }
-                    return next;
-                  })
-                }
+                fill={{
+                  current: {
+                    blurb: form.blurb,
+                    tech: form.tech,
+                    techNote: form.techNote,
+                    repoUrl: form.repoUrl,
+                  },
+                  // Sets the form field only; the admin still saves normally.
+                  onUse: (field, value) =>
+                    setForm((f) => (f ? { ...f, [field]: value } : f)),
+                }}
               />
             </div>
             {!urlOk(latestPd) && (

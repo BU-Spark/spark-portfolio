@@ -18,6 +18,8 @@ import { useCallback, useState } from "react";
 import { extractPdBlurb } from "@/lib/gdocs";
 import { parseTechStack, type TechParse } from "@/lib/tech";
 import { docIdFromUrl, exportDoc } from "@/lib/google-doc";
+import { parsePd } from "@/lib/pd-check";
+import { pdFillSuggestions, type PdFillField, type PdFillValues } from "@/lib/pd-fill";
 
 // "Red" = high red, low green/blue. Catches #ff0000, #cc0000, #e60000, Google
 // red #ea4335, and rgb() forms. Leaves blue links + black body untouched.
@@ -100,6 +102,7 @@ type Status =
 
 export default function PdBlurbFetch({
   onFetched,
+  fill,
   initialUrl = "",
   onUrlChange,
   accent = "#0fa392",
@@ -107,7 +110,14 @@ export default function PdBlurbFetch({
   // Called with the extracted blurb (may be "" if no heading found), the full
   // doc text, and the parsed Tech Stack cell — so the parent can fill the
   // textarea + tech tags for the admin to confirm.
-  onFetched: (blurb: string, fullText: string, tech?: TechParse) => void;
+  onFetched?: (blurb: string, fullText: string, tech?: TechParse) => void;
+  // "Fill from PD" mode: instead of filling anything, show per-field
+  // suggestions (current → from PD) against `current`, each with its own
+  // "Use this" that calls onUse. Nothing is saved — the admin saves normally.
+  fill?: {
+    current: PdFillValues;
+    onUse: <K extends PdFillField>(field: K, value: PdFillValues[K]) => void;
+  };
   // Seed the input with the project's stored PD doc link (so the admin can
   // re-pull in one click), and lift any edits back so the link is saved.
   initialUrl?: string;
@@ -117,6 +127,8 @@ export default function PdBlurbFetch({
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   const [url, setUrl] = useState(initialUrl);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [pd, setPd] = useState<PdFillValues | null>(null);
+  const fillMode = !!fill;
   const fetchDoc = useCallback(async () => {
     const id = docIdFromUrl(url);
     if (!id) {
@@ -127,7 +139,25 @@ export default function PdBlurbFetch({
       return;
     }
     setStatus({ kind: "loading" });
+    setPd(null);
     try {
+      if (fillMode) {
+        // One token, both exports at once: HTML for the red-note-aware blurb,
+        // plain text for parsePd (what the PD importer is tuned on).
+        const [html, text] = await Promise.all([
+          exportDoc(clientId as string, id, "text/html"),
+          exportDoc(clientId as string, id, "text/plain"),
+        ]);
+        const f = parsePd(text);
+        // No full-text fallback here: only suggest a description the PD has.
+        const blurb =
+          extractPdBlurb(htmlToBlurbText(html, true)) ||
+          extractPdBlurb(htmlToBlurbText(html, false)) ||
+          f.blurb;
+        setPd({ blurb, tech: f.tech, techNote: f.techNote, repoUrl: f.repoUrl });
+        setStatus({ kind: "idle" });
+        return;
+      }
       // Export as HTML (not text/plain) so we can SEE color and drop red
       // editorial notes. Same drive.readonly consent.
       const html = await exportDoc(clientId as string, id, "text/html");
@@ -141,7 +171,7 @@ export default function PdBlurbFetch({
       if (!blurb) blurb = extractPdBlurb(full);
       const text = stripped || full;
       const tech = parseTechStack(techCellFromHtml(html));
-      onFetched(blurb || text.trim(), text, tech);
+      onFetched?.(blurb || text.trim(), text, tech);
       setStatus(
         blurb
           ? { kind: "ok", msg: "Fetched — review and edit the description below, then save." }
@@ -156,7 +186,7 @@ export default function PdBlurbFetch({
         msg: e instanceof Error ? e.message : "Something went wrong fetching the doc.",
       });
     }
-  }, [url, clientId, onFetched]);
+  }, [url, clientId, onFetched, fillMode]);
 
   if (!clientId) {
     return (
@@ -216,7 +246,7 @@ export default function PdBlurbFetch({
             fontWeight: 600,
           }}
         >
-          {status.kind === "loading" ? "Fetching…" : "Fetch blurb"}
+          {status.kind === "loading" ? "Fetching…" : fillMode ? "Fill from PD" : "Fetch blurb"}
         </button>
       </div>
       {status.kind !== "idle" && status.kind !== "loading" && (
@@ -225,6 +255,90 @@ export default function PdBlurbFetch({
           {status.msg}
         </div>
       )}
+      {fill && pd && <PdSuggestions pd={pd} fill={fill} accent={accent} />}
+    </div>
+  );
+}
+
+const show = (v: string | string[]) =>
+  (Array.isArray(v) ? v.join(", ") : v).trim() || "(empty)";
+
+function PdSuggestions({
+  pd,
+  fill,
+  accent,
+}: {
+  pd: PdFillValues;
+  fill: NonNullable<Parameters<typeof PdBlurbFetch>[0]["fill"]>;
+  accent: string;
+}) {
+  const list = pdFillSuggestions(fill.current, pd);
+  if (!list.length)
+    return (
+      <div style={{ fontSize: 12.5, color: "#a86700", marginTop: 7 }}>
+        ⚠ Opened the doc but found no description, tech stack or GitHub repo to suggest.
+      </div>
+    );
+  const box: React.CSSProperties = {
+    fontSize: 12.5,
+    lineHeight: 1.45,
+    whiteSpace: "pre-line",
+    maxHeight: 120,
+    overflow: "auto",
+    padding: "6px 8px",
+    borderRadius: 6,
+    background: "#fff",
+    border: "1px solid var(--line, #e4e4e4)",
+  };
+  return (
+    <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+      {list.map((s) => (
+        <div key={s.field} style={{ borderLeft: `2px solid ${s.held.length ? "#a86700" : accent}`, paddingLeft: 10 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 5 }}>
+            <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--ink-4)" }}>
+              {s.label}
+            </span>
+            {s.same ? (
+              <span style={{ fontSize: 12, color: "#9a9a9a" }}>✓ Already matches</span>
+            ) : s.held.length ? null : (
+              <button
+                type="button"
+                onClick={() => fill.onUse(s.field, s.value)}
+                style={{
+                  padding: "3px 10px",
+                  border: "none",
+                  borderRadius: 6,
+                  cursor: "pointer",
+                  background: `color-mix(in oklab, ${accent} 88%, #000)`,
+                  color: "#fff",
+                  fontFamily: "var(--mono)",
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                }}
+              >
+                Use this
+              </button>
+            )}
+          </div>
+          {!s.same && (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+              <div>
+                <div style={{ fontSize: 11, color: "#9a9a9a", marginBottom: 3 }}>Current</div>
+                <div style={{ ...box, color: "#9a9a9a" }}>{show(s.current)}</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 11, color: "#9a9a9a", marginBottom: 3 }}>From PD</div>
+                <div style={box}>{show(s.value)}</div>
+              </div>
+            </div>
+          )}
+          {s.held.length > 0 && (
+            <div style={{ fontSize: 12.5, color: "#a86700", marginTop: 5 }}>
+              ⚠ Not offered — fix the PD first: {s.held.join(" ")}
+            </div>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
