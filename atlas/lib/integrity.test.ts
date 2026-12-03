@@ -92,7 +92,7 @@ describe("projectIntegrity", () => {
     expect(c).toEqual(["urls:repo_url", "urls:runs[Fall 2025].pd_url", "urls:drive_url"]);
   });
 
-  it("run rules: malformed term, unknown course, discipline mismatch, duplicate run", () => {
+  it("run rules: malformed term, discipline mismatch, duplicate run (unknown course is not flagged)", () => {
     const c = projectIntegrity(project({ runs: [
       run({ term: "" }),
       run({ course: "Basket Weaving" }),
@@ -101,7 +101,7 @@ describe("projectIntegrity", () => {
       run({ term: "Summer 2025", course: "Spark! Summer Internship", discipline: "" }),
     ] })).filter((f) => f.cause === "runs").map((f) => f.problem);
     expect(c.some((x) => /no term/.test(x))).toBe(true);
-    expect(c.some((x) => /not one Atlas recognises/.test(x))).toBe(true);
+    expect(c.some((x) => /not one Atlas recognises/.test(x))).toBe(false); // rule dropped: old course codes
     expect(c.some((x) => /contradicts/.test(x))).toBe(true);
     expect(c.some((x) => /share the same term/.test(x))).toBe(true);
     expect(c.some((x) => /Summer 2025/.test(x))).toBe(false); // internships are fine
