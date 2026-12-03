@@ -75,4 +75,13 @@ describe("close-out invites", () => {
     expect(msg.html).toContain("&lt;b&gt;fix&lt;/b&gt;");
     expect(msg.html).not.toContain("<b>fix</b>");
   });
+
+  it("uses the reminder template with the same link", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    await sendUploadInvites([{ ...invite(2), projectTitle: "A <Project>", kind: "closeout", term: "Fall 2026", reminder: true }]);
+    const msg = send.mock.calls[0][0][0];
+    expect(msg.subject).toMatch(/^Reminder: close out/);
+    expect(msg.html).toContain('href="https://x/2"');
+    expect(msg.html).toContain("A &lt;Project&gt;");
+  });
 });

@@ -16,6 +16,8 @@ const PER_GROUP = 5;
 // Labels match /admin/approvals; anything else falls back to the raw kind.
 const KIND_LABEL: Record<string, string> = {
   screenshots: "Screenshots to review",
+  closeout: "Semester close-outs to sign off",
+  publish: "Ready to publish",
   nudge: "Waiting on a PM",
   draft: "Drafts not yet published",
   suggestion: "Community suggestions",

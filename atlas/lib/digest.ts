@@ -22,6 +22,8 @@ export interface DigestInput {
   waiting: { screenshots: number; nudge: number; inbox: number; draft: number; suggestion: number };
   /** Drafts that would publish right now — a subset of `waiting.draft`. */
   readyToPublish: number;
+  /** Submitted close-outs per program lead NAME (never an email — this goes to Slack). */
+  closeoutsByLead?: { name: string; count: number }[];
   /** Days the oldest waiting item has waited. */
   oldestDays: number;
   backlog: BacklogLine[];
@@ -38,7 +40,28 @@ export interface DigestInput {
  */
 export function hasActionableWork(input: DigestInput): boolean {
   const w = input.waiting;
-  return w.screenshots + w.nudge + w.inbox + w.draft + w.suggestion > 0;
+  const closeouts = (input.closeoutsByLead ?? []).reduce((n, l) => n + l.count, 0);
+  return w.screenshots + w.nudge + w.inbox + w.draft + w.suggestion + closeouts > 0;
+}
+
+/**
+ * Submitted-close-out counts keyed by lead email → lines keyed by lead NAME, most
+ * waiting first. The email never leaves this function: a lead missing from the
+ * Settings list (renamed or removed since the PM picked them) is reported without
+ * one rather than by address.
+ */
+export function closeoutLeadLines(
+  rows: { lead: string | null; count: number }[],
+  leads: { name: string; email: string }[]
+): { name: string; count: number }[] {
+  const byEmail = new Map(leads.map((l) => [l.email.trim().toLowerCase(), l.name]));
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    if (r.count <= 0) continue;
+    const name = r.lead ? byEmail.get(r.lead.trim().toLowerCase()) ?? "a lead not in Settings" : "no lead chosen";
+    out.set(name, (out.get(name) ?? 0) + r.count);
+  }
+  return [...out].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
 function delta(line: BacklogLine): string {
@@ -70,6 +93,9 @@ export function buildDigest(input: DigestInput): string {
   // real items below the fold.
   if (w.screenshots) {
     lines.push(`• ${w.screenshots} screenshot set${w.screenshots === 1 ? "" : "s"} to approve`);
+  }
+  for (const l of input.closeoutsByLead ?? []) {
+    lines.push(`• ${l.count} close-out${l.count === 1 ? "" : "s"} waiting on ${l.name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}`);
   }
   if (w.inbox) {
     lines.push(`• ${w.inbox} tracker row${w.inbox === 1 ? "" : "s"} to triage`);

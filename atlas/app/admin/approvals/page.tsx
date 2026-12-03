@@ -42,6 +42,13 @@ const KINDS: Record<
     href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`,
     cta: "Review",
   },
+  publish: {
+    label: "Ready to publish",
+    // ref is the project id. The row's own Publish / Not now buttons do the work;
+    // this link is for looking first.
+    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
+    cta: "Open",
+  },
   nudge: {
     label: "Waiting on a PM",
     // ref is the project id. Not the bulk tab: it lists only image-less projects.
@@ -84,6 +91,40 @@ export default function ApprovalsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [kindFilter, setKindFilter] = useState<ApprovalKind | "all">("all");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Ready to publish: Publish goes through the normal project PATCH, so the
+  // server-side publish gate and team check apply exactly as on the edit page.
+  // Not now stamps the close-out so the row stays away until the next one.
+  const act = async (it: ApprovalItem, what: "publish" | "dismiss") => {
+    setBusy(it.ref);
+    setActionError(null);
+    try {
+      const res =
+        what === "publish"
+          ? await fetch(`/api/projects/${encodeURIComponent(it.ref)}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ visibility: "public" }),
+            })
+          : await fetch("/api/approvals", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "dismiss-publish", projectId: it.ref }),
+            });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setActionError(`${it.title}: ${d.error ?? `failed (${res.status})`}`);
+        return;
+      }
+      setItems((xs) => xs.filter((x) => !(x.kind === "publish" && x.ref === it.ref)));
+    } catch {
+      setActionError(`${it.title}: network error — try again.`);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -181,6 +222,12 @@ export default function ApprovalsPage() {
         </div>
       )}
 
+      {actionError && (
+        <div className="meta" role="alert" style={{ marginBottom: 10, color: "var(--amber-ink)" }}>
+          {actionError}
+        </div>
+      )}
+
       {/* ── The queue ── */}
       <div className="card listcard">
         {loading ? (
@@ -237,9 +284,21 @@ export default function ApprovalsPage() {
                   {ageLabel(days)}
                 </span>
 
-                <Link href={k.href(it.ref)} className="btn btn-sm" style={{ textDecoration: "none" }}>
-                  {k.cta}
-                </Link>
+                {it.kind === "publish" ? (
+                  <>
+                    <Link href={k.href(it.ref)} className="tlink">{k.cta}</Link>
+                    <button className="btn btn-sm" disabled={busy === it.ref} onClick={() => act(it, "dismiss")}>
+                      Not now
+                    </button>
+                    <button className="btn btn-sm btn-teal" disabled={busy === it.ref} onClick={() => act(it, "publish")}>
+                      Publish
+                    </button>
+                  </>
+                ) : (
+                  <Link href={k.href(it.ref)} className="btn btn-sm" style={{ textDecoration: "none" }}>
+                    {k.cta}
+                  </Link>
+                )}
               </div>
             );
           })
