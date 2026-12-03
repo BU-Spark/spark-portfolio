@@ -1,0 +1,72 @@
+# Weekly Atlas data-integrity sweep.
+#
+# Calls the token-gated GET /api/ops/integrity (deterministic, certain-only rules in
+# atlas/lib/integrity.ts) and reconciles the findings into the per-cause
+# `data-integrity` issues (#338-#348, plus one catch-all issue the script creates
+# once): new findings are appended as unticked lines, lines the sweep wrote whose
+# finding is gone are ticked. Nothing is deleted and human-edited lines are never
+# touched. See scripts/integrity-sweep/sweep.mjs.
+#
+# The DB reads happen on the Worker; this job never holds DB credentials.
+#
+# SECURITY: no `github.event.*` data is referenced. Secrets and the one typed boolean
+# input reach the script via `env:` only, never inlined into a `run:` script.
+#
+# Required repository secrets:
+#   INTEGRITY_URL  NEW - e.g. https://atlas.buspark.io/api/ops/integrity
+#                  (the route must be deployed to that Worker first; deploys are manual)
+#   DIGEST_TOKEN   already exists for the weekly digest; must match the Worker's
+#                  DIGEST_TOKEN
+# GITHUB_TOKEN is the built-in token, scoped below to issues: write.
+name: Integrity sweep
+
+on:
+  schedule:
+    # 14:00 UTC Monday, an hour after the weekly digest.
+    - cron: "0 14 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Read and print what would change, write nothing"
+        type: boolean
+        default: false
+
+# Least privilege: it edits issue bodies (and may create one issue), nothing else.
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  # Two overlapping runs would both append the same new lines.
+  group: integrity-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # No secrets: if the reconciliation logic is broken, fail before touching issues.
+      - name: Verify the reconcile logic
+        run: node scripts/integrity-sweep/sweep.mjs --self-check
+
+      - name: Sweep and reconcile issues
+        env:
+          INTEGRITY_URL: ${{ secrets.INTEGRITY_URL }}
+          DIGEST_TOKEN: ${{ secrets.DIGEST_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '0' }}
+        run: |
+          if [ "$DRY_RUN" = "1" ]; then
+            node scripts/integrity-sweep/sweep.mjs --dry-run
+          else
+            node scripts/integrity-sweep/sweep.mjs
+          fi
