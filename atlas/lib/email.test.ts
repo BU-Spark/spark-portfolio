@@ -63,3 +63,16 @@ describe("recordSends", () => {
     expect(r[2]).toMatchObject({ id: "p2", sent: false, reason: "bounced" });
   });
 });
+
+describe("close-out invites", () => {
+  beforeEach(() => { send.mockReset(); process.env.RESEND_API_KEY = "k"; });
+
+  it("uses the close-out template and escapes the send-back note", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    await sendUploadInvites([{ ...invite(1), kind: "closeout", term: "Fall 2026", note: "<b>fix</b>" }]);
+    const msg = send.mock.calls[0][0][0];
+    expect(msg.subject).toMatch(/Changes requested: close-out/);
+    expect(msg.html).toContain("&lt;b&gt;fix&lt;/b&gt;");
+    expect(msg.html).not.toContain("<b>fix</b>");
+  });
+});

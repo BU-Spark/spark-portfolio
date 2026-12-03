@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GallerySettings, FacetKey } from "@/lib/types";
 import PageHeader from "@/components/admin/PageHeader";
+import ProgramLeadsEditor from "@/components/admin/ProgramLeadsEditor";
 import { useToast } from "@/components/admin/useToast";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
 import { useHotkey } from "@/components/admin/useHotkey";
@@ -520,6 +521,7 @@ export default function SettingsPage() {
             </div>
           </>
         ) : null}
+        <ProgramLeadsEditor />
       </div>
     </>
   );

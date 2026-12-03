@@ -36,6 +36,12 @@ const KINDS: Record<
     href: () => "/admin/uploads",
     cta: "Review",
   },
+  closeout: {
+    label: "Semester close-outs to sign off",
+    // ref is the token; the detail page shows old → new and who may sign off.
+    href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`,
+    cta: "Review",
+  },
   nudge: {
     label: "Waiting on a PM",
     // ref is the project id. Not the bulk tab: it lists only image-less projects.

@@ -3,22 +3,32 @@
 // server-side (the project may be an unpublished draft the public getProject
 // would hide), but only { title, blurb } is handed to the client — never the
 // admin-only students/teamId. The token in the URL is the capability.
-import { getUploadRequest, getProjectAdmin } from "@/lib/db";
+import {
+  getUploadRequest,
+  getProjectAdmin,
+  getGallerySettings,
+  getProgramLeads,
+  listContributors,
+} from "@/lib/db";
 import { REPLY_TO } from "@/lib/email";
+import { coerceDraft, validateCloseout, type CloseoutDraft } from "@/lib/closeout";
+import { termsEqual } from "@/lib/semester";
+import { normalizeName } from "@/lib/gdocs";
 import UploadClient from "./UploadClient";
+import CloseoutClient from "./CloseoutClient";
 
 export const dynamic = "force-dynamic"; // never cache a per-token page
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({ children, label = "project screenshots" }: { children: React.ReactNode; label?: string }) {
   return (
     <div
+      className="co-shell"
       style={{
         minHeight: "100vh",
         background: "#f4f5f4",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        padding: "0 20px",
       }}
     >
       <header
@@ -42,10 +52,11 @@ function Shell({ children }: { children: React.ReactNode }) {
             letterSpacing: "0.04em",
           }}
         >
-          / project screenshots
+          / {label}
         </span>
       </header>
       <main
+        className="co-main"
         style={{
           width: "100%",
           maxWidth: 720,
@@ -53,7 +64,6 @@ function Shell({ children }: { children: React.ReactNode }) {
           background: "#fff",
           border: "1px solid #e6e6e6",
           borderRadius: 14,
-          padding: "32px 34px",
         }}
       >
         {children}
@@ -106,6 +116,16 @@ export default async function ContributePage({
   const expired =
     reqRow.status === "open" && new Date(reqRow.expiresAt).getTime() < Date.now();
 
+  if (reqRow.status === "approved" && reqRow.kind === "closeout") {
+    return (
+      <Shell label="semester close-out">
+        <Notice
+          title="Signed off — thank you!"
+          body="Your program lead approved this close-out and the project page has been updated. There's nothing more to do here."
+        />
+      </Shell>
+    );
+  }
   if (reqRow.status === "approved") {
     return (
       <Shell>
@@ -134,6 +154,62 @@ export default async function ContributePage({
         <Notice
           title="Project unavailable"
           body="The project for this link no longer exists. Please contact BU Spark!."
+        />
+      </Shell>
+    );
+  }
+
+  if (reqRow.kind === "closeout") {
+    const term = reqRow.term ?? "";
+    const [settings, leads, contributors] = await Promise.all([
+      getGallerySettings(),
+      getProgramLeads(),
+      listContributors(project.id),
+    ]);
+    // A saved draft wins; a fresh link is pre-filled from the project. Only THIS
+    // project's contributors for THIS term are handed to the PM.
+    let draft: CloseoutDraft = coerceDraft(reqRow.draft);
+    const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
+    if (!saved) {
+      const run = project.runs.find((r) => termsEqual(r.term, term));
+      const leadName = normalizeName(run?.sparkProgramLead ?? "");
+      draft = coerceDraft({
+        blurb: project.blurb,
+        tech: project.tech,
+        topics: project.topics ?? [],
+        repoUrl: project.repoUrl ?? "",
+        prodUrl: project.prodUrl ?? "",
+        contributors: contributors
+          .filter((c) => termsEqual(c.term, term))
+          .map((c) => ({
+            firstName: c.firstName ?? "",
+            lastName: c.lastName ?? "",
+            githubUsername: c.githubUsername ?? "",
+            email: c.email ?? "",
+          })),
+        programLead: (leadName && leads.find((l) => normalizeName(l.name) === leadName)?.email) || "",
+      });
+    }
+    const problems = validateCloseout(draft, {
+      topicVocabulary: settings.topics ?? [],
+      programLeads: leads,
+      runs: project.runs,
+    });
+    return (
+      <Shell label="semester close-out">
+        <CloseoutClient
+          token={token}
+          projectTitle={project.title}
+          term={term}
+          initialDraft={draft}
+          initialProblems={problems}
+          initialImages={reqRow.images}
+          topicVocabulary={settings.topics ?? []}
+          leads={leads}
+          reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
+          initialSubmitted={reqRow.status === "submitted"}
+          expiresAt={reqRow.expiresAt}
+          replyTo={REPLY_TO}
         />
       </Shell>
     );

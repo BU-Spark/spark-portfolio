@@ -2572,6 +2572,16 @@ async function ensureUploadRequestsTable(): Promise<void> {
   // Overwriting recipient would lose who the link was created for.
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS last_emailed_at timestamptz`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS last_emailed_to text`);
+  // End-of-semester close-out — mirrors db/migrations/008_closeout_requests.sql.
+  // The inline CHECK is skipped along with the column when it already exists.
+  await query(
+    `ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'screenshots'
+       CONSTRAINT upload_requests_kind_chk CHECK (kind IN ('screenshots', 'closeout'))`
+  );
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS term text`);
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS program_lead text`);
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS draft jsonb NOT NULL DEFAULT '{}'`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_kind_term ON upload_requests (kind, term)`);
   // Indexes for the queue/lookup query patterns (status filter, per-project list,
   // expiry checks). Cheap; matters once there are many requests.
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_status ON upload_requests (status)`);
@@ -2594,6 +2604,11 @@ interface UploadReqRow {
   expires_at: string;
   submitted_at: string | null;
   review_note: string | null;
+  kind?: "screenshots" | "closeout";
+  term?: string | null;
+  program_lead?: string | null;
+  draft?: unknown;
+  reviewed_at?: string | null;
 }
 
 function rowToUploadRequest(r: UploadReqRow): UploadRequest {
@@ -2610,6 +2625,11 @@ function rowToUploadRequest(r: UploadReqRow): UploadRequest {
     reviewNote: r.review_note,
     emailedAt: r.last_emailed_at ?? null,
     emailedTo: r.last_emailed_to ?? null,
+    kind: r.kind ?? "screenshots",
+    term: r.term ?? null,
+    programLead: r.program_lead ?? null,
+    draft: r.draft ?? {},
+    reviewedAt: r.reviewed_at ?? null,
   };
 }
 
@@ -2630,7 +2650,7 @@ export async function markUploadRequestEmailed(token: string, to: string): Promi
 }
 
 const UPLOAD_REQ_COLS =
-  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to";
+  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at";
 
 export async function createUploadRequest(
   projectId: string,
@@ -2720,7 +2740,7 @@ export async function submitUploadRequest(token: string): Promise<boolean> {
     `UPDATE upload_requests
        SET status = 'submitted', submitted_at = now()
      WHERE token = $1 AND status = 'open' AND expires_at > now()
-       AND cardinality(images) >= 1
+       AND cardinality(images) >= 1 AND kind = 'screenshots'
      RETURNING token`,
     [token]
   );
@@ -2754,7 +2774,9 @@ export async function listUploadRequests(
   actor?: Actor
 ): Promise<UploadRequest[]> {
   await ensureUploadRequestsTable();
-  const clauses: string[] = [];
+  // Screenshot links only: every caller (outreach, review queue, the send route's
+  // open.find) would otherwise pick up a close-out token and treat it as theirs.
+  const clauses: string[] = [`u.kind = 'screenshots'`];
   const params: unknown[] = [];
   if (status) {
     params.push(status);
@@ -2775,7 +2797,7 @@ export async function listUploadRequests(
             p.title AS project_title, p.images AS project_images
        FROM upload_requests u
        JOIN projects p ON p.id = u.project_id
-      ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""}
+      WHERE ${clauses.join(" AND ")}
       ORDER BY u.submitted_at DESC NULLS LAST, u.created_at DESC`,
     params
   );
@@ -2794,7 +2816,7 @@ export async function listProjectUploadRequests(
   await ensureUploadRequestsTable();
   const rows = await query<UploadReqRow>(
     `SELECT ${UPLOAD_REQ_COLS} FROM upload_requests
-      WHERE project_id = $1
+      WHERE project_id = $1 AND kind = 'screenshots'
       ORDER BY created_at DESC`,
     [projectId]
   );
@@ -2812,13 +2834,13 @@ export async function countUploadRequests(
     const rows = await query<{ n: number }>(
       `SELECT count(*)::int AS n
          FROM upload_requests u JOIN projects p ON p.id = u.project_id
-        WHERE u.status = $1 AND p.owner_org = $2`,
+        WHERE u.status = $1 AND p.owner_org = $2 AND u.kind = 'screenshots'`,
       [status, actor.org]
     );
     return rows[0]?.n ?? 0;
   }
   const rows = await query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM upload_requests WHERE status = $1`,
+    `SELECT count(*)::int AS n FROM upload_requests WHERE status = $1 AND kind = 'screenshots'`,
     [status]
   );
   return rows[0]?.n ?? 0;
@@ -2842,7 +2864,8 @@ export async function approveUploadRequest(
   const rows = await query<{ project_id: string; images: string[]; project_images: string[] }>(
     `SELECT u.project_id, u.images, p.images AS project_images
        FROM upload_requests u JOIN projects p ON p.id = u.project_id
-      WHERE u.token = $1 AND u.status = 'submitted' AND ($3 OR p.owner_org = $2)`,
+      WHERE u.token = $1 AND u.status = 'submitted' AND ($3 OR p.owner_org = $2)
+        AND u.kind = 'screenshots'`,
     [token, actor.org, actor.isSuper]
   );
   const req = rows[0];
@@ -2877,7 +2900,10 @@ export async function approveUploadRequest(
 export async function rejectUploadRequest(
   token: string,
   actor: Actor,
-  note: string | null
+  note: string | null,
+  // Close-out send-backs come from their own route, which checks the program lead
+  // first; the screenshot route must not be a way around that check.
+  kind: "screenshots" | "closeout" = "screenshots"
 ): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ token: string }>(
@@ -2887,14 +2913,182 @@ export async function rejectUploadRequest(
            -- A send-back after expiry would reopen a dead link the PM can't use
            -- (or even read the note on), so guarantee a week to act on it.
            expires_at = greatest(u.expires_at, now() + interval '7 days')
-     WHERE u.token = $1 AND u.status = 'submitted'
+     WHERE u.token = $1 AND u.status = 'submitted' AND u.kind = $6
        AND ($5 OR EXISTS (
              SELECT 1 FROM projects p
               WHERE p.id = u.project_id AND p.owner_org = $4))
      RETURNING u.token`,
-    [token, actor.email, note, actor.org, actor.isSuper]
+    [token, actor.email, note, actor.org, actor.isSuper, kind]
   );
   return rows.length > 0;
+}
+
+// --- End-of-semester PM close-out (kind = 'closeout' upload requests) --------
+// Same magic-link row as screenshots, plus a term, the lead who signs off, and the
+// PM's form as an UNTRUSTED draft. The token only ever writes that draft; the
+// project changes in approveCloseout, after the lead (or a super) signs off.
+
+/** The close-out sign-off list. Admin/server use only — never in a public payload. */
+export async function getProgramLeads(): Promise<{ name: string; email: string }[]> {
+  await ensureSettingsTable();
+  const rows = await query<{ leads: unknown }>(
+    `SELECT data->'programLeads' AS leads FROM settings WHERE key = 'gallery'`
+  );
+  const v = rows[0]?.leads;
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((l) => l && typeof l.name === "string" && typeof l.email === "string")
+    .map((l) => ({ name: l.name as string, email: (l.email as string).toLowerCase() }));
+}
+
+const UPLOAD_REQ_COLS_U = UPLOAD_REQ_COLS.split(", ").map((c) => `u.${c}`).join(", ");
+
+/** Every close-out request for a term in the actor's org, newest first. */
+export async function listCloseoutRequests(term: string, actor: Actor): Promise<UploadRequest[]> {
+  await ensureUploadRequestsTable();
+  const rows = await query<UploadReqRow>(
+    `SELECT ${UPLOAD_REQ_COLS_U}, p.title AS project_title
+       FROM upload_requests u JOIN projects p ON p.id = u.project_id
+      WHERE u.kind = 'closeout' AND u.term = $1 AND ($2 OR p.owner_org = $3)
+      ORDER BY u.created_at DESC`,
+    [canonicalTerm(term) || term, actor.isSuper, actor.org]
+  );
+  return rows.map(rowToUploadRequest);
+}
+
+export async function createCloseoutRequest(
+  projectId: string,
+  recipient: string | null,
+  term: string
+): Promise<{ token: string; expiresAt: string }> {
+  await ensureUploadRequestsTable();
+  const token = randomUUID();
+  const rows = await query<{ expires_at: string }>(
+    `INSERT INTO upload_requests (token, project_id, recipient, kind, term)
+     VALUES ($1, $2, $3, 'closeout', $4)
+     RETURNING expires_at`,
+    [token, projectId, recipient, canonicalTerm(term) || term]
+  );
+  return { token, expiresAt: rows[0].expires_at };
+}
+
+/** PM saves their draft. Only an open, unexpired close-out link may write. */
+export async function saveCloseoutDraft(token: string, draft: unknown): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests SET draft = $2::jsonb
+      WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at > now()
+      RETURNING token`,
+    [token, JSON.stringify(draft)]
+  );
+  return rows.length > 0;
+}
+
+/** PM submits: draft + chosen lead stored, status → submitted, in one guarded write. */
+export async function submitCloseout(token: string, draft: unknown, programLead: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests
+        SET draft = $2::jsonb, program_lead = $3, status = 'submitted', submitted_at = now()
+      WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at > now()
+      RETURNING token`,
+    [token, JSON.stringify(draft), programLead]
+  );
+  return rows.length > 0;
+}
+
+export interface CloseoutApply {
+  blurb: string;
+  tech: string[];
+  topics: string[];
+  repoUrl: string;
+  prodUrl: string;
+  contributors: ContributorInput[];
+  images: string[]; // the final ordered set the approver chose
+}
+
+/**
+ * Sign-off. ONE transaction: claim the request (submitted → approved), write only
+ * the whitelisted fields + status 'complete', replace the term's contributors.
+ * Never touches visibility, published, owner_org, surfaces or featured.
+ *
+ * The caller has already checked canApprove and validated the values; this
+ * re-checks the parts that only the locked rows can answer (status, org, images).
+ * Images follow approveUploadRequest exactly: every key must be the project's or
+ * this request's, at most 4, and un-kept pending uploads are deleted afterwards.
+ */
+export async function approveCloseout(
+  token: string,
+  actor: Actor,
+  v: CloseoutApply
+): Promise<{ ok: true; projectId: string } | { ok: false; error: string }> {
+  await ensureUploadRequestsTable();
+  await ensureContributorsTable();
+  const { client, release } = await acquireClient();
+  let pending: string[] = [];
+  let keys: string[] = [];
+  let projectId = "";
+  try {
+    await client.query("BEGIN");
+    const claim = await client.query<{ project_id: string; term: string | null; images: string[] }>(
+      `UPDATE upload_requests u
+          SET status = 'approved', reviewed_at = now(), reviewed_by = $2
+        WHERE u.token = $1 AND u.kind = 'closeout' AND u.status = 'submitted'
+          AND ($4 OR EXISTS (SELECT 1 FROM projects p WHERE p.id = u.project_id AND p.owner_org = $3))
+        RETURNING u.project_id, u.term, u.images`,
+      [token, actor.email, actor.org, actor.isSuper]
+    );
+    const req = claim.rows[0];
+    if (!req) {
+      await client.query("ROLLBACK");
+      return { ok: false, error: "Close-out not found or not awaiting sign-off." };
+    }
+    projectId = req.project_id;
+    pending = req.images ?? [];
+    const cur = await client.query<{ images: string[] }>(
+      `SELECT images FROM projects WHERE id = $1 FOR UPDATE`,
+      [projectId]
+    );
+    const allowed = new Set([...(cur.rows[0]?.images ?? []), ...pending]);
+    if (v.images.some((k) => !allowed.has(k))) {
+      await client.query("ROLLBACK");
+      return { ok: false, error: "An image is not part of this project or request." };
+    }
+    keys = [...new Set(v.images)].slice(0, UPLOAD_REQ_CAP);
+
+    await client.query(
+      `UPDATE projects
+          SET blurb = $2, tech = $3, topics = $4, repo_url = $5, prod_url = $6,
+              images = $7, status = 'complete'
+        WHERE id = $1`,
+      [projectId, v.blurb, v.tech, v.topics, v.repoUrl || null, v.prodUrl || null, keys]
+    );
+
+    // Replace this term's team only. Stored terms predate the canonical spelling,
+    // so match with termsEqual rather than SQL equality, then delete by id.
+    const existing = await client.query<{ id: string; term: string | null }>(
+      `SELECT id, term FROM contributors WHERE project_id = $1`,
+      [projectId]
+    );
+    const drop = existing.rows.filter((r) => termsEqual(r.term, req.term)).map((r) => r.id);
+    if (drop.length) await client.query(`DELETE FROM contributors WHERE id = ANY($1::bigint[])`, [drop]);
+    for (const c of v.contributors) {
+      await client.query(
+        `INSERT INTO contributors (project_id, term, first_name, last_name, github_username, email)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [projectId, req.term, nz(c.firstName), nz(c.lastName), nz(c.githubUsername), nz(c.email)]
+      );
+    }
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    await release();
+  }
+  const kept = new Set(keys);
+  for (const k of pending) if (!kept.has(k)) await deleteObject(k);
+  return { ok: true, projectId };
 }
 
 // --- Escalation queue + weekly digest ---------------------------------------
@@ -2905,7 +3099,7 @@ export async function rejectUploadRequest(
 // exist yet.
 
 /** What kind of stall an approval item represents. Drives the page's grouping. */
-export type ApprovalKind = "screenshots" | "nudge" | "inbox" | "draft" | "suggestion";
+export type ApprovalKind = "screenshots" | "closeout" | "nudge" | "inbox" | "draft" | "suggestion";
 
 export interface ApprovalItem {
   kind: ApprovalKind;
@@ -2951,7 +3145,19 @@ export async function listOpenApprovals(scope: {
                 || coalesce(array_length(u.images, 1), 0)::text || ' image(s)' AS detail,
               p.owner_org AS org, coalesce(u.submitted_at, u.created_at) AS waiting_since
          FROM upload_requests u JOIN projects p ON p.id = u.project_id
-        WHERE u.status = 'submitted' AND ($1 OR p.owner_org = $2)
+        WHERE u.status = 'submitted' AND u.kind = 'screenshots' AND ($1 OR p.owner_org = $2)
+
+       UNION ALL
+       -- A PM submitted their end-of-semester close-out; their program lead (or a
+       -- super) signs off. Shown to the whole org — the detail page says who it is
+       -- waiting on, and is read-only for anyone else.
+       SELECT 'closeout', u.token, p.title,
+              coalesce(u.term, '') || ' close-out from '
+                || coalesce(u.last_emailed_to, u.recipient, 'the PM')
+                || ' — sign-off: ' || coalesce(u.program_lead, 'no lead chosen'),
+              p.owner_org, coalesce(u.submitted_at, u.created_at)
+         FROM upload_requests u JOIN projects p ON p.id = u.project_id
+        WHERE u.status = 'submitted' AND u.kind = 'closeout' AND ($1 OR p.owner_org = $2)
 
        UNION ALL
        -- Link EMAILED, nothing delivered, and it expires soon. The escalation
@@ -2968,7 +3174,7 @@ export async function listOpenApprovals(scope: {
                 || ' — link expires ' || to_char(u.expires_at, 'Mon DD'),
               p.owner_org, u.last_emailed_at
          FROM upload_requests u JOIN projects p ON p.id = u.project_id
-        WHERE u.status = 'open' AND u.expires_at > now()
+        WHERE u.status = 'open' AND u.expires_at > now() AND u.kind = 'screenshots'
           AND u.last_emailed_at IS NOT NULL
           AND u.last_emailed_at < now() - interval '7 days'
           AND ($1 OR p.owner_org = $2)
