@@ -18,8 +18,10 @@ import {
   backlogCounts,
   lastDigestCounts,
   saveDigestCounts,
+  closeoutsWaitingByLead,
+  getProgramLeads,
 } from "@/lib/db";
-import { buildDigest, hasActionableWork, type BacklogLine } from "@/lib/digest";
+import { buildDigest, closeoutLeadLines, hasActionableWork, type BacklogLine } from "@/lib/digest";
 
 // Constant-time bearer check (avoids leaking the secret via timing). Same helper as
 // /api/import; duplicated rather than shared because it's three lines and extracting
@@ -60,11 +62,15 @@ async function run(req: Request): Promise<Response> {
   // same org predicate a scoped admin would. A super-scoped digest would mix both
   // teams' work into one channel.
   const scope = { org, isSuper: false };
-  const [items, counts, previous] = await Promise.all([
+  const [items, counts, previous, byLead, leads] = await Promise.all([
     listOpenApprovals(scope),
     backlogCounts(scope),
     lastDigestCounts(org),
+    closeoutsWaitingByLead(org),
+    getProgramLeads(),
   ]);
+  // Names only: lead emails never reach Slack (or the response the workflow logs).
+  const closeoutsByLead = closeoutLeadLines(byLead, leads);
 
   const waiting = {
     screenshots: items.filter((i) => i.kind === "screenshots").length,
@@ -85,7 +91,7 @@ async function run(req: Request): Promise<Response> {
     was: previous?.[label] ?? null,
   }));
 
-  const input = { orgLabel: LABELS[org] ?? org, waiting, readyToPublish, oldestDays, backlog };
+  const input = { orgLabel: LABELS[org] ?? org, waiting, readyToPublish, closeoutsByLead, oldestDays, backlog };
   const text = buildDigest(input);
   const actionable = hasActionableWork(input);
 

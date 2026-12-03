@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildDigest, hasActionableWork, type DigestInput } from "./digest";
+import { buildDigest, closeoutLeadLines, hasActionableWork, type DigestInput } from "./digest";
 
 const base: DigestInput = {
   orgLabel: "Spark!",
@@ -128,5 +128,46 @@ describe("buildDigest", () => {
     expect(stale).toContain("60 days");
     const fresh = buildDigest(input({ waiting: { ...base.waiting, draft: 1 }, oldestDays: 3 }));
     expect(fresh).not.toContain("Oldest item");
+  });
+});
+
+describe("close-outs waiting on a lead", () => {
+  const leads = [
+    { name: "Alex Example", email: "alex@example.edu" },
+    { name: "Sam Sample", email: "sam@example.edu" },
+  ];
+
+  it("maps lead emails to names, merges case variants, most waiting first", () => {
+    expect(
+      closeoutLeadLines(
+        [
+          { lead: "alex@example.edu", count: 1 },
+          { lead: "SAM@example.edu", count: 2 },
+          { lead: "sam@example.edu", count: 1 },
+        ],
+        leads
+      )
+    ).toEqual([
+      { name: "Sam Sample", count: 3 },
+      { name: "Alex Example", count: 1 },
+    ]);
+  });
+
+  it("never falls back to the email for a lead missing from Settings", () => {
+    const out = closeoutLeadLines([{ lead: "gone@example.edu", count: 2 }, { lead: null, count: 1 }], leads);
+    expect(JSON.stringify(out)).not.toContain("@");
+    expect(out.map((l) => l.name)).toEqual(["a lead not in Settings", "no lead chosen"]);
+  });
+
+  it("renders one line per lead and counts as actionable on its own", () => {
+    const inp = input({ closeoutsByLead: [{ name: "Sam Sample", count: 2 }, { name: "Alex <Example>", count: 1 }] });
+    expect(hasActionableWork(inp)).toBe(true);
+    const text = buildDigest(inp);
+    expect(text).toContain("• 2 close-outs waiting on Sam Sample");
+    expect(text).toContain("• 1 close-out waiting on Alex &lt;Example&gt;");
+  });
+
+  it("an empty list stays silent", () => {
+    expect(hasActionableWork(input({ closeoutsByLead: [] }))).toBe(false);
   });
 });

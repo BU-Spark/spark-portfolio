@@ -2582,6 +2582,9 @@ async function ensureUploadRequestsTable(): Promise<void> {
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS program_lead text`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS draft jsonb NOT NULL DEFAULT '{}'`);
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_kind_term ON upload_requests (kind, term)`);
+  // Close-out follow-ups — mirrors db/migrations/009_closeout_followups.sql.
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS reminded_at timestamptz`);
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS publish_dismissed_at timestamptz`);
   // Indexes for the queue/lookup query patterns (status filter, per-project list,
   // expiry checks). Cheap; matters once there are many requests.
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_status ON upload_requests (status)`);
@@ -3096,6 +3099,103 @@ export async function approveCloseout(
   return { ok: true, projectId };
 }
 
+// --- Close-out reminders + Ready to publish (009) ----------------------------
+
+export interface CloseoutReminder {
+  token: string;
+  projectTitle: string;
+  to: string;
+  term: string | null;
+  expiresAt: string;
+}
+
+// Still open (not submitted), expiring within 7 days, never reminded. Keyed on
+// last_emailed_to like the nudge row: a link nobody sent has no one to remind,
+// and its "reminder" would be the PM's first contact.
+const REMINDER_DUE = `u.kind = 'closeout' AND u.status = 'open'
+  AND u.expires_at > now() AND u.expires_at <= now() + interval '7 days'
+  AND u.reminded_at IS NULL AND u.last_emailed_to IS NOT NULL
+  AND p.owner_org = $1`;
+
+const reminderRow = (r: { token: string; title: string; last_emailed_to: string; term: string | null; expires_at: string }): CloseoutReminder => ({
+  token: r.token,
+  projectTitle: r.title,
+  to: r.last_emailed_to,
+  term: r.term,
+  expiresAt: new Date(r.expires_at).toISOString(),
+});
+
+/** Dry run: who WOULD be reminded. Writes nothing. */
+export async function listDueCloseoutReminders(org: string): Promise<CloseoutReminder[]> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string; title: string; last_emailed_to: string; term: string | null; expires_at: string }>(
+    `SELECT u.token, p.title, u.last_emailed_to, u.term, u.expires_at
+       FROM upload_requests u JOIN projects p ON p.id = u.project_id
+      WHERE ${REMINDER_DUE}
+      ORDER BY u.expires_at LIMIT 200`,
+    [org]
+  );
+  return rows.map(reminderRow);
+}
+
+/**
+ * Claim the due reminders (sets reminded_at) BEFORE sending, so two overlapping
+ * runs can't both mail the same PM — the claim is the at-most-once guarantee.
+ * A failed send is handed back with releaseCloseoutReminders so next week retries.
+ */
+export async function claimCloseoutReminders(org: string): Promise<CloseoutReminder[]> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string; title: string; last_emailed_to: string; term: string | null; expires_at: string }>(
+    `UPDATE upload_requests u SET reminded_at = now()
+       FROM projects p
+      WHERE p.id = u.project_id AND u.token IN (
+              SELECT u.token FROM upload_requests u JOIN projects p ON p.id = u.project_id
+               WHERE ${REMINDER_DUE} ORDER BY u.expires_at LIMIT 200)
+        AND u.reminded_at IS NULL
+      RETURNING u.token, p.title, u.last_emailed_to, u.term, u.expires_at`,
+    [org]
+  );
+  return rows.map(reminderRow);
+}
+
+export async function releaseCloseoutReminders(tokens: string[]): Promise<void> {
+  if (!tokens.length) return;
+  await query(`UPDATE upload_requests SET reminded_at = NULL WHERE token = ANY($1::text[])`, [tokens]);
+}
+
+/**
+ * Submitted close-outs per chosen lead (EMAIL — the caller maps it to a name and
+ * never puts the address in a message). One team, like the digest.
+ */
+export async function closeoutsWaitingByLead(org: string): Promise<{ lead: string | null; count: number }[]> {
+  await ensureUploadRequestsTable();
+  return query<{ lead: string | null; count: number }>(
+    `SELECT lower(u.program_lead) AS lead, count(*)::int AS count
+       FROM upload_requests u JOIN projects p ON p.id = u.project_id
+      WHERE u.kind = 'closeout' AND u.status = 'submitted' AND p.owner_org = $1
+      GROUP BY 1`,
+    [org]
+  );
+}
+
+/**
+ * "Not now" on Ready to publish: stamp the project's latest approved close-out.
+ * The next approved close-out is a new row, so the prompt comes back then.
+ */
+export async function dismissPublishPrompt(projectId: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests SET publish_dismissed_at = now()
+      WHERE token = (
+        SELECT token FROM upload_requests
+         WHERE project_id = $1 AND kind = 'closeout' AND status = 'approved'
+         ORDER BY reviewed_at DESC NULLS LAST LIMIT 1)
+      RETURNING token`,
+    [projectId]
+  );
+  return rows.length > 0;
+}
+
 // --- Escalation queue + weekly digest ---------------------------------------
 // One list of everything currently waiting on a human, plus the standing
 // data-quality backlog. Both live here rather than in a lib/approvals.ts because
@@ -3104,7 +3204,7 @@ export async function approveCloseout(
 // exist yet.
 
 /** What kind of stall an approval item represents. Drives the page's grouping. */
-export type ApprovalKind = "screenshots" | "closeout" | "nudge" | "inbox" | "draft" | "suggestion";
+export type ApprovalKind = "screenshots" | "closeout" | "publish" | "nudge" | "inbox" | "draft" | "suggestion";
 
 export interface ApprovalItem {
   kind: ApprovalKind;
@@ -3163,6 +3263,31 @@ export async function listOpenApprovals(scope: {
               p.owner_org, coalesce(u.submitted_at, u.created_at)
          FROM upload_requests u JOIN projects p ON p.id = u.project_id
         WHERE u.status = 'submitted' AND u.kind = 'closeout' AND ($1 OR p.owner_org = $2)
+
+       UNION ALL
+       -- Signed off, so complete with a fresh description and screenshots — but the
+       -- gallery is opt-in, so approval never publishes. Offer the one click instead.
+       -- Only the LATEST close-out counts (a newer open one means a new semester is
+       -- under way), and "Not now" stamps that row, so the next approval asks again.
+       -- 'restricted' is excluded: that is a deliberate decision to keep it closed.
+       -- The blocker test mirrors publishBlockers() in lib/project.ts, like 'draft'.
+       SELECT 'publish', p.id, p.title,
+              coalesce(c.term || ' close-out', 'Close-out') || ' signed off — currently '
+                || CASE p.visibility WHEN 'hidden' THEN 'a draft' ELSE 'BU-only' END,
+              p.owner_org, coalesce(c.reviewed_at, c.created_at)
+         FROM projects p
+         JOIN LATERAL (
+              SELECT u.status, u.term, u.reviewed_at, u.created_at, u.publish_dismissed_at
+                FROM upload_requests u
+               WHERE u.project_id = p.id AND u.kind = 'closeout'
+               ORDER BY u.created_at DESC LIMIT 1) c ON true
+        WHERE c.status = 'approved' AND c.publish_dismissed_at IS NULL
+          AND p.visibility IN ('hidden', 'internal')
+          AND coalesce(btrim(p.blurb), '') <> ''
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r
+                       WHERE coalesce(btrim(r->>'term'), '') <> ''
+                         AND coalesce(btrim(r->>'course'), '') <> '')
+          AND ($1 OR p.owner_org = $2)
 
        UNION ALL
        -- Link EMAILED, nothing delivered, and it expires soon. The escalation

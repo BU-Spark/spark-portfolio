@@ -38,7 +38,32 @@ export type Invite = {
   kind?: "screenshots" | "closeout";
   term?: string | null;
   note?: string | null; // a sign-off "send back" note, shown in the email
+  reminder?: boolean; // close-out only: the "link expires soon" nudge, same link
 };
+
+function closeoutReminderEmail({ to, url, projectTitle, term }: Invite, expires: string) {
+  const t = term ? ` (${escapeHtml(term)})` : "";
+  return {
+    from: FROM,
+    replyTo: REPLY_TO,
+    to,
+    subject: `Reminder: close out "${projectTitle}" by ${expires} — BU Spark!`,
+    html: `
+        <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
+          <p>Hi,</p>
+          <p>A friendly reminder: the semester close-out for
+             <strong>${escapeHtml(projectTitle)}</strong>${t} hasn't been sent for sign-off yet,
+             and the link expires on <strong>${expires}</strong>. Any draft you saved is still there.</p>
+          <p><a href="${url}" style="display:inline-block;background:#0fa392;color:#fff;
+             text-decoration:none;padding:11px 20px;border-radius:7px;font-weight:600">
+             Finish the close-out →</a></p>
+          <p style="color:#6a6f74;font-size:13px">Or paste this link into your browser:<br>
+             <a href="${url}">${url}</a></p>
+          <p style="color:#9a9a9a;font-size:12.5px">Already handed this off, or need more time?
+             Just reply to this email.</p>
+        </div>`,
+  };
+}
 
 function closeoutEmail({ to, url, projectTitle, term, note }: Invite, expires: string) {
   const sentBack = !!note;
@@ -86,7 +111,9 @@ function inviteEmail(invite: Invite) {
     year: "numeric",
     timeZone: "America/New_York",
   });
-  if (invite.kind === "closeout") return closeoutEmail(invite, expires);
+  if (invite.kind === "closeout") {
+    return invite.reminder ? closeoutReminderEmail(invite, expires) : closeoutEmail(invite, expires);
+  }
   return {
     from: FROM,
     replyTo: REPLY_TO,

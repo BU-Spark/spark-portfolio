@@ -206,7 +206,17 @@ Never derive one from another. This has already been the source of one near-miss
   a Worker cron needs a `scheduled` export and OpenNext emits a fetch-only worker.
   `?dry=1` renders the message without posting or snapshotting.
 - The draft ready/blocked split in `listOpenApprovals` mirrors `publishBlockers()`
-  in `lib/project.ts`. Keep the two in step.
+  in `lib/project.ts`. Keep the two in step. So does the `publish` kind's filter.
+- **`publish` kind ("Ready to publish"):** latest close-out approved, visibility
+  `hidden`/`internal` (never `restricted` — that is a deliberate closed choice), no
+  publish blockers. Publish goes through `PATCH /api/projects/[id]` so its gate and
+  team check apply; "Not now" stamps `publish_dismissed_at` on that close-out row, so
+  the next approved close-out (a new row) prompts again. Approval never publishes.
+- **Close-out reminders** (`/api/closeout/reminders`, same token/org as the digest,
+  run as a second step of `weekly-digest.yml`): open close-outs that were emailed and
+  expire within 7 days. `reminded_at` is CLAIMED before sending (at-most-once under
+  overlap) and released only for failed sends. The workflow logs counts only — the
+  body lists PM emails and Actions logs on this repo are public.
 
 ## Conventions worth knowing
 - Image keys are bare S3 keys in a `text[]`; resolve via `imageUrl()` / `/api/img/[...key]`.

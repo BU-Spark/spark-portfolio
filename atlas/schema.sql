@@ -165,7 +165,9 @@ CREATE TABLE IF NOT EXISTS upload_requests (
   kind text NOT NULL DEFAULT 'screenshots'::text,
   term text,
   program_lead text,
-  draft jsonb NOT NULL DEFAULT '{}'::jsonb
+  draft jsonb NOT NULL DEFAULT '{}'::jsonb,
+  reminded_at timestamp with time zone,
+  publish_dismissed_at timestamp with time zone
 );
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_kind_chk CHECK ((kind = ANY (ARRAY['screenshots'::text, 'closeout'::text])));
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_pkey PRIMARY KEY (token);

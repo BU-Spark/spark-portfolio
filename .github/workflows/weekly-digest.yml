@@ -86,11 +86,44 @@ jobs:
                    -H 'Content-Length: 0')
 
           echo "HTTP $code"
-          # The token travels in the header, never the body, so echoing the response
-          # cannot leak it.
-          cat response.json; echo
+          # Public repo, public logs: the message text now names program leads, so
+          # print only the response's numbers/flags, never its text.
+          jq -c 'with_entries(select(.value|type=="number" or type=="boolean"))' response.json 2>/dev/null || echo "(non-JSON response)"
 
           if [ "$code" != "200" ]; then
             echo "::error::Digest endpoint returned HTTP $code"
+            exit 1
+          fi
+
+      # Close-out reminders ride on this schedule rather than a cron of their own:
+      # weekly cadence + the route's 7-day window = each link is reminded in exactly
+      # one run. Runs even if the digest step failed; they are independent.
+      - name: Send close-out reminders
+        if: ${{ !cancelled() }}
+        env:
+          DIGEST_URL: ${{ secrets.DIGEST_URL }}
+          DIGEST_TOKEN: ${{ secrets.DIGEST_TOKEN }}
+          DRY: ${{ inputs.dry && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          # Same Worker, sibling route: derived from DIGEST_URL so no new secret.
+          case "${DIGEST_URL:-}" in
+            */api/digest/weekly*) url="${DIGEST_URL%%/api/digest/weekly*}/api/closeout/reminders" ;;
+            *) echo "::error::DIGEST_URL must point at /api/digest/weekly to derive the reminders URL."; exit 1 ;;
+          esac
+          if [ "$DRY" = "1" ]; then url="${url}?dry=1"; fi
+
+          code=$(curl -sS -o reminders.json -w '%{http_code}' \
+                   -X POST "$url" \
+                   -H "Authorization: Bearer $DIGEST_TOKEN" \
+                   -H 'Content-Length: 0')
+
+          echo "HTTP $code"
+          # Counts only, never the body: it lists PM email addresses (and send
+          # errors can quote them), and this repo's Actions logs are public.
+          jq -c '{dry, count, sent, failed}' reminders.json || true
+
+          if [ "$code" != "200" ]; then
+            echo "::error::Reminders endpoint returned HTTP $code"
             exit 1
           fi
