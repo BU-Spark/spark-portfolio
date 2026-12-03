@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useToast } from "@/components/admin/useToast";
 import { currentTerm } from "@/lib/semester";
 import type { PdFields, PdFinding, PdVerdict } from "@/lib/pd-check";
+import { docIdFromUrl, docName, exportDoc } from "@/lib/google-doc";
 
 const ACCENT = "#0fa392";
 const MAX_FILES = 25;
@@ -109,6 +110,9 @@ export default function ImportPdPage() {
   const [busy, setBusy] = useState<"" | "check" | "import">("");
   const [dragging, setDragging] = useState(false);
   const [showPaste, setShowPaste] = useState(false);
+  const [links, setLinks] = useState("");
+  const [fetching, setFetching] = useState(false);
+  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
 
   useEffect(() => {
     fetch("/api/admin/terms")
@@ -149,6 +153,41 @@ export default function ImportPdPage() {
     }
     setPds((p) => [...p, ...read]);
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  // Read each linked doc in the browser as the signed-in admin (see lib/google-doc)
+  // and add it exactly like an uploaded .txt export, with its PD link filled in.
+  const addLinks = async () => {
+    if (!clientId) return;
+    const have = new Set(pds.map((p) => docIdFromUrl(p.pdUrl)).filter(Boolean));
+    const lines = links.split(/[\s,]+/).filter(Boolean);
+    const ids = [...new Set(lines.map(docIdFromUrl))];
+    const bad = lines.filter((l) => !docIdFromUrl(l)).length;
+    const todo = ids.filter((id): id is string => !!id && !have.has(id)).slice(0, MAX_FILES - pds.length);
+    if (bad) notify("err", `${bad} line${bad === 1 ? " is" : "s are"} not a Google Doc link`);
+    if (!todo.length) return;
+    setFetching(true);
+    const added: Pd[] = [];
+    const failed: string[] = [];
+    // Sequential: the first call may open Google's consent popup, and a burst of
+    // parallel exports gains little for a handful of docs.
+    for (const id of todo) {
+      try {
+        const [text, name] = await Promise.all([exportDoc(clientId, id, "text/plain"), docName(clientId, id)]);
+        if (!text.trim()) throw new Error("The doc is empty.");
+        if (new TextEncoder().encode(text).length > MAX_BYTES) throw new Error("The doc is over 1 MB as text.");
+        added.push({ key: `doc-${id}`, name, text, source: "file", pdUrl: `https://docs.google.com/document/d/${id}/edit`, choice: "", selected: true });
+      } catch (e) {
+        failed.push(e instanceof Error ? e.message : "Could not read the doc.");
+      }
+    }
+    setPds((p) => [...p, ...added]);
+    setFetching(false);
+    if (added.length) {
+      setLinks("");
+      notify("ok", `Added ${added.length} doc${added.length === 1 ? "" : "s"}`);
+    }
+    if (failed.length) notify("err", `${failed.length} could not be read: ${failed[0]}`);
   };
 
   const addPaste = () => {
@@ -272,6 +311,29 @@ export default function ImportPdPage() {
               In Google Docs: File → Download → Plain text (.txt) · up to {MAX_FILES} files, 1 MB each
             </div>
           </div>
+
+          {clientId && (
+            <div style={{ marginTop: 18 }}>
+              <label className="lab" htmlFor="pd-links">Or add Google Doc links</label>
+              <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+                <textarea
+                  id="pd-links"
+                  className="fld"
+                  value={links}
+                  onChange={(e) => setLinks(e.target.value)}
+                  placeholder={"https://docs.google.com/document/d/…\nOne link per line"}
+                  rows={2}
+                  style={{ minHeight: 48, flex: 1 }}
+                />
+                <button className="btn btn-dark" style={{ padding: "11px 18px" }} onClick={addLinks} disabled={!links.trim() || fetching || !!busy}>
+                  {fetching ? "Reading…" : "Add docs"}
+                </button>
+              </div>
+              <div className="hint">
+                Read in your browser with your own Google access (Google asks once). The PD link is filled in for you.
+              </div>
+            </div>
+          )}
 
           <div style={{ marginTop: 12 }}>
             {showPaste ? (
