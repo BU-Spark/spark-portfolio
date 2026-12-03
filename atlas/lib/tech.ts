@@ -105,7 +105,12 @@ const MEETING_RE = /^(?:client meeting|meeting\s*\d+|tab\s*\d+|quick recap)\b/i;
 const CONTACT_HEAD_RE = /^(?:first name|last name|email)$/i;
 // Unfilled template instructions, left behind when nobody filled the cell.
 const TEMPLATE_LINE_RE =
-  /^(?:list of tools|if a client works with|in most cases,? the client will not have this|include links to recommended|\/?\s*design system(?: used)?$)/i;
+  /^(?:list of tools|if a client works with|in most cases,? the client will not have this|include links to recommended|\/?\s*design system(?: used)?$|any branding or design assets|current brand guidelines|please speak with|be sure to confirm|note:\s*client owns the repo|bu access to\b)/i;
+// Older PD templates put these sections straight after the tech cell; none is tech,
+// and they often carry first-person client notes. Everything from one on is dropped.
+// ("Questions" is deliberately absent: real cells list more stack after it.)
+const SECTION_CUT_RE =
+  /^(?:suggested steps|ux design (?:needs|notes)|identified users|contact information|problem to be solved|additional information|more about the problem)\b/i;
 // A line that is only a placeholder, a stray "Data" header or punctuation.
 const PLACEHOLDER_LINE_RE = /^(?:\(?(?:tbd|n\/?a|confirm with client)\)?|data|[^\p{L}\p{N}]+)$/iu;
 const ANCHOR_RE = /\[[a-z]{1,2}\]/g; // Google Docs comment anchors: "[b]", "[ab]"
@@ -124,7 +129,7 @@ export function cleanTechNote(text: string): string {
   let end = lines.length;
   for (let i = 0; i < lines.length; i++) {
     const b = bare(lines[i]);
-    if (MEETING_RE.test(b) || /^role\s*[\t|]\s*(?:first name|last name|email)\b/i.test(b)) {
+    if (MEETING_RE.test(b) || SECTION_CUT_RE.test(b) || /^role\s*[\t|]\s*(?:first name|last name|email)\b/i.test(b)) {
       end = i;
       break;
     }

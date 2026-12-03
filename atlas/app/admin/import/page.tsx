@@ -211,6 +211,8 @@ interface ImportResult {
    *  wrote to a real project, so it is disclosed rather than assumed right. */
   fuzzyMatched?: string[];
   noBlurb?: string[];
+  /** PD values the sync refused to write (see ImportResult.held in lib/import.ts). */
+  held?: { project: string; field: string; why: string }[];
   error?: string;
 }
 
@@ -931,6 +933,21 @@ export default function ImportCSVPage() {
                     >
                       {result.noBlurb.join(", ")}
                     </div>
+                  </div>
+                )}
+
+                {result.held && result.held.length > 0 && (
+                  <div style={{ marginTop: 14 }}>
+                    <div style={nameListLabelStyle}>
+                      Not written: fix the PD, then sync again ({result.held.length})
+                    </div>
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18, fontSize: 12.5, color: "var(--sec)", lineHeight: 1.6 }}>
+                      {result.held.map((h, i) => (
+                        <li key={i}>
+                          <strong style={{ color: "var(--ink)" }}>{h.project}</strong> · {h.field}: {h.why}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 )}
 

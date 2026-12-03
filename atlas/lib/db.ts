@@ -29,7 +29,7 @@ import {
 import { deleteObject } from "./s3";
 import { connectOnceMore, isReadOnly } from "./retry";
 import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName } from "./gdocs";
-import { semesterRank, termsEqual } from "./semester";
+import { semesterRank, termsEqual, canonicalTerm } from "./semester";
 import { ORGS, canEdit, canMerge, type Actor } from "./authz";
 import { normalizeAliases, MAX_ALIASES } from "./project";
 
@@ -273,11 +273,15 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
       : {}),
   }));
   // Project-level roles + pdUrl are DERIVED from the latest run (highest
-  // semesterRank). Falls back to the legacy project columns when a run hasn't
-  // got the value yet (transition / pre-migration safety). Admin reads only.
+  // semesterRank). Admin reads only.
   const latest = includePrivate
     ? [...(r.runs ?? [])].sort((a, b) => semesterRank(b.term) - semesterRank(a.term))[0]
     : undefined;
+  // Roles: once a project has a run, the run is the ONLY source. The legacy
+  // top-level columns are stale copies nothing writes any more; falling back to
+  // them showed values like "Class Instructor MiHyun" after the run was cleaned.
+  const roleOf = (fromRun: string | null | undefined, legacy: string | null): string | null =>
+    latest ? fromRun ?? null : legacy ?? null;
   return {
     id: r.id,
     title: r.title,
@@ -296,14 +300,14 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
     blurbLocked: r.blurb_locked ?? false,
     // Team roles are admin-only and PER-SEMESTER — these project-level values are
     // DERIVED from the latest run (falling back to legacy columns pre-migration).
-    sparkProgramLead: includePrivate ? (latest?.sparkProgramLead ?? r.spark_program_lead ?? null) : null,
-    pm: includePrivate ? (latest?.pm ?? r.pm ?? null) : null,
-    tpm: includePrivate ? (latest?.tpm ?? r.tpm ?? null) : null,
-    seniorAdvisor: includePrivate ? (latest?.seniorAdvisor ?? r.senior_advisor ?? null) : null,
-    techAdvisor: includePrivate ? (latest?.techAdvisor ?? r.tech_advisor ?? null) : null,
-    eir: includePrivate ? (latest?.eir ?? r.eir ?? null) : null,
-    eirIsInstructor: includePrivate ? (latest?.eirIsInstructor ?? r.eir_is_instructor ?? false) : undefined,
-    classInstructors: includePrivate ? (latest?.classInstructors ?? r.class_instructors ?? []) : [],
+    sparkProgramLead: includePrivate ? roleOf(latest?.sparkProgramLead, r.spark_program_lead) : null,
+    pm: includePrivate ? roleOf(latest?.pm, r.pm) : null,
+    tpm: includePrivate ? roleOf(latest?.tpm, r.tpm) : null,
+    seniorAdvisor: includePrivate ? roleOf(latest?.seniorAdvisor, r.senior_advisor) : null,
+    techAdvisor: includePrivate ? roleOf(latest?.techAdvisor, r.tech_advisor) : null,
+    eir: includePrivate ? roleOf(latest?.eir, r.eir) : null,
+    eirIsInstructor: includePrivate ? (latest ? latest.eirIsInstructor ?? false : r.eir_is_instructor ?? false) : undefined,
+    classInstructors: includePrivate ? (latest ? latest.classInstructors ?? [] : r.class_instructors ?? []) : [],
     tech: r.tech ?? [],
     images: (r.images ?? []).map(imageUrl),
     featured: r.featured,
@@ -555,6 +559,9 @@ const RUN_ROLE_FIELDS: [keyof Run, string][] = [
 function cleanRuns(runs: Run[] | undefined | null): Run[] {
   return (runs ?? []).map((run) => {
     const out: Run = { ...run };
+    // "Season YYYY" or "" — the only shapes migration 007 accepts. A term that
+    // names no semester becomes "" rather than failing the whole write.
+    out.term = canonicalTerm(out.term);
     for (const [field] of RUN_ROLE_FIELDS) {
       (out[field] as string | null) = cleanPersonName(String(out[field] ?? "")) || null;
     }
@@ -807,7 +814,7 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
     add("status", patch.status);
   }
   if (patch.runs !== undefined) add("runs", JSON.stringify(cleanRuns(patch.runs)), "::jsonb");
-  if (patch.blurbTerm !== undefined) add("blurb_term", patch.blurbTerm);
+  if (patch.blurbTerm !== undefined) add("blurb_term", canonicalTerm(patch.blurbTerm) || null);
   if (!sets.length) return;
   vals.push(id);
   await query(

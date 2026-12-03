@@ -663,3 +663,20 @@ export function checkPd(
     fixList: fixListText(fields.title, findings),
   };
 }
+
+// Findings that mean a value must not be written by the automatic sync: each is
+// wrong on any page, not a style note. "Talks to students" is left out on purpose —
+// on current PDs it fires on fine third-person text ("Students will build…").
+const HOLD_BLURB = new Set(["blurb.email", "blurb.logistics", "blurb.template", "blurb.duplicated"]);
+const HOLD_TECH = new Set(["tech.contacts_bleed"]);
+
+/**
+ * Why the sync should NOT write this description / tech note, as messages
+ * (empty = safe to write). Runs the same rules as the Import from PDs check, on
+ * the exact values the sync would store.
+ */
+export function syncHolds(blurb: string, techNote: string): { blurb: string[]; tech: string[] } {
+  const found = judgePdFields({ ...parsePd(""), blurb: blurb || "", techNote: techNote || "" }, { term: "" });
+  const pick = (codes: Set<string>) => found.filter((f) => codes.has(f.code)).map((f) => f.message);
+  return { blurb: blurb ? pick(HOLD_BLURB) : [], tech: techNote ? pick(HOLD_TECH) : [] };
+}

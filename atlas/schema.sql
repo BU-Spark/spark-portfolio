@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS projects (
 ALTER TABLE projects ADD CONSTRAINT projects_pkey PRIMARY KEY (id);
 ALTER TABLE projects ADD CONSTRAINT projects_owner_org_chk CHECK ((owner_org = ANY (ARRAY['spark'::text, 'cds'::text])));
 ALTER TABLE projects ADD CONSTRAINT projects_status_chk CHECK ((status = ANY (ARRAY['pending'::text, 'active'::text, 'in_review'::text, 'complete'::text])));
+-- Migration 007 (semester spellings). Hand-added 2026-12-03, like the note below.
+ALTER TABLE projects ADD CONSTRAINT projects_run_term_chk CHECK ((NOT jsonb_path_exists(runs, '$[*]."term"?(@ != "" && !(@ like_regex "^(Spring|Summer|Fall) [0-9]{4}$"))'::jsonpath)));
+ALTER TABLE projects ADD CONSTRAINT projects_blurb_term_chk CHECK (((blurb_term IS NULL) OR (blurb_term = ''::text) OR (blurb_term ~ '^(Spring|Summer|Fall) [0-9]{4}$'::text)));
 -- HAND-EDITED 2026-11-05 to match migration 005 + prod's live definition (no DB access
 -- to regenerate). A regeneration from prod yields this same CHECK and drops this note.
 ALTER TABLE projects ADD CONSTRAINT projects_visibility_chk CHECK ((visibility = ANY (ARRAY['hidden'::text, 'restricted'::text, 'internal'::text, 'public'::text])));

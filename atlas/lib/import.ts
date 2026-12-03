@@ -38,6 +38,7 @@ import { buildIndex, findMatch, ensureRunForTerm, type IncomingRow } from "@/lib
 export { coerceRows, type IncomingRow } from "@/lib/import-match";
 import { semesterRank } from "@/lib/semester";
 import { parseTechStack } from "@/lib/tech";
+import { syncHolds } from "@/lib/pd-check";
 import type { Run } from "@/lib/types";
 
 /** One field the sync would change, for the dry-run preview. */
@@ -70,6 +71,10 @@ export interface ImportResult {
    *  are in `skipped` but nobody will find them in the inbox. */
   notInboxed: string[];
   noBlurb: string[];
+  /** A description or tech note the PD had but the sync refused to write, because
+   *  it holds an email, meeting logistics, template text, a double paste, or
+   *  contact details/credentials. The stored value is left as it was. */
+  held: { project: string; field: "description" | "tech note"; why: string }[];
   fuzzyMatched: string[];
   /** True when nothing was written. */
   dry?: boolean;
@@ -123,6 +128,18 @@ export async function runImport(
   const crossOrg: string[] = []; // matched, but the other org owns it
   const noBlurb: string[] = []; // matched, but PD text had no extractable block
   const fuzzyMatched: string[] = []; // resolved via edit-distance fallback
+  const held: ImportResult["held"] = []; // PD values refused by syncHolds
+  // The PD's description / tech note, or null when syncHolds refuses it (recorded in `held`).
+  const safeBlurb = (name: string, text: string): string | null => {
+    const why = text ? syncHolds(text, "").blurb : [];
+    if (why.length) held.push({ project: name, field: "description", why: why.join(" ") });
+    return text && !why.length ? text : null;
+  };
+  const safeTech = (name: string, note: string): boolean => {
+    const why = note ? syncHolds("", note).tech : [];
+    if (why.length) held.push({ project: name, field: "tech note", why: why.join(" ") });
+    return !why.length;
+  };
   let inboxed = 0;
   let inboxedNew = 0;
   const notInboxed: string[] = []; // skipped AND not queued for triage
@@ -157,8 +174,9 @@ export async function runImport(
       if (!/@/.test(name) && name.length >= 2) {
         let inboxLead = cleanPersonName(r.programLead || "");
         if (inboxLead) inboxLead = peopleAliasMap[normalizeName(inboxLead)] || inboxLead;
-        const parsedTech =
+        const parsedTech0 =
           r.techText && r.techText.trim() ? parseTechStack(r.techText) : null;
+        const parsedTech = parsedTech0 && safeTech(name, parsedTech0.raw) ? parsedTech0 : null;
         const pd = (r.pdUrl || "").trim();
         const repo = (r.github || "").trim();
         // A dry run still COUNTS what it would inbox (inboxed++ below) but writes no
@@ -171,7 +189,7 @@ export async function runImport(
             partner: cleanClientName(r.client || "") || splitClientProject(name).client,
             course: r.course || null,
             term: r.semester || null,
-            blurb: extractPdBlurb(r.pdText || "") || null,
+            blurb: safeBlurb(name, extractPdBlurb(r.pdText || "")),
             pdUrl: pd && /^https?:\/\//i.test(pd) ? pd : null,
             techNote: parsedTech?.raw ?? null,
             tech: parsedTech?.tags ?? [],
@@ -214,15 +232,17 @@ export async function runImport(
     // newer-or-equal to the one the stored blurb came from (or none yet).
     const incoming = semesterRank(r.semester);
     const stored = semesterRank(blurbTermById.get(match.id));
-    const blurb = extractPdBlurb(r.pdText || "");
+    const rawBlurb = extractPdBlurb(r.pdText || "");
     if (incoming >= stored) {
-      // Don't overwrite a blurb an admin has locked (hand-curated).
-      if (blurb && !match.blurbLocked) {
+      // Don't overwrite a blurb an admin has locked (hand-curated). Checked only
+      // here, so `held` lists only values the sync would otherwise have written.
+      const blurb = rawBlurb && !match.blurbLocked ? safeBlurb(name, rawBlurb) : null;
+      if (blurb) {
         patch.blurb = blurb;
         patch.blurbTerm = r.semester || null;
       }
     }
-    if (!blurb && r.pdText) noBlurb.push(name); // had a doc, but no recognizable block
+    if (!rawBlurb && r.pdText) noBlurb.push(name); // had a doc, but no recognizable block
 
     // Project Drive folder (admin-only). Prefer the direct "GFolder" URL; fall back
     // to the PD text. Fill-not-clobber.
@@ -248,9 +268,11 @@ export async function runImport(
       r.techText && r.techText.trim() ? r.techText : extractTechStack(r.pdText || "");
     if (techRaw && techRaw.trim()) {
       const parsed = parseTechStack(techRaw);
-      patch.techNote = parsed.raw;
-      if (parsed.tags.length && !(match.tech && match.tech.length)) {
-        patch.tech = parsed.tags;
+      if (safeTech(name, parsed.raw)) {
+        patch.techNote = parsed.raw;
+        if (parsed.tags.length && !(match.tech && match.tech.length)) {
+          patch.tech = parsed.tags;
+        }
       }
     }
 
@@ -378,6 +400,7 @@ export async function runImport(
     inboxedNew,
     notInboxed,
     noBlurb,
+    held,
     fuzzyMatched,
     ...(dry ? { dry: true as const, changes } : {}),
   };
