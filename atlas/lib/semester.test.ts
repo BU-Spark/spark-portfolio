@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { semesterRank } from "./semester";
+import { semesterRank, currentTerm, termsEqual } from "./semester";
 
 describe("semesterRank", () => {
   it("ranks later calendar terms higher", () => {
@@ -17,5 +17,24 @@ describe("semesterRank", () => {
     expect(semesterRank(undefined)).toBe(0);
     expect(semesterRank("TBD")).toBe(0);
     expect(semesterRank("Spring 2026")).toBeGreaterThan(semesterRank("TBD"));
+  });
+});
+
+describe("currentTerm", () => {
+  it("maps Jan–May to Spring, Jun–Aug to Summer, Sep–Dec to Fall", () => {
+    expect(currentTerm(new Date(2026, 0, 1))).toBe("Spring 2026");
+    expect(currentTerm(new Date(2026, 4, 31))).toBe("Spring 2026");
+    expect(currentTerm(new Date(2026, 5, 1))).toBe("Summer 2026");
+    expect(currentTerm(new Date(2026, 7, 31))).toBe("Summer 2026");
+    expect(currentTerm(new Date(2026, 8, 1))).toBe("Fall 2026");
+    expect(currentTerm(new Date(2026, 11, 31))).toBe("Fall 2026");
+  });
+});
+
+describe("termsEqual", () => {
+  it("compares by rank, falling back to text", () => {
+    expect(termsEqual("fall 2025", "Fall  2025")).toBe(true);
+    expect(termsEqual("Fall 2025", "Spring 2026")).toBe(false);
+    expect(termsEqual("", "")).toBe(true);
   });
 });

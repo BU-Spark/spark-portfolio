@@ -19,7 +19,6 @@ import {
   updateProject,
   upsertPersonRole,
   getProjectRuns,
-  termsEqual,
   type ProjectPatch,
 } from "@/lib/db";
 import {
@@ -35,7 +34,7 @@ import {
 // IncomingRow/coerceRows live in import-match.ts because this module is
 // `server-only` and therefore untestable; re-exported so the feed contract still
 // reads as belonging to the importer.
-import { buildIndex, findMatch, type IncomingRow } from "@/lib/import-match";
+import { buildIndex, findMatch, ensureRunForTerm, type IncomingRow } from "@/lib/import-match";
 export { coerceRows, type IncomingRow } from "@/lib/import-match";
 import { semesterRank } from "@/lib/semester";
 import { parseTechStack } from "@/lib/tech";
@@ -258,13 +257,16 @@ export async function runImport(
     // Spark! team roles, per-semester. The tracker cell usually holds only a FIRST
     // name; the PD's contact table holds the full name + email, so prefer the PD
     // full name when it's the same person, else keep the tracker value.
-    const rawRuns = await getProjectRuns(match.id);
+    const storedRuns = await getProjectRuns(match.id);
     // Only attribute per-run roles/PD when the tracker semester is unambiguous — a
-    // blank/unreadable semester must NOT silently land on an arbitrary run.
-    const runIdx =
+    // blank/unreadable semester must NOT silently land on an arbitrary run. A
+    // readable semester with no run yet gets one (it used to drop the roles).
+    const ensured =
       semesterRank(r.semester) > 0
-        ? rawRuns.findIndex((rn) => termsEqual(rn.term, r.semester))
-        : -1;
+        ? ensureRunForTerm(storedRuns, r.semester as string, r.course)
+        : { runs: storedRuns, idx: -1, added: false };
+    const rawRuns = ensured.runs;
+    const runIdx = ensured.idx;
     const roleUpdates: Partial<Run> = {};
     const contacts = extractContacts(r.pdText || "");
     const resolveRole = async (
@@ -307,7 +309,11 @@ export async function runImport(
     if (runIdx >= 0 && pdLink && /^https?:\/\//i.test(pdLink) && !rawRuns[runIdx].pdUrl) {
       roleUpdates.pdUrl = pdLink;
     }
-    if (runIdx >= 0 && Object.keys(roleUpdates).length) {
+    // A new run is only worth writing if it carries something beyond the term.
+    if (
+      runIdx >= 0 &&
+      (Object.keys(roleUpdates).length || (ensured.added && rawRuns[runIdx].course))
+    ) {
       patch.runs = rawRuns.map((rn, i) => (i === runIdx ? { ...rn, ...roleUpdates } : rn));
     }
 
@@ -326,8 +332,17 @@ export async function runImport(
             to: String(v ?? ""),
           });
         }
-        if (runIdx >= 0) {
-          const before = rawRuns[runIdx] as unknown as Record<string, unknown>;
+        if (patch.runs && ensured.added) {
+          changes.push({
+            project: match.id,
+            tracker: name,
+            field: `runs[${rawRuns[runIdx].term}]`,
+            from: "",
+            to: `new run${rawRuns[runIdx].course ? ` (${rawRuns[runIdx].course})` : ""}`,
+          });
+        }
+        if (patch.runs) {
+          const before = (ensured.added ? {} : rawRuns[runIdx]) as unknown as Record<string, unknown>;
           for (const [k, v] of Object.entries(roleUpdates)) {
             const from = String(before[k] ?? "");
             const to = String(v ?? "");

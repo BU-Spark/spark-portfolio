@@ -29,7 +29,7 @@ import {
 import { deleteObject } from "./s3";
 import { connectOnceMore, isReadOnly } from "./retry";
 import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName } from "./gdocs";
-import { semesterRank } from "./semester";
+import { semesterRank, termsEqual } from "./semester";
 import { ORGS, canEdit, canMerge, type Actor } from "./authz";
 import { normalizeAliases, MAX_ALIASES } from "./project";
 
@@ -578,12 +578,8 @@ function cleanRuns(runs: Run[] | undefined | null): Run[] {
   });
 }
 
-// True when two term strings name the same semester (rank-based, format-tolerant).
-export function termsEqual(a: string | undefined | null, b: string | undefined | null): boolean {
-  const ra = semesterRank(a), rb = semesterRank(b);
-  if (ra && rb) return ra === rb;
-  return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
-}
+// Pure, so it lives in semester.ts where tested helpers can reach it.
+export { termsEqual };
 
 export async function addProject(p: NewProject): Promise<void> {
   // Fall back to 'spark' rather than trusting an unvalidated value through to the
@@ -1504,6 +1500,22 @@ export async function createProjectFromInbox(
   // CDS admin turn a Spark-sourced row into a CDS-owned project, which is the same
   // identity laundering the importer fix closed, one step later.
   if (!canEdit(actor, row.org)) return "forbidden";
+  const projectId = await createProjectFromPayload(row, row.org);
+  await query(`DELETE FROM import_inbox WHERE id = $1`, [id]);
+  return projectId;
+}
+
+/**
+ * The creation half of inbox Create, shared with the PD import so both land a new
+ * project in the same state. `org` must come from the server (the inbox row's feed,
+ * or the acting admin's session). `status` is optional and validated by addProject;
+ * visibility is never set here beyond what the inbox path always did.
+ */
+export async function createProjectFromPayload(
+  row: InboxPayload,
+  org: string,
+  status?: string
+): Promise<string> {
   const projectId = await uniqueProjectId(row.rawName);
   // Roles + PD link are per-semester — embed them on the run for this row's term.
   const roleFields = await inboxRoleRunFields(row.roles);
@@ -1531,14 +1543,14 @@ export async function createProjectFromInbox(
     repoUrl: row.repoUrl,
     published: !!(row.blurb && row.blurb.trim()), // auto-publish when blurb present; stay draft otherwise
     custom: false,
-    ownerOrg: row.org, // addProject derives surfaces from this
+    ownerOrg: org, // addProject derives surfaces from this
+    status,
   });
   // addProject doesn't carry tech_note / blurb_term — apply via patch.
   const patch: ProjectPatch = {};
   if (row.techNote) patch.techNote = row.techNote;
   if (row.term) patch.blurbTerm = row.term;
   if (Object.keys(patch).length) await updateProject(projectId, patch);
-  await query(`DELETE FROM import_inbox WHERE id = $1`, [id]);
   return projectId;
 }
 

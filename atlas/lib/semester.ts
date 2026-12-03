@@ -8,3 +8,16 @@ export function semesterRank(semester: string | undefined | null): number {
   if (!m) return 0;
   return parseInt(m[2], 10) * 10 + (TERM_IDX[m[1].toLowerCase()] || 0);
 }
+
+/** True when two term strings name the same semester (rank-based, format-tolerant). */
+export function termsEqual(a: string | undefined | null, b: string | undefined | null): boolean {
+  const ra = semesterRank(a), rb = semesterRank(b);
+  if (ra && rb) return ra === rb;
+  return (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
+}
+
+/** The Spark term a date falls in: Jan–May Spring, Jun–Aug Summer, Sep–Dec Fall. */
+export function currentTerm(d: Date = new Date()): string {
+  const m = d.getMonth();
+  return `${m <= 4 ? "Spring" : m <= 7 ? "Summer" : "Fall"} ${d.getFullYear()}`;
+}

@@ -465,7 +465,11 @@ export default function ImportCSVPage() {
           <Link href="/admin/inbox" style={{ color: ACCENT }}>
             import inbox
           </Link>{" "}
-          for triage.
+          for triage. Have Project Description docs instead?{" "}
+          <Link href="/admin/import/pd" style={{ color: ACCENT }}>
+            Import from PDs
+          </Link>
+          .
         </p>
 
         {/* ── File drop zone ── */}
