@@ -1,0 +1,284 @@
+// End-of-semester PM close-out: the pure half (no db/session/network), so it is
+// testable — same split as lib/checks.ts and lib/pd-check.ts.
+//
+//   coerceDraft      — untrusted JSON → a draft of the right shape (never trust it)
+//   validateCloseout — what blocks a submit / an approve, per field
+//   diffCloseout     — old → new per field, contributors as added/removed/changed
+//   canApprove       — only the chosen program lead, or a super admin
+//   cleanProgramLeads — the settings list, validated
+import { syncHolds } from "./pd-check";
+import { publishBlockers } from "./project";
+import type { Run } from "./types";
+
+export interface CloseoutContributor {
+  firstName: string;
+  lastName: string;
+  githubUsername: string;
+  email: string;
+}
+
+export interface CloseoutDraft {
+  blurb: string;
+  tech: string[];
+  topics: string[];
+  repoUrl: string;
+  prodUrl: string;
+  contributors: CloseoutContributor[];
+  programLead: string; // the chosen lead's email
+}
+
+export interface ProgramLead {
+  name: string;
+  email: string;
+}
+
+export interface Problem {
+  field: string; // "blurb", "topics", "contributors.3.email", "project", …
+  message: string;
+  severity: "blocker" | "warning";
+}
+
+export const LIMITS = {
+  blurb: 2000,
+  techTags: 30,
+  techTag: 60,
+  topics: 20,
+  url: 500,
+  contributors: 40,
+  name: 80,
+  github: 39, // GitHub's own maximum
+  email: 254,
+  programLeads: 20,
+} as const;
+
+// Hard ceilings applied while coercing, well above the validation caps, so the
+// stored draft is bounded but an over-cap value is still REPORTED, not silently cut.
+const CEIL_STR = 10_000;
+const CEIL_ARR = 200;
+
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GITHUB_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
+const str = (v: unknown): string => (typeof v === "string" ? v.trim().slice(0, CEIL_STR) : "");
+const strList = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? [...new Set(v.slice(0, CEIL_ARR).map(str).filter(Boolean))]
+    : [];
+
+/** "https://github.com/foo", "@foo", "foo" → "foo". */
+export function normalizeGithub(v: string): string {
+  return v
+    .trim()
+    .replace(/^https?:\/\/(www\.)?github\.com\//i, "")
+    .replace(/^@/, "")
+    .replace(/\/+$/, "");
+}
+
+export function emptyDraft(): CloseoutDraft {
+  return { blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "" };
+}
+
+/** Untrusted input → a well-formed draft. Unknown keys are dropped. */
+export function coerceDraft(raw: unknown): CloseoutDraft {
+  const o = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const contributors = Array.isArray(o.contributors)
+    ? o.contributors.slice(0, CEIL_ARR).map((c) => {
+        const r = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+        return {
+          firstName: str(r.firstName),
+          lastName: str(r.lastName),
+          githubUsername: normalizeGithub(str(r.githubUsername)),
+          email: str(r.email).toLowerCase(),
+        };
+      })
+      // A row with nothing in it is an unfilled "add row", not a contributor.
+      .filter((c) => c.firstName || c.lastName || c.githubUsername || c.email)
+    : [];
+  return {
+    blurb: str(o.blurb),
+    tech: strList(o.tech),
+    topics: strList(o.topics),
+    repoUrl: str(o.repoUrl),
+    prodUrl: str(o.prodUrl),
+    contributors,
+    programLead: str(o.programLead).toLowerCase(),
+  };
+}
+
+function isHttpUrl(v: string): boolean {
+  try {
+    const u = new URL(v);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export interface ValidateContext {
+  topicVocabulary: readonly string[];
+  /** Omit to skip the lead check (approve time: the approver IS the check). */
+  programLeads?: readonly ProgramLead[];
+  /** The project's runs, for publishBlockers. The PM can't edit these. */
+  runs: Run[];
+}
+
+export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Problem[] {
+  const out: Problem[] = [];
+  const block = (field: string, message: string) => out.push({ field, message, severity: "blocker" });
+  const warn = (field: string, message: string) => out.push({ field, message, severity: "warning" });
+
+  // Description: the same rules the PD sync refuses to write, plus the publish gate.
+  if (d.blurb.length > LIMITS.blurb) block("blurb", `Keep the description under ${LIMITS.blurb} characters.`);
+  for (const m of syncHolds(d.blurb, "").blurb) block("blurb", m);
+  for (const b of publishBlockers({ blurb: d.blurb, runs: ctx.runs })) {
+    if (b === "description") block("blurb", "Add a description of the project.");
+    else block("project", `This project has no ${b} on record — reply to the email and BU Spark! will fix it.`);
+  }
+
+  if (d.tech.length > LIMITS.techTags) block("tech", `At most ${LIMITS.techTags} technologies.`);
+  if (d.tech.some((t) => t.length > LIMITS.techTag)) block("tech", `Each technology must be under ${LIMITS.techTag} characters.`);
+
+  if (d.topics.length > LIMITS.topics) block("topics", `At most ${LIMITS.topics} topics.`);
+  const vocab = new Set(ctx.topicVocabulary);
+  const unknown = d.topics.filter((t) => !vocab.has(t));
+  if (unknown.length) block("topics", `Not a listed topic: ${unknown.join(", ")}.`);
+
+  for (const f of ["repoUrl", "prodUrl"] as const) {
+    const v = d[f];
+    if (!v) continue;
+    if (v.length > LIMITS.url) block(f, `Keep the link under ${LIMITS.url} characters.`);
+    else if (!isHttpUrl(v)) block(f, "Must be a full http(s):// link.");
+  }
+  if (!d.repoUrl) warn("repoUrl", "No repository link.");
+
+  if (d.contributors.length > LIMITS.contributors) {
+    block("contributors", `At most ${LIMITS.contributors} contributors.`);
+  }
+  if (!d.contributors.length) warn("contributors", "No contributors listed.");
+  d.contributors.forEach((c, i) => {
+    const f = `contributors.${i}`;
+    if (!c.firstName && !c.lastName) block(`${f}.name`, "Name is required.");
+    if (c.firstName.length > LIMITS.name || c.lastName.length > LIMITS.name) {
+      block(`${f}.name`, `Names must be under ${LIMITS.name} characters.`);
+    }
+    if (c.githubUsername && (c.githubUsername.length > LIMITS.github || !GITHUB_RE.test(c.githubUsername))) {
+      block(`${f}.githubUsername`, "Not a valid GitHub username.");
+    }
+    if (c.email) {
+      if (c.email.length > LIMITS.email || !EMAIL_RE.test(c.email)) block(`${f}.email`, "Not a valid email address.");
+      else if (!c.email.endsWith("@bu.edu")) warn(`${f}.email`, "Not a BU email address.");
+    }
+  });
+
+  if (ctx.programLeads) {
+    if (!ctx.programLeads.length) {
+      block("programLead", "No program leads are set up yet — reply to the email and BU Spark! will fix it.");
+    } else if (!d.programLead) {
+      block("programLead", "Pick your program lead.");
+    } else if (!ctx.programLeads.some((l) => l.email.toLowerCase() === d.programLead)) {
+      block("programLead", "Pick a program lead from the list.");
+    }
+  }
+  return out;
+}
+
+export const hasBlockers = (ps: Problem[]) => ps.some((p) => p.severity === "blocker");
+
+/** Only the lead the PM chose, or a super admin, may sign off. */
+export function canApprove(actor: { email: string; isSuper: boolean }, programLead: string | null | undefined): boolean {
+  if (actor.isSuper) return true;
+  const lead = (programLead ?? "").trim().toLowerCase();
+  return !!lead && actor.email.trim().toLowerCase() === lead;
+}
+
+// ── Diff ────────────────────────────────────────────────────────────────────
+
+export interface ProjectFields {
+  blurb: string;
+  tech: string[];
+  topics: string[];
+  repoUrl: string;
+  prodUrl: string;
+}
+
+export interface FieldChange {
+  field: keyof ProjectFields;
+  before: string | string[];
+  after: string | string[];
+}
+
+export interface CloseoutDiff {
+  fields: FieldChange[];
+  contributors: {
+    added: CloseoutContributor[];
+    removed: CloseoutContributor[];
+    changed: { before: CloseoutContributor; after: CloseoutContributor }[];
+  };
+}
+
+const lc = (s: string) => s.trim().toLowerCase();
+const fullName = (c: CloseoutContributor) => lc(`${c.firstName} ${c.lastName}`);
+
+// Same person if a stable handle matches (email, then GitHub), else the name.
+function samePerson(a: CloseoutContributor, b: CloseoutContributor): boolean {
+  if (a.email && b.email) return lc(a.email) === lc(b.email);
+  if (a.githubUsername && b.githubUsername) return lc(a.githubUsername) === lc(b.githubUsername);
+  return !!fullName(a).trim() && fullName(a) === fullName(b);
+}
+
+const rowEqual = (a: CloseoutContributor, b: CloseoutContributor) =>
+  a.firstName === b.firstName &&
+  a.lastName === b.lastName &&
+  lc(a.githubUsername) === lc(b.githubUsername) &&
+  lc(a.email) === lc(b.email);
+
+export function diffCloseout(
+  before: ProjectFields,
+  beforeContributors: CloseoutContributor[],
+  after: CloseoutDraft
+): CloseoutDiff {
+  const fields: FieldChange[] = [];
+  for (const f of ["blurb", "repoUrl", "prodUrl"] as const) {
+    if ((before[f] ?? "").trim() !== after[f]) fields.push({ field: f, before: before[f] ?? "", after: after[f] });
+  }
+  for (const f of ["tech", "topics"] as const) {
+    if (JSON.stringify(before[f] ?? []) !== JSON.stringify(after[f])) {
+      fields.push({ field: f, before: before[f] ?? [], after: after[f] });
+    }
+  }
+
+  const unmatched = [...beforeContributors];
+  const added: CloseoutContributor[] = [];
+  const changed: { before: CloseoutContributor; after: CloseoutContributor }[] = [];
+  for (const a of after.contributors) {
+    const i = unmatched.findIndex((b) => samePerson(a, b));
+    if (i < 0) {
+      added.push(a);
+      continue;
+    }
+    const [b] = unmatched.splice(i, 1);
+    if (!rowEqual(a, b)) changed.push({ before: b, after: a });
+  }
+  return { fields, contributors: { added, removed: unmatched, changed } };
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+export function cleanProgramLeads(raw: unknown): { leads: ProgramLead[] } | { error: string } {
+  if (!Array.isArray(raw)) return { error: "Program leads must be a list." };
+  const leads: ProgramLead[] = [];
+  const seen = new Set<string>();
+  for (const r of raw) {
+    const o = r && typeof r === "object" ? (r as Record<string, unknown>) : {};
+    const name = typeof o.name === "string" ? o.name.trim() : "";
+    const email = typeof o.email === "string" ? o.email.trim().toLowerCase() : "";
+    if (!name && !email) continue; // an unfilled row
+    if (!name || name.length > LIMITS.name) return { error: `Each program lead needs a name (under ${LIMITS.name} characters).` };
+    if (!EMAIL_RE.test(email) || email.length > LIMITS.email) return { error: `"${name}" needs a valid email address.` };
+    if (seen.has(email)) return { error: `${email} is listed twice.` };
+    seen.add(email);
+    leads.push({ name, email });
+  }
+  if (leads.length > LIMITS.programLeads) return { error: `At most ${LIMITS.programLeads} program leads.` };
+  return { leads };
+}

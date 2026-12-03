@@ -161,11 +161,17 @@ CREATE TABLE IF NOT EXISTS upload_requests (
   submitted_at timestamp with time zone,
   reviewed_at timestamp with time zone,
   reviewed_by text,
-  review_note text
+  review_note text,
+  kind text NOT NULL DEFAULT 'screenshots'::text,
+  term text,
+  program_lead text,
+  draft jsonb NOT NULL DEFAULT '{}'::jsonb
 );
+ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_kind_chk CHECK ((kind = ANY (ARRAY['screenshots'::text, 'closeout'::text])));
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_pkey PRIMARY KEY (token);
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_project_id_fkey FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE;
 CREATE INDEX idx_upload_requests_expires ON public.upload_requests USING btree (expires_at);
+CREATE INDEX idx_upload_requests_kind_term ON public.upload_requests USING btree (kind, term);
 CREATE INDEX idx_upload_requests_project ON public.upload_requests USING btree (project_id);
 CREATE INDEX idx_upload_requests_status ON public.upload_requests USING btree (status);
 

@@ -3,11 +3,19 @@
 //   GET  → current settings (public; the gallery + admin forms read it)
 //   PUT  → save settings (admin session required)
 import { revalidateTag } from "next/cache";
-import { requireSuper } from "@/lib/actor";
-import { getGallerySettings, saveGallerySettings } from "@/lib/db";
+import { requireAdmin, requireSuper } from "@/lib/actor";
+import { getGallerySettings, saveGallerySettings, getProgramLeads } from "@/lib/db";
+import { cleanProgramLeads } from "@/lib/closeout";
 import type { GallerySettings } from "@/lib/types";
 
-export async function GET() {
+export async function GET(req: Request) {
+  // Program leads (names + emails) are staff data, so they are never in the public
+  // payload — the editor asks for them separately, signed in.
+  if (new URL(req.url).searchParams.has("programLeads")) {
+    const g = await requireAdmin();
+    if (!g.ok) return g.res;
+    return Response.json({ programLeads: await getProgramLeads() });
+  }
   return Response.json(await getGallerySettings());
 }
 
@@ -43,6 +51,17 @@ export async function PUT(req: Request) {
     if (v !== undefined && clean(v).length === 0) {
       return Response.json({ error: `${label} can't be empty; keep at least one value` }, { status: 400 });
     }
+  }
+
+  // Absent → keep what's stored. The main settings form never sends this field
+  // (GET never returns it), so its saves cannot overwrite the leads editor's.
+  let programLeads: NonNullable<GallerySettings["programLeads"]>;
+  if (body.programLeads !== undefined) {
+    const r = cleanProgramLeads(body.programLeads);
+    if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
+    programLeads = r.leads;
+  } else {
+    programLeads = await getProgramLeads();
   }
 
   const current = await getGallerySettings();
@@ -100,10 +119,12 @@ export async function PUT(req: Request) {
     thumbBadge: ["discipline", "course", "program"].includes(String(body.thumbBadge))
       ? (body.thumbBadge as GallerySettings["thumbBadge"])
       : current.thumbBadge,
+    programLeads,
   };
 
   await saveGallerySettings(next);
   revalidateTag("gallery-settings", { expire: 0 });
   revalidateTag("projects", { expire: 0 }); // discipline/clientType vocab affects gallery facets
-  return Response.json({ ok: true, settings: next });
+  // Leads left out of the echo for the same reason GET leaves them out.
+  return Response.json({ ok: true, settings: { ...next, programLeads: undefined } });
 }

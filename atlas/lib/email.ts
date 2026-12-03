@@ -29,9 +29,56 @@ export function emailConfigured(): boolean {
  * Best-effort send. Returns { sent: false } (never throws) when Resend isn't
  * configured or the send fails, so the caller always falls back to copy-link.
  */
-export type Invite = { to: string; url: string; projectTitle: string; expiresAt: string };
+export type Invite = {
+  to: string;
+  url: string;
+  projectTitle: string;
+  expiresAt: string;
+  // End-of-semester close-out: a different message, same send machinery.
+  kind?: "screenshots" | "closeout";
+  term?: string | null;
+  note?: string | null; // a sign-off "send back" note, shown in the email
+};
 
-function inviteEmail({ to, url, projectTitle, expiresAt }: Invite) {
+function closeoutEmail({ to, url, projectTitle, term, note }: Invite, expires: string) {
+  const sentBack = !!note;
+  const t = term ? ` (${escapeHtml(term)})` : "";
+  return {
+    from: FROM,
+    replyTo: REPLY_TO,
+    to,
+    subject: sentBack
+      ? `Changes requested: close-out for "${projectTitle}" — BU Spark!`
+      : `Close out "${projectTitle}" for the semester — BU Spark!`,
+    html: `
+        <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
+          <p>Hi,</p>
+          ${
+            sentBack
+              ? `<p>Your program lead looked at the semester close-out for
+                 <strong>${escapeHtml(projectTitle)}</strong>${t} and asked for a few changes:</p>
+                 <blockquote style="margin:0 0 14px;padding:10px 14px;background:#fdf3dd;border-left:3px solid #9a6a00;color:#5a4300">
+                   ${escapeHtml(note ?? "")}</blockquote>`
+              : `<p>The semester is wrapping up. Please check the details for
+                 <strong>${escapeHtml(projectTitle)}</strong>${t} — the description, links, tech,
+                 team and screenshots — and send them to your program lead for sign-off.</p>
+                 <p>Everything is pre-filled from what we have. It takes about ten minutes, and
+                 you can save a draft and come back.</p>`
+          }
+          <p><a href="${url}" style="display:inline-block;background:#0fa392;color:#fff;
+             text-decoration:none;padding:11px 20px;border-radius:7px;font-weight:600">
+             ${sentBack ? "Update the close-out →" : "Open the close-out form →"}</a></p>
+          <p style="color:#6a6f74;font-size:13px">Or paste this link into your browser:<br>
+             <a href="${url}">${url}</a></p>
+          <p style="color:#9a9a9a;font-size:12.5px">This link is for this project only and
+             expires on ${expires}. Nothing changes on the project until your program lead
+             signs off. No login required.</p>
+        </div>`,
+  };
+}
+
+function inviteEmail(invite: Invite) {
+  const { to, url, projectTitle, expiresAt } = invite;
   // The real date, not "14 days": a re-send reuses the link's original expiry.
   const expires = new Date(expiresAt).toLocaleDateString("en-US", {
     month: "long",
@@ -39,6 +86,7 @@ function inviteEmail({ to, url, projectTitle, expiresAt }: Invite) {
     year: "numeric",
     timeZone: "America/New_York",
   });
+  if (invite.kind === "closeout") return closeoutEmail(invite, expires);
   return {
     from: FROM,
     replyTo: REPLY_TO,

@@ -168,6 +168,9 @@ function UploadsPageInner() {
             {reviewCount} pending
           </span>
         )}
+        <Link href="/admin/closeout" className="btn-sm" style={{ textDecoration: "none" }}>
+          Semester close-out →
+        </Link>
       </PageHeader>
 
       <div className="content" style={{ maxWidth: 920 }}>

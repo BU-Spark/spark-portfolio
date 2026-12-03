@@ -163,6 +163,10 @@ export interface GallerySettings {
   // `value` overrides the live count when set (admin-entered); otherwise the
   // count is derived (projects = list length, students = contributor count).
   heroStats?: { show: boolean; metric: "projects" | "students"; text: string; value?: number }[];
+  // Who may sign off a PM close-out. Stored in the same row but NEVER returned by
+  // getGallerySettings (whose result reaches public pages): read it with
+  // getProgramLeads(). Filled in the admin UI; defaults to [] in code.
+  programLeads?: { name: string; email: string }[];
 }
 
 // --- Delegated screenshot uploads (magic link) -------------------------------
@@ -189,4 +193,10 @@ export interface UploadRequest {
   expiresAt: string;
   submittedAt: string | null;
   reviewNote: string | null;
+  // End-of-semester close-out (008). Screenshot rows: kind 'screenshots', the rest empty.
+  kind?: "screenshots" | "closeout";
+  term?: string | null;
+  programLead?: string | null; // email of the lead who must sign off
+  draft?: unknown; // the PM's form — UNTRUSTED, always coerceDraft() before use
+  reviewedAt?: string | null;
 }

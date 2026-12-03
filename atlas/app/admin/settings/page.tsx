@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { GallerySettings, FacetKey } from "@/lib/types";
 import PageHeader from "@/components/admin/PageHeader";
+import ProgramLeadsEditor from "@/components/admin/ProgramLeadsEditor";
 import AdminsPanel from "@/components/admin/AdminsPanel";
 import { useActor } from "@/components/admin/ActorContext";
 import { useToast } from "@/components/admin/useToast";
@@ -253,7 +254,8 @@ function SettingsForm({
               onDuplicate={(v) => notify("err", `“${v}” is already in the list.`)}
             />
 
-            {/* ProgramLeadsEditor goes here (Lists tab, below the vocabularies). */}
+            {/* Saves on its own (settings API ?programLeads); the main Save bar never touches it. */}
+            <ProgramLeadsEditor />
 
               </>
             )}
