@@ -5,6 +5,7 @@
 // /api/import). The CSV is parsed entirely in the browser — no third-party lib.
 import { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import { useToast } from "@/components/admin/useToast";
 
 const ACCENT = "#0fa392";
@@ -458,8 +459,9 @@ export default function ImportCSVPage() {
   return (
     <>
       <div className="wrap">
-        <div className="page-eyebrow">Ingestion</div>
-        <h1 className="page">Import CSV</h1>
+        <div className="page-eyebrow">Catalog</div>
+        <h1 className="page">Add projects</h1>
+        <AddProjectsTabs current="/admin/import" />
         <p className="subcopy">
           Upload a CSV exported from the Spark! PM tracker Google Sheet. Columns are matched
           case-insensitively — unrecognized columns are ignored. Rows that don&apos;t match

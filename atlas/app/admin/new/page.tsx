@@ -7,6 +7,7 @@
 // tag inputs, four image slots, and a sticky sidebar (gallery status + recent).
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import {
   SPARK_CLIENT_TYPES,
   SPARK_TERMS,
@@ -302,7 +303,7 @@ export default function AddProjectPage() {
   return (
     <>
       {toastEl}
-      <PageHeader eyebrow="Catalog / Create" title="Add a project">
+      <PageHeader eyebrow="Catalog" title="Add projects">
         {/* Read-only: ownership is set server-side from the session, never from this
             form, so a client can't create a project owned by the other team. It's
             shown because it also decides which gallery the project starts on. */}
@@ -314,6 +315,7 @@ export default function AddProjectPage() {
         </button>
       </PageHeader>
       <div className="content">
+        <AddProjectsTabs current="/admin/new" />
         <div
           style={{
             display: "grid",
@@ -885,7 +887,7 @@ export default function AddProjectPage() {
                         </div>
                         <div style={{ display: "flex", gap: 12, marginTop: 6 }}>
                           <Link
-                            href={`/admin/edit/${p.id}`}
+                            href={`/admin/projects/${p.id}`}
                             className="tlink"
                           >
                             Edit →

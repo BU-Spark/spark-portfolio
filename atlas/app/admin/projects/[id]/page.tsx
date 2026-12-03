@@ -1,16 +1,15 @@
-// Admin — READ-ONLY full project detail. Mirrors the public project page's
-// visual style (gallery, client block, runs, tech, links) but ALSO surfaces
-// every admin-only field (team roles, student contributors, contact / PD doc /
-// tech note, per-run students + team id) inside a gated "Admin only" zone.
-// Reached by clicking a row in the manage list. The /admin/* path is
-// middleware-auth-gated, so this server component renders admin-only data
-// without any extra auth. NOT a "use client" page. Spark Control redesign:
-// the dark rail + canvas come from the admin layout; this page renders a
-// PageHeader + a `.content` body, no in-page topbar.
+// Admin — the ONE per-project page (/admin/edit/[id] redirects here). This
+// server half renders the read-only Overview — a preview of the SAVED project in
+// the public page's visual style (gallery, client block, runs, tech, links) plus
+// an at-a-glance panel and a "to publish, add" checklist — and hands it to the
+// client ProjectEditor, which renders the sticky section nav and the editable
+// sections (details, links, internal, media, semesters & team, publishing).
+// The /admin/* path is middleware-auth-gated and the admin layout resolves the
+// actor, so this renders admin-only data without any extra auth.
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import PageHeader from "@/components/admin/PageHeader";
-import { getProjectAdmin, listContributors } from "@/lib/db";
+import { getProjectAdmin } from "@/lib/db";
+import ProjectEditor from "./ProjectEditor";
 import { courseLabel } from "@/lib/data";
 import { disciplineColor } from "@/lib/colors";
 import ProjectGallery from "@/components/ProjectGallery";
@@ -23,18 +22,6 @@ import {
   termRank,
 } from "@/lib/project";
 import { cleanBlurb } from "@/lib/gdocs";
-import { parseTechStack } from "@/lib/tech";
-import type { Contributor, Run } from "@/lib/types";
-
-// Team roles are per-semester now — keyed on Run, rendered for each run below.
-const TEAM_ROLES: [keyof Run, string][] = [
-  ["sparkProgramLead", "Program Lead"],
-  ["pm", "PM"],
-  ["tpm", "TPM"],
-  ["seniorAdvisor", "Senior Advisor"],
-  ["techAdvisor", "Tech Advisor"],
-  ["eir", "EIR"],
-];
 
 const muted = (v?: string | null) => (v && v.trim() ? v.trim() : null);
 
@@ -46,10 +33,7 @@ export default async function AdminProjectDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [project, contributors] = await Promise.all([
-    getProjectAdmin(id),
-    listContributors(id),
-  ]);
+  const project = await getProjectAdmin(id);
   if (!project) notFound();
 
   const color = disciplineColor(primaryDiscipline(project));
@@ -68,67 +52,19 @@ export default async function AdminProjectDetailPage({
     (a, b) => termRank(b) - termRank(a),
   );
 
-  // Group contributors by term (semester); null/empty term → "Unspecified".
-  const byTerm = new Map<string, Contributor[]>();
-  for (const c of contributors) {
-    const t = muted(c.term) ?? "Unspecified term";
-    if (!byTerm.has(t)) byTerm.set(t, []);
-    byTerm.get(t)!.push(c);
-  }
-  const contribTerms = [...byTerm.keys()].sort((a, b) => {
-    if (a === "Unspecified term") return 1;
-    if (b === "Unspecified term") return -1;
-    return termRank(b) - termRank(a);
-  });
-
-  // The Tech note is the raw PD cell, kept for nuance the public tags drop. When
-  // it's just a tag list that parses to the SAME tags as the public chips, it's
-  // pure duplication — suppress it. Keep it when it's prose or curated differently.
-  const techNoteRaw = muted(project.techNote);
-  let techNoteRedundant = false;
-  if (techNoteRaw && project.tech && project.tech.length) {
-    const parsed = parseTechStack(techNoteRaw);
-    if (parsed.mode === "list" && parsed.tags.length) {
-      const norm = (a: string[]) => a.map((t) => t.trim().toLowerCase()).sort();
-      const a = norm(parsed.tags);
-      const b = norm(project.tech);
-      techNoteRedundant = a.length === b.length && a.every((v, i) => v === b[i]);
-    }
-  }
-
-  // Per-run team entries (roles + class instructors) for the Team section below.
-  // Each run carries its own semester team; only runs with someone assigned show.
-  const runTeams = runsByRecency(project).map((r) => {
-    const roles = TEAM_ROLES.map(([key, label]) => {
-      let v = muted(r[key] as string | null | undefined);
-      if (key === "eir" && v && r.eirIsInstructor) v = `${v} (class instructor acting as EIR)`;
-      return [label, v] as const;
-    }).filter(([, v]) => v) as (readonly [string, string])[];
-    if (r.classInstructors && r.classInstructors.length) {
-      roles.push(["Class Instructor", r.classInstructors.join(", ")] as const);
-    }
-    return { run: r, roles };
-  });
-
   const isDraft = project.published === false;
   const latestTerm = timelineTerms[0] ?? runs[0]?.term ?? null;
 
   // "To publish, add…" checklist — what's still missing for a public-ready page.
-  const missing: string[] = [];
-  if (!project.images || project.images.length === 0) missing.push("Cover & gallery images");
-  if (!muted(project.repoUrl)) missing.push("GitHub repo link");
-  if (!muted(cleanBlurb(project.blurb))) missing.push("Description");
-  if (runs.length === 0) missing.push("Course / semester run");
+  // Each item links to the section of this page that fixes it.
+  const missing: [string, string][] = [];
+  if (!project.images || project.images.length === 0) missing.push(["Cover & gallery images", "media"]);
+  if (!muted(project.repoUrl)) missing.push(["GitHub repo link", "links"]);
+  if (!muted(cleanBlurb(project.blurb))) missing.push(["Description", "details"]);
+  if (runs.length === 0) missing.push(["Course / semester run", "semesters"]);
 
-  return (
-    <>
-      <PageHeader eyebrow="Catalog / Project" title={project.title}>
-        <Link href={`/admin/edit/${project.id}`} className="btn btn-teal">
-          Edit project
-        </Link>
-      </PageHeader>
-
-      <div className="content">
+  const overview = (
+      <section id="overview" style={{ scrollMarginTop: 104, marginBottom: 28 }}>
         <Link
           href="/admin/projects"
           className="back"
@@ -164,7 +100,7 @@ export default async function AdminProjectDetailPage({
             </svg>
             <div>
               <span className="bt">Draft — hidden from the public gallery.</span>{" "}
-              <span className="bs">Publish from the edit form to make it live.</span>
+              <span className="bs">Publish from the <a href="#publishing" className="tlink">Publishing</a> section below to make it live.</span>
             </div>
           </div>
         )}
@@ -471,204 +407,6 @@ export default async function AdminProjectDetailPage({
               </div>
             )}
 
-            {/* ───────────── ADMIN-ONLY SECTIONS ───────────── */}
-            <div className="divider-label">
-              <span className="ln" />
-              <span className="tx">Admin only — never public</span>
-              <span className="ln" />
-            </div>
-
-            {/* Team & PD — by semester (internal) */}
-            <div className="card card-pad" style={{ background: "var(--panel-2)", marginBottom: 16 }}>
-              <h3 style={{ fontFamily: "var(--display)", fontSize: 15, margin: "0 0 6px" }}>
-                Team &amp; PD — by semester (internal)
-              </h3>
-              <p style={{ fontSize: 12.5, color: "var(--ink-4)", margin: "0 0 16px", lineHeight: 1.5 }}>
-                Spark! staff roles, the PD doc, and the student team for each semester — never shown publicly.
-              </p>
-              {runTeams.length === 0 ? (
-                <div style={{ fontSize: 14, color: "var(--ink-4)" }}>No runs yet.</div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                  {runTeams.map(({ run: r, roles }, i) => (
-                    <div
-                      key={`${r.term}-${r.course}-${i}`}
-                      style={{ borderTop: i ? "1px solid var(--line-2)" : undefined, paddingTop: i ? 16 : 0 }}
-                    >
-                      <div style={{ fontFamily: "var(--mono)", fontSize: 12.5, color: "var(--ink)", marginBottom: 10 }}>
-                        {r.term || "—"} · {courseLabel(r.course)}
-                        {muted(r.teamId) && <span style={{ color: "var(--ink-4)" }}> · Team ID {r.teamId!.trim()}</span>}
-                        {muted(r.pdUrl) && (
-                          <>
-                            {" · "}
-                            <a href={r.pdUrl!.trim()} target="_blank" rel="noopener noreferrer" className="tlink">
-                              PD doc ↗
-                            </a>
-                          </>
-                        )}
-                      </div>
-                      {roles.length > 0 ? (
-                        <div className="kv" style={{ marginBottom: 10 }}>
-                          {roles.map(([label, value]) => (
-                            <div key={label} style={{ display: "contents" }}>
-                              <span className="k">{label}</span>
-                              <span className="v">{value}</span>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: 13, color: "var(--ink-4)", marginBottom: 10 }}>
-                          No staff roles recorded for this semester.
-                        </div>
-                      )}
-                      {r.students && r.students.length > 0 ? (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                          {r.students.map((s, si) => (
-                            <span key={si} className="chip">{s}</span>
-                          ))}
-                        </div>
-                      ) : (
-                        <span style={{ fontSize: 13, color: "var(--ink-4)" }}>No students recorded for this semester.</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Student contributors */}
-            <div className="card card-pad" style={{ background: "var(--panel-2)", marginBottom: 16 }}>
-              <h3 style={{ fontFamily: "var(--display)", fontSize: 15, margin: "0 0 14px" }}>
-                Student contributors (internal)
-              </h3>
-              <p style={{ fontSize: 12.5, color: "var(--ink-4)", margin: "0 0 14px", lineHeight: 1.5 }}>
-                Students are admin-only — never shown publicly. Grouped by semester.
-              </p>
-              {contributors.length === 0 ? (
-                <div style={{ fontSize: 14, color: "var(--ink-4)" }}>No contributors recorded.</div>
-              ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-                  {contribTerms.map((term) => (
-                    <div key={term} style={{ marginBottom: 14 }}>
-                      <div style={{ fontFamily: "var(--mono)", fontSize: 12, fontWeight: 600, marginBottom: 8 }}>
-                        {term}
-                        <span style={{ color: "var(--ink-4)", fontWeight: 400 }}>
-                          {" "}· {byTerm.get(term)!.length}
-                        </span>
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column" }}>
-                        {byTerm.get(term)!.map((c) => {
-                          const name = [muted(c.firstName), muted(c.lastName)]
-                            .filter(Boolean)
-                            .join(" ");
-                          return (
-                            <div
-                              key={c.id}
-                              style={{
-                                display: "flex",
-                                alignItems: "baseline",
-                                gap: 8,
-                                flexWrap: "wrap",
-                                padding: "4px 0",
-                                fontSize: 14,
-                              }}
-                            >
-                              <span style={{ color: "var(--ink)", fontWeight: 500 }}>
-                                {name || "—"}
-                              </span>
-                              {muted(c.githubUsername) && (
-                                <a
-                                  href={`https://github.com/${c.githubUsername!.trim()}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--teal-deep)", textDecoration: "none" }}
-                                >
-                                  · @{c.githubUsername!.trim()}
-                                </a>
-                              )}
-                              {muted(c.email) && (
-                                <a
-                                  href={`mailto:${c.email!.trim()}`}
-                                  style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink-4)", textDecoration: "none" }}
-                                >
-                                  · {c.email!.trim()}
-                                </a>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Internal fields */}
-            <div className="card card-pad" style={{ background: "var(--panel-2)", marginBottom: 16 }}>
-              <h3 style={{ fontFamily: "var(--display)", fontSize: 15, margin: "0 0 14px" }}>
-                Internal fields
-              </h3>
-              <p style={{ fontSize: 12.5, color: "var(--ink-4)", margin: "0 0 14px", lineHeight: 1.5 }}>
-                Contacts, Drive folder, and tech note — admin-only. (PD doc, roles, and
-                student teams are per-semester, shown above.)
-              </p>
-              <div className="kv">
-                <span className="k">Contacts</span>
-                <span
-                  className="v"
-                  style={{ color: (project.contacts?.length ?? 0) ? "var(--ink)" : "var(--ink-4)" }}
-                >
-                  {project.contacts && project.contacts.length ? (
-                    <span style={{ display: "grid", gap: 4 }}>
-                      {project.contacts.map((c, i) => (
-                        <span key={i}>
-                          {c.name || "—"}
-                          {c.email ? (
-                            <>
-                              {" "}
-                              <a href={`mailto:${c.email}`} className="tlink" style={{ wordBreak: "break-all" }}>
-                                &lt;{c.email}&gt;
-                              </a>
-                            </>
-                          ) : null}
-                        </span>
-                      ))}
-                    </span>
-                  ) : (
-                    "—"
-                  )}
-                </span>
-
-                <span className="k">Drive folder</span>
-                {muted(project.driveUrl) ? (
-                  <a
-                    href={project.driveUrl!.trim()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="tlink v"
-                    style={{ wordBreak: "break-all" }}
-                  >
-                    Open Drive folder ↗
-                  </a>
-                ) : (
-                  <span className="v" style={{ color: "var(--ink-4)" }}>—</span>
-                )}
-
-                <span className="k">Tech note</span>
-                {!techNoteRaw ? (
-                  <span className="v" style={{ color: "var(--ink-4)" }}>—</span>
-                ) : techNoteRedundant ? (
-                  <span className="v" style={{ color: "var(--ink-4)", fontStyle: "italic" }}>
-                    Same as the public tech stack above.
-                  </span>
-                ) : (
-                  <span className="v" style={{ color: "var(--ink-2)", whiteSpace: "pre-line", lineHeight: 1.55 }}>
-                    {techNoteRaw}
-                  </span>
-                )}
-              </div>
-            </div>
           </div>
 
           {/* ───────────── SIDE PANEL ───────────── */}
@@ -706,24 +444,18 @@ export default async function AdminProjectDetailPage({
                   To publish, add
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 13.5, color: "#7a5a14" }}>
-                  {missing.map((m) => (
-                    <span key={m}>○ {m}</span>
+                  {missing.map(([m, anchor]) => (
+                    <a key={m} href={`#${anchor}`} style={{ color: "inherit" }}>○ {m}</a>
                   ))}
                 </div>
-                <Link
-                  href={`/admin/edit/${project.id}`}
-                  className="btn btn-teal"
-                  style={{ marginTop: 14, width: "100%", justifyContent: "center", fontSize: 13.5, padding: "10px" }}
-                >
-                  Complete in editor →
-                </Link>
               </div>
             )}
           </div>
         </div>
-      </div>
-    </>
+      </section>
   );
+
+  return <ProjectEditor id={project.id} overview={overview} />;
 }
 
 function GlanceRow({ k, v }: { k: string; v: React.ReactNode }) {

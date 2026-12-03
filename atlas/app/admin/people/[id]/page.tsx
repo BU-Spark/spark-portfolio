@@ -218,7 +218,7 @@ export default function PersonProfilePage() {
                   {p.projects.length === 0 ? (
                     <div style={{ color: "var(--ink-4)", fontSize: 13.5, padding: "10px 0" }}>No project roles recorded.</div>
                   ) : p.projects.map((proj) => (
-                    <Link key={proj.id} href={`/admin/edit/${proj.id}`} onClick={guardLink(`/admin/edit/${proj.id}`)} style={{ display: "flex", gap: 13, alignItems: "center", padding: "13px 0", borderTop: "1px solid var(--line-2)" }}>
+                    <Link key={proj.id} href={`/admin/projects/${proj.id}`} onClick={guardLink(`/admin/projects/${proj.id}`)} style={{ display: "flex", gap: 13, alignItems: "center", padding: "13px 0", borderTop: "1px solid var(--line-2)" }}>
                       <div style={{ width: 52, height: 40, borderRadius: 8, flexShrink: 0, background: "repeating-linear-gradient(125deg,#e7ece9 0 10px,#f2f5f2 10px 20px)" }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontFamily: "var(--display)", fontWeight: 600, fontSize: 14.5 }}>{proj.title}</div>

@@ -12,6 +12,7 @@
 // Rows carry team-role names (admin-only PII) — never shown publicly.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import { useRouter } from "next/navigation";
 import type { InboxRow } from "@/lib/db";
 import type { Project } from "@/lib/types";
@@ -252,7 +253,7 @@ export default function ImportInboxPage() {
       // (it's bare and needs filling/publishing). Other actions just refresh.
       if (action === "create" && d.projectId) {
         notify("ok", `Created draft ${d.projectId} — opening…`);
-        router.push(`/admin/edit/${d.projectId}`);
+        router.push(`/admin/projects/${d.projectId}`);
         return;
       }
       notify(
@@ -328,7 +329,7 @@ export default function ImportInboxPage() {
         onCancel={() => setConfirmDismiss(false)}
       />
 
-      <PageHeader eyebrow="Pipeline" title="Import inbox">
+      <PageHeader eyebrow="Catalog" title="Add projects">
         <div className="search" style={{ width: 300 }}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
             <circle cx="11" cy="11" r="7" />
@@ -343,6 +344,7 @@ export default function ImportInboxPage() {
       </PageHeader>
 
       <div className="content">
+        <AddProjectsTabs current="/admin/inbox" />
         <p className="subcopy" style={{ marginBottom: 22 }}>
           Tracker rows the PD-sync importer couldn&apos;t match. <b>Create</b> a new
           project, <b>Merge</b> into an existing one (writes a durable alias that
@@ -890,7 +892,7 @@ export default function ImportInboxPage() {
                       <CopyButton value={a.nameKey} title="Copy name key" />
                       <span style={{ color: "var(--ink-4)" }}>→</span>
                       <Link
-                        href={`/admin/edit/${a.projectId}`}
+                        href={`/admin/projects/${a.projectId}`}
                         style={{ color: "var(--ink)", fontWeight: 600 }}
                       >
                         {a.projectId}
