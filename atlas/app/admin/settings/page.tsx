@@ -3,9 +3,12 @@
 // vocabularies (Disciplines, Programs, Client Types — used by the sidebar facets
 // and the add/edit dropdowns) and choose which facet groups show in the public
 // gallery sidebar. Persists to /api/settings (PUT, admin-gated).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { GallerySettings, FacetKey } from "@/lib/types";
 import PageHeader from "@/components/admin/PageHeader";
+import AdminsPanel from "@/components/admin/AdminsPanel";
+import { useActor } from "@/components/admin/ActorContext";
 import { useToast } from "@/components/admin/useToast";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
 import { useHotkey } from "@/components/admin/useHotkey";
@@ -34,7 +37,71 @@ function eq(a: GallerySettings | null, b: GallerySettings | null) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+type Tab = "lists" | "gallery" | "admins";
+const TAB_LABELS: Record<Tab, string> = {
+  lists: "Lists",
+  gallery: "Public gallery",
+  admins: "Admins",
+};
+
+// useSearchParams needs a Suspense boundary for prerender.
 export default function SettingsPage() {
+  return (
+    <Suspense fallback={null}>
+      <SettingsTabs />
+    </Suspense>
+  );
+}
+
+function SettingsTabs() {
+  // Presentation only: /api/settings is super-gated, and so are the routes behind
+  // every tab but Admins. Non-supers see just the Admins tab (others hidden).
+  const isSuper = !!useActor()?.isSuper;
+  const tabs: Tab[] = isSuper ? ["lists", "gallery", "admins"] : ["admins"];
+  const router = useRouter();
+  const pathname = usePathname();
+  const param = useSearchParams().get("tab") as Tab | null;
+  const tab: Tab = param && tabs.includes(param) ? param : tabs[0];
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const pick = (t: Tab) => router.replace(`${pathname}?tab=${t}`, { scroll: false });
+
+  return (
+    <>
+      <PageHeader eyebrow="Admin" title="Settings" />
+      <div className="content" style={{ maxWidth: 840 }}>
+        {tabs.length > 1 && (
+          <div className="tabs" role="tablist" style={{ marginBottom: 22 }}>
+            {tabs.map((t) => (
+              <button
+                key={t}
+                role="tab"
+                aria-selected={t === tab}
+                className={t === tab ? "tab on" : "tab"}
+                onClick={() => pick(t)}
+              >
+                {TAB_LABELS[t]}
+                {t !== "admins" && settingsDirty ? " ●" : ""}
+              </button>
+            ))}
+          </div>
+        )}
+        {tab === "admins" ? (
+          <AdminsPanel />
+        ) : (
+          <SettingsForm tab={tab} onDirty={setSettingsDirty} />
+        )}
+      </div>
+    </>
+  );
+}
+
+function SettingsForm({
+  tab,
+  onDirty,
+}: {
+  tab: "lists" | "gallery";
+  onDirty: (d: boolean) => void;
+}) {
   const { toastEl, notify } = useToast();
   const [settings, setSettings] = useState<GallerySettings | null>(null);
   // Snapshot of what's persisted on the server, for dirty tracking.
@@ -45,6 +112,7 @@ export default function SettingsPage() {
 
   const isDirty = !!settings && !!saved && !eq(settings, saved);
   useUnsavedGuard(isDirty);
+  useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -110,9 +178,7 @@ export default function SettingsPage() {
   return (
     <>
       {toastEl}
-      <PageHeader eyebrow="Admin" title="Taxonomy & display" />
-
-      <div className="content" style={{ maxWidth: 840 }}>
+      <div>
         <p
           style={{
             fontSize: 14,
@@ -146,6 +212,8 @@ export default function SettingsPage() {
           </div>
         ) : settings ? (
           <>
+            {tab === "lists" && (
+              <>
             {/* ── Content vocabulary ── */}
             <GroupDivider label="Content vocabulary" />
 
@@ -185,6 +253,13 @@ export default function SettingsPage() {
               onDuplicate={(v) => notify("err", `“${v}” is already in the list.`)}
             />
 
+            {/* ProgramLeadsEditor goes here (Lists tab, below the vocabularies). */}
+
+              </>
+            )}
+
+            {tab === "gallery" && (
+              <>
             {/* ── Homepage content ── */}
             <GroupDivider label="Homepage content" />
             <div
@@ -485,6 +560,8 @@ export default function SettingsPage() {
                 })}
               </div>
             </div>
+              </>
+            )}
 
             {/* ── Save bar ── */}
             <div
