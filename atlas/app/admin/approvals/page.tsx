@@ -39,7 +39,7 @@ const KINDS: Record<
   nudge: {
     label: "Waiting on a PM",
     // ref is the project id. Not the bulk tab: it lists only image-less projects.
-    href: (ref) => `/admin/edit/${encodeURIComponent(ref)}`,
+    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
     cta: "Chase",
   },
   inbox: {
@@ -49,7 +49,7 @@ const KINDS: Record<
   },
   draft: {
     label: "Drafts not yet published",
-    href: (ref) => `/admin/edit/${encodeURIComponent(ref)}`,
+    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
     cta: "Open",
   },
   suggestion: {

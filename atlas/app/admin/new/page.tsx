@@ -887,7 +887,7 @@ export default function AddProjectPage() {
                         </div>
                         <div style={{ display: "flex", gap: 12, marginTop: 6 }}>
                           <Link
-                            href={`/admin/edit/${p.id}`}
+                            href={`/admin/projects/${p.id}`}
                             className="tlink"
                           >
                             Edit →
