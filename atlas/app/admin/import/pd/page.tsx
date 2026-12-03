@@ -5,6 +5,7 @@
 // /api/admin/import-pd, which never stores it raw. Every import is a dry run first.
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import { useToast } from "@/components/admin/useToast";
 import { currentTerm } from "@/lib/semester";
 import type { PdFields, PdFinding, PdVerdict } from "@/lib/pd-check";
@@ -261,8 +262,9 @@ export default function ImportPdPage() {
   return (
     <>
       <div className="wrap narrow">
-        <div className="page-eyebrow">Ingestion</div>
-        <h1 className="page">Import from PDs</h1>
+        <div className="page-eyebrow">Catalog</div>
+        <h1 className="page">Add projects</h1>
+        <AddProjectsTabs current="/admin/import/pd" />
         <p className="subcopy">
           Add Project Description docs, check them, then import the ones that pass. Nothing is
           written until you import. For tracker CSVs use{" "}
