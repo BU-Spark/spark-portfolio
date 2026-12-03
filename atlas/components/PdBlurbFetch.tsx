@@ -14,26 +14,10 @@
 // form save — exactly as if the admin had typed it. The Drive scope is requested
 // with incremental consent: the "view your Google Docs" prompt appears only when
 // an admin first clicks Fetch, not at login (login stays email/profile only).
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { extractPdBlurb } from "@/lib/gdocs";
 import { parseTechStack, type TechParse } from "@/lib/tech";
-
-// drive.readonly lets us hit the Drive "export to text/plain" endpoint for any
-// doc the signed-in user can already open. (drive.file is too narrow — it only
-// covers files the app itself created/opened via the Picker.) On an *internal*
-// Workspace OAuth app, restricted scopes like this skip Google's verification.
-const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
-const GSI_SRC = "https://accounts.google.com/gsi/client";
-
-// A Google Doc URL is docs.google.com/document/d/<FILE_ID>/edit. Pull the ID.
-function docIdFromUrl(url: string): string | null {
-  const m = url.match(/\/d\/([a-zA-Z0-9_-]{20,})/);
-  if (m) return m[1];
-  // Bare ID pasted directly.
-  const bare = url.trim();
-  if (/^[a-zA-Z0-9_-]{20,}$/.test(bare)) return bare;
-  return null;
-}
+import { docIdFromUrl, exportDoc } from "@/lib/google-doc";
 
 // "Red" = high red, low green/blue. Catches #ff0000, #cc0000, #e60000, Google
 // red #ea4335, and rgb() forms. Leaves blue links + black body untouched.
@@ -107,48 +91,6 @@ function techCellFromHtml(html: string): string {
   return "";
 }
 
-// GIS token-client types are loose; declare just what we touch.
-interface TokenClient {
-  requestAccessToken: (opts?: { prompt?: string }) => void;
-  callback: (resp: { access_token?: string; error?: string }) => void;
-}
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        oauth2?: {
-          initTokenClient: (cfg: {
-            client_id: string;
-            scope: string;
-            callback: (resp: { access_token?: string; error?: string }) => void;
-          }) => TokenClient;
-        };
-      };
-    };
-  }
-}
-
-// Load the GIS script once; resolve when window.google.accounts.oauth2 is ready.
-let gsiPromise: Promise<void> | null = null;
-function loadGsi(): Promise<void> {
-  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
-  if (window.google?.accounts?.oauth2) return Promise.resolve();
-  if (gsiPromise) return gsiPromise;
-  gsiPromise = new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = GSI_SRC;
-    s.async = true;
-    s.defer = true;
-    s.onload = () => resolve();
-    s.onerror = () => {
-      gsiPromise = null;
-      reject(new Error("Failed to load Google Identity Services."));
-    };
-    document.head.appendChild(s);
-  });
-  return gsiPromise;
-}
-
 type Status =
   | { kind: "idle" }
   | { kind: "loading" }
@@ -175,36 +117,6 @@ export default function PdBlurbFetch({
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   const [url, setUrl] = useState(initialUrl);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  const tokenRef = useRef<string | null>(null);
-  const clientRef = useRef<TokenClient | null>(null);
-
-  // Resolve an access token: reuse the one in memory, else run the GIS popup.
-  const getToken = useCallback(async (): Promise<string> => {
-    if (tokenRef.current) return tokenRef.current;
-    await loadGsi();
-    const oauth2 = window.google?.accounts?.oauth2;
-    if (!oauth2) throw new Error("Google Identity Services unavailable.");
-    return new Promise<string>((resolve, reject) => {
-      if (!clientRef.current) {
-        clientRef.current = oauth2.initTokenClient({
-          client_id: clientId as string,
-          scope: SCOPE,
-          callback: () => {}, // replaced per-request below
-        });
-      }
-      clientRef.current.callback = (resp) => {
-        if (resp.error || !resp.access_token) {
-          reject(new Error(resp.error || "Authorization was cancelled."));
-          return;
-        }
-        tokenRef.current = resp.access_token;
-        resolve(resp.access_token);
-      };
-      // No prompt param → Google shows consent only the first time, then silent.
-      clientRef.current.requestAccessToken();
-    });
-  }, [clientId]);
-
   const fetchDoc = useCallback(async () => {
     const id = docIdFromUrl(url);
     if (!id) {
@@ -216,34 +128,9 @@ export default function PdBlurbFetch({
     }
     setStatus({ kind: "loading" });
     try {
-      let token = await getToken();
       // Export as HTML (not text/plain) so we can SEE color and drop red
-      // editorial notes. Still within drive.readonly — no new consent.
-      const exportUrl = `https://www.googleapis.com/drive/v3/files/${id}/export?mimeType=text/html`;
-      let res = await fetch(exportUrl, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      // A stale/expired token reads as 401 — drop it and retry once with a fresh
-      // consent/token round-trip.
-      if (res.status === 401) {
-        tokenRef.current = null;
-        token = await getToken();
-        res = await fetch(exportUrl, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      }
-      if (res.status === 403 || res.status === 404) {
-        setStatus({
-          kind: "err",
-          msg: "Couldn't open that doc with your Google account — check you have access to it (and that it's a Google Doc, not a PDF/Word file).",
-        });
-        return;
-      }
-      if (!res.ok) {
-        setStatus({ kind: "err", msg: `Google returned ${res.status}. Try again.` });
-        return;
-      }
-      const html = await res.text();
+      // editorial notes. Same drive.readonly consent.
+      const html = await exportDoc(clientId as string, id, "text/html");
       // Reconstruct plain text two ways: with majority-red paragraphs dropped
       // (editorial notes), and without (fallback). Try the stripped version
       // first; if it yields no blurb — e.g. the doc colored its own heading red —
@@ -269,7 +156,7 @@ export default function PdBlurbFetch({
         msg: e instanceof Error ? e.message : "Something went wrong fetching the doc.",
       });
     }
-  }, [url, getToken, onFetched]);
+  }, [url, clientId, onFetched]);
 
   if (!clientId) {
     return (
