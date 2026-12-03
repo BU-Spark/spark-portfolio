@@ -179,3 +179,12 @@ describe("syncHolds", () => {
     expect(syncHolds("", "• React\n• Postgres").tech).toEqual([]);
   });
 });
+
+describe("logistics rule: credentials, not app features", () => {
+  it("does not hold a description of an app with a login screen", () => {
+    expect(syncHolds("The app has account creation and login with phone numbers, and a profile page.", "").blurb).toEqual([]);
+  });
+  it("still holds a description that hands out a password", () => {
+    expect(syncHolds("Use the shared account. Password: hunter2 for the dashboard.", "").blurb.length).toBeGreaterThan(0);
+  });
+});

@@ -71,6 +71,8 @@ function roleFindings(p: Project): IntegrityFinding[] {
     (r.classInstructors ?? []).forEach((v, j) => values.push([`classInstructors[${j}]`, "class instructor", v]));
     for (const [key, label, v] of values) {
       for (const problem of personValueProblems(v)) {
+        // Two advisors on one semester is plausible, not a data error.
+        if (problem === "holds more than one person" && /advisor/.test(label)) continue;
         out.push({ cause: "roles", projectId: p.id, field: `${runKey(r, i)}.${key}`,
           problem: `${runLabel(r)}'s ${label} field ${problem}.` });
       }
@@ -214,9 +216,8 @@ function runFindings(p: Project): IntegrityFinding[] {
     const add = (problem: string) => out.push({ cause: "runs", projectId: p.id, field: runKey(r, i), problem });
     const course = (r.course || "").trim();
     if (!canonicalTerm(r.term)) add("A run has no term or a malformed one (expected \"Fall YYYY\", \"Spring YYYY\" or \"Summer YYYY\").");
-    if (course && !disciplineFromCourse(course) && !/internship/i.test(course)) {
-      add(`${runLabel(r)}'s course is not one Atlas recognises.`);
-    }
+    // ponytail: no "unknown course" rule. Course codes changed across years (37 of 43
+    // hits on first run were 2018–2021 runs), so an unmapped code isn't a certain error.
     if (checkDisciplines([r]).some((f) => f.code === "discipline.mismatch")) {
       add(`${runLabel(r)}'s discipline contradicts the discipline its course implies.`);
     }

@@ -308,7 +308,9 @@ const LOGISTICS: RegExp[] = [
   /\bconfirm with (?:the )?client\b/i,
   /\$\s?\d+(?:\.\d+)?\s*(?:\/|per)\s*(?:hr|hour)\b/i,
   /\b(?:pay rate|hourly rate|stipend)\b/i,
-  /\b(?:login|log-in|password|credentials)\b/i,
+  // A credential being handed out ("password: …"), not an app feature ("login with
+  // phone numbers"), which the bare words also matched.
+  /\b(?:login|log-in|password|credentials)\s*[:=]/i,
   /\bto be provided by\b/i,
 ];
 const BLURB_TEMPLATE = /\b(?:insert|briefly describe|describe the project|provide a (?:brief )?(?:summary|description))\b|lorem ipsum/i;
