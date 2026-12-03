@@ -11,6 +11,7 @@ import Link from "next/link";
 import { primaryDiscipline, latestTerm, missingInfo } from "@/lib/project";
 import { useActor, canEditHere } from "@/components/admin/ActorContext";
 import type { Project } from "@/lib/types";
+import HomeTodo from "@/components/admin/HomeTodo";
 import DashboardWheel, { type WheelSegment } from "@/components/admin/DashboardWheel";
 
 const ACCENT = "#0fa392";
@@ -188,6 +189,8 @@ export default function AdminDashboardPage() {
           <span className="plus">+</span> Add a project
         </Link>
       </div>
+
+      <HomeTodo />
 
       {(loadError || countsError) && (
         <div
