@@ -12,6 +12,7 @@
 //   2. Tiles are buttons. They were plain <img>, so there was no way to see a
 //      screenshot at full size — the thing a screenshot exists for.
 import { useCallback, useEffect, useState } from "react";
+import { emptyCoverBackground, titleInitials } from "@/lib/colors";
 
 export default function ProjectGallery({
   title,
@@ -65,7 +66,27 @@ export default function ProjectGallery({
     };
   };
 
-  if (!urls.length) return <div style={striped(0, true)} />;
+  if (!urls.length)
+    return (
+      <div
+        style={{
+          ...striped(0, true),
+          background: emptyCoverBackground(color),
+          border: `1px solid color-mix(in oklab, ${color} 14%, #e6e6e6)`,
+          display: "grid",
+          placeItems: "center",
+          alignContent: "center",
+          gap: 10,
+        }}
+      >
+        <span style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 64, lineHeight: 1, letterSpacing: "-0.02em", color: `color-mix(in oklab, ${color} 42%, #fff)` }}>
+          {titleInitials(title) || "•"}
+        </span>
+        <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: "0.14em", textTransform: "uppercase", color: `color-mix(in oklab, ${color} 60%, #555)` }}>
+          No screenshot yet
+        </span>
+      </div>
+    );
 
   const tile = (url: string, index: number, primary: boolean) => (
     <button

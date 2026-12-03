@@ -1467,7 +1467,7 @@ export default function EditProjectPage() {
                 onChange={setImage(3)}
                 placeholder="Image 4"
                 radius={10}
-                aspectRatio="4 / 3"
+                aspectRatio="8 / 3"
                 style={{ gridColumn: "2 / 4" }}
               />
             </div>

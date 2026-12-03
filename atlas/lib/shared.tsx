@@ -19,7 +19,7 @@ import type { InitialFilters } from "./filters";
 // Definitions live in the pure lib/colors module (so server components can call
 // disciplineColor); imported for internal use here and re-exported so existing
 // "@/lib/shared" importers (e.g. Gallery) keep working unchanged.
-import { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR } from "./colors";
+import { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR, emptyCoverBackground, titleInitials } from "./colors";
 export { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR };
 
 // --- Thumbnail ---------------------------------------------------------------
@@ -153,8 +153,6 @@ export function Thumb({
     );
   }
 
-  const seed = project.id.split("").reduce((a, c) => a + c.charCodeAt(0), 0);
-  const angle = 90 + (seed % 4) * 30;
   return (
     <div
       style={{
@@ -163,33 +161,24 @@ export function Thumb({
         width: "100%",
         borderRadius: rounded,
         overflow: "hidden",
-        background: `repeating-linear-gradient(${angle}deg, color-mix(in oklab, ${color} 16%, #fff) 0 14px, color-mix(in oklab, ${color} 7%, #fff) 14px 28px)`,
+        background: emptyCoverBackground(color),
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          background: `radial-gradient(120% 90% at 80% 10%, color-mix(in oklab, ${color} 30%, transparent), transparent 60%)`,
-        }}
-      />
       <span
         style={{
-          fontFamily: "var(--mono)",
-          fontSize: 11,
-          letterSpacing: "0.08em",
-          textTransform: "uppercase",
-          color: `color-mix(in oklab, ${color} 70%, #1a1a1a)`,
-          background: "rgba(255,255,255,0.7)",
-          padding: "4px 9px",
-          borderRadius: 2,
+          fontFamily: "var(--display)",
+          fontWeight: 700,
+          fontSize: 40,
+          lineHeight: 1,
+          letterSpacing: "-0.02em",
+          color: `color-mix(in oklab, ${color} 42%, #fff)`,
           zIndex: 1,
         }}
       >
-        project image
+        {titleInitials(project.title) || "•"}
       </span>
       {label && (
         <span

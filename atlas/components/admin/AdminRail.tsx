@@ -83,7 +83,8 @@ export default function AdminRail() {
     { title: "Pipeline", items: [
       { href: "/admin/approvals", label: "Approvals", icon: "approvals", badge: approvalCount },
       { href: "/admin/inbox", label: "Import inbox", icon: "inbox", badge: inboxCount },
-      { href: "/admin/import", label: "Import CSV", icon: "import" },
+      { href: "/admin/import/pd", label: "Import PDs", icon: "import" },
+      { href: "/admin/import", label: "Import CSV", icon: "import", exact: true },
       // Suggestions are rows in the Approvals queue now, and Bulk uploads is a tab
       // of Uploads — both were separate entries pointing at work that already had
       // a home, which is how this rail reached eleven items.

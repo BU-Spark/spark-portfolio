@@ -31,6 +31,7 @@ body {
 a {
   color: inherit;
 }
+a.btn, a.btn-sm, a.tab { text-decoration: none; }
 
 /* ── Animations (drawer backdrop + panel; admin toast) ── */
 @keyframes sparkFade {
