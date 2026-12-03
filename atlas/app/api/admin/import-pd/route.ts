@@ -19,10 +19,12 @@ import { runImport, type ImportChange, type IncomingRow } from "@/lib/import";
 import { buildIndex, findMatch } from "@/lib/import-match";
 import { matchKey } from "@/lib/gdocs";
 import { checkPd, type PdCheckResult } from "@/lib/pd-check";
-import { semesterRank } from "@/lib/semester";
+import { canonicalTerm } from "@/lib/semester";
 
 const MAX_PDS = 25;
 const MAX_PD_BYTES = 1024 * 1024;
+// The whole body: 25 PDs at the per-PD cap, plus JSON overhead.
+const MAX_BODY_BYTES = MAX_PDS * MAX_PD_BYTES + 64 * 1024;
 
 interface PdInput {
   key: string;
@@ -34,7 +36,7 @@ interface PdInput {
 }
 
 type Outcome =
-  | "preview" | "updated" | "unchanged" | "created" | "blocked" | "needs_choice" | "cross_org" | "duplicate";
+  | "preview" | "updated" | "unchanged" | "created" | "blocked" | "needs_choice" | "cross_org" | "duplicate" | "error";
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -66,14 +68,20 @@ export async function POST(req: Request) {
   if (!g.ok) return g.res;
   const dry = new URL(req.url).searchParams.get("dry") === "1";
 
+  // Refuse an oversized body before parsing it, not after.
+  if (Number(req.headers.get("content-length") || 0) > MAX_BODY_BYTES) {
+    return Response.json({ error: "Too much text in one request." }, { status: 413 });
+  }
   let body: { term?: unknown; pds?: unknown };
   try {
     body = await req.json();
   } catch {
     return Response.json({ error: "Invalid JSON body" }, { status: 400 });
   }
-  const term = str(body.term).trim();
-  if (!semesterRank(term)) return Response.json({ error: "Pick a semester." }, { status: 400 });
+  // Canonical "Season YYYY", so the run term, blurbTerm and person_roles all store
+  // the same spelling whatever the client sent.
+  const term = canonicalTerm(str(body.term));
+  if (!term) return Response.json({ error: "Pick a semester." }, { status: 400 });
   const pds = coercePds(body.pds);
   if (typeof pds === "string") return Response.json({ error: pds }, { status: 400 });
 
@@ -86,7 +94,7 @@ export async function POST(req: Request) {
   const seen = new Set<string>();
   let created = 0;
   const results: Record<string, unknown>[] = [];
-  for (const pd of pds) {
+  const handle = async (pd: PdInput): Promise<void> => {
     const check: PdCheckResult = checkPd(pd.text, { term, pdUrl: pd.pdUrl, source: pd.source });
     const f = check.fields;
     const base = {
@@ -103,11 +111,11 @@ export async function POST(req: Request) {
     // Blocked: nothing to match against or the PD itself must be fixed first.
     if (check.verdict === "fix" || !key) {
       done("blocked");
-      continue;
+      return;
     }
     if (seen.has(key)) {
       done("duplicate");
-      continue;
+      return;
     }
     seen.add(key);
 
@@ -124,7 +132,7 @@ export async function POST(req: Request) {
     if (match.kind === "cross_org") {
       // Never imported: it would write into, or duplicate, the other team's project.
       done("cross_org", { match });
-      continue;
+      return;
     }
     // A fuzzy match is a guess: the admin must say "same" (for THIS candidate) or "new".
     let target = match.kind;
@@ -133,7 +141,7 @@ export async function POST(req: Request) {
       else if (pd.choice === "new") target = "new";
       else {
         done(dry ? "preview" : "needs_choice", { match });
-        continue;
+        return;
       }
     }
 
@@ -151,17 +159,27 @@ export async function POST(req: Request) {
     if (target === "existing") {
       // "same" on a fuzzy match: the durable alias an inbox merge would write, so
       // the next import matches exactly. Written before runImport so it matches.
-      if (match.kind === "fuzzy" && !dry) await addAlias(key, match.projectId as string);
+      if (match.kind === "fuzzy") {
+        // Aliases are global and addAlias overwrites on conflict. If this key already
+        // points at a project outside this org, writing it would silently re-point
+        // the other team's alias, so refuse instead (mergeInboxRow guards the same way).
+        const existing = aliasMap[key];
+        if (existing && !index.byId.has(existing)) {
+          done("cross_org", { match });
+          return;
+        }
+        if (!dry) await addAlias(key, match.projectId as string);
+      }
       const res = await runImport([row], org, dry);
       const changes: ImportChange[] = res.changes ?? [];
       done(dry ? "preview" : res.updated ? "updated" : "unchanged", { match, changes, projectId: match.projectId });
-      continue;
+      return;
     }
 
     // New project.
     if (dry) {
       done("preview", { match: { kind: "new" } });
-      continue;
+      return;
     }
     const projectId = await createProjectFromPayload(
       {
@@ -175,9 +193,9 @@ export async function POST(req: Request) {
         tech: f.tech,
         repoUrl: f.repoUrl || null,
       },
-      org,
-      // A PD for the term means the work is scoped and underway.
-      "active"
+      org
+      // status is left to the column default: the importer never sets it (see the
+      // three-axes rule in atlas/CLAUDE.md), an admin moves it on.
     );
     created++;
     // Second pass through the importer for what creation doesn't carry: staff
@@ -185,6 +203,19 @@ export async function POST(req: Request) {
     // title is the PD title, so this matches the project just created.
     await runImport([row], org);
     done("created", { match: { kind: "new" }, projectId });
+  };
+
+  for (const pd of pds) {
+    // One PD failing must not lose the results (or the cache bust) of the others.
+    // A retry is safe: an already-created project matches exactly the second time.
+    try {
+      await handle(pd);
+    } catch {
+      results.push({
+        key: pd.key, outcome: "error", verdict: "fix", findings: [], fixList: "", fields: {},
+        error: "Import failed for this PD. Nothing else in the batch was affected; try it again.",
+      });
+    }
   }
 
   if (created) revalidateTag("projects", { expire: 0 });

@@ -21,3 +21,10 @@ export function currentTerm(d: Date = new Date()): string {
   const m = d.getMonth();
   return `${m <= 4 ? "Spring" : m <= 7 ? "Summer" : "Fall"} ${d.getFullYear()}`;
 }
+
+/** "Season YYYY" for any string semesterRank can read ("fall 2026", "Fall2026 (draft)"),
+ *  or "" when it names no term. Stored values use this spelling. */
+export function canonicalTerm(s: string | undefined | null): string {
+  const m = (s || "").match(/(spring|summer|fall)\s*(\d{4})/i);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : "";
+}

@@ -80,6 +80,13 @@ describe("checkPd", () => {
     expect(checkPd(make({ rows: row("PM", "John", "Roe", "john@example.org") }), { term: "Spring 2026" }).findings[0].code)
       .toBe("contacts.no_client");
   });
+  it("only warns about a missing Client row when no contact table was read, or the text was pasted", () => {
+    const pm = make({ rows: row("PM", "John", "Roe", "john@example.org") });
+    const f = (t: string, source?: "file" | "paste") =>
+      checkPd(t, { term: "Spring 2026", source }).findings.find((x) => x.code === "contacts.no_client")?.severity;
+    expect(f(pm, "paste")).toBe("warning");
+    expect(f(pm.replace(/contact information/gi, "People"))).toBe("warning");
+  });
   it("flags student-facing text, logistics, emails, duplicated paste and comment anchors in the blurb", () => {
     const s = "Students will build a dashboard that tracks every neighbourhood indicator across the city.";
     const c = codes(make({

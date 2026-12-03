@@ -54,6 +54,7 @@ function matchText(r: Result): string {
   const m = r.match;
   if (r.outcome === "blocked") return "Not matched — fix the PD first.";
   if (r.outcome === "duplicate") return "Same title as another PD in this batch — skipped.";
+  if (r.outcome === "error") return "Import failed for this PD — the rest of the batch is unaffected. Try it again.";
   if (!m) return "";
   if (m.kind === "existing") return `Existing project “${m.projectTitle}” — adds/updates the run for this term.`;
   if (m.kind === "fuzzy") return `Close to existing project “${m.projectTitle}” — confirm below.`;

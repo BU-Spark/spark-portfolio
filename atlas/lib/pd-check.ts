@@ -320,7 +320,7 @@ const TPM_ROLE = /^(?:tpm|technical project manager)$/i;
  * Judge the fields Atlas would store. Pure and text-free, so it also runs on a
  * stored project's fields. `term` is the semester being imported into.
  */
-export function judgePdFields(f: PdFields, opts: { term: string }): PdFinding[] {
+export function judgePdFields(f: PdFields, opts: { term: string; source?: "file" | "paste" }): PdFinding[] {
   const out: PdFinding[] = [];
   const add = (x: PdFinding) => out.push(x);
 
@@ -432,7 +432,11 @@ export function judgePdFields(f: PdFields, opts: { term: string }): PdFinding[] 
   {
     const clients = f.contacts.filter((r) => /client/i.test(r.role));
     if (!clients.length) {
-      add({ code: "contacts.no_client", severity: "blocker", section: "Contact Information",
+      // Only a blocker when a contact table WAS read and has no Client row. No table
+      // at all usually means pasted text or a reworded heading — a parse gap, not a
+      // PD that can't be imported.
+      const sure = f.contacts.length > 0 && opts.source !== "paste";
+      add({ code: "contacts.no_client", severity: sure ? "blocker" : "warning", section: "Contact Information",
         message: "No Client row in the contact table.",
         fix: "Add a Client row with the client contact's first name, last name and email." });
     } else if (!clients.some((r) => r.first || r.last)) {

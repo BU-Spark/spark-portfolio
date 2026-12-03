@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { semesterRank, currentTerm, termsEqual } from "./semester";
+import { semesterRank, currentTerm, termsEqual, canonicalTerm } from "./semester";
 
 describe("semesterRank", () => {
   it("ranks later calendar terms higher", () => {
@@ -36,5 +36,13 @@ describe("termsEqual", () => {
     expect(termsEqual("fall 2025", "Fall  2025")).toBe(true);
     expect(termsEqual("Fall 2025", "Spring 2026")).toBe(false);
     expect(termsEqual("", "")).toBe(true);
+  });
+});
+
+describe("canonicalTerm", () => {
+  it("normalises spelling and drops anything around the term", () => {
+    expect(canonicalTerm("fall 2026")).toBe("Fall 2026");
+    expect(canonicalTerm("  SPRING2027 (draft) ")).toBe("Spring 2027");
+    expect(canonicalTerm("next term")).toBe("");
   });
 });
