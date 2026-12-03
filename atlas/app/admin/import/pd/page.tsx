@@ -24,6 +24,8 @@ interface Pd {
 }
 interface Change { field: string; from: string; to: string }
 interface Result {
+  /** The PD link this result was checked with (client-side), to flag a later edit. */
+  checkedUrl?: string;
   key: string;
   verdict: PdVerdict;
   findings: PdFinding[];
@@ -174,7 +176,8 @@ export default function ImportPdPage() {
     setBusy("check");
     try {
       const rs = await send(true, pds);
-      setResults(Object.fromEntries(rs.map((r) => [r.key, r])));
+      const urlOf = Object.fromEntries(pds.map((p) => [p.key, p.pdUrl]));
+      setResults(Object.fromEntries(rs.map((r) => [r.key, { ...r, checkedUrl: urlOf[r.key] }])));
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Check failed");
     } finally {
@@ -195,7 +198,8 @@ export default function ImportPdPage() {
     setBusy("import");
     try {
       const rs = await send(false, chosen);
-      setResults((cur) => ({ ...cur, ...Object.fromEntries(rs.map((r) => [r.key, r])) }));
+      const urlOf = Object.fromEntries(chosen.map((p) => [p.key, p.pdUrl]));
+      setResults((cur) => ({ ...cur, ...Object.fromEntries(rs.map((r) => [r.key, { ...r, checkedUrl: urlOf[r.key] }])) }));
       const n = rs.filter((r) => ["updated", "created", "unchanged"].includes(r.outcome)).length;
       notify("ok", `Imported ${n} of ${chosen.length} PD${chosen.length === 1 ? "" : "s"}`);
     } catch (e) {
@@ -458,8 +462,13 @@ export default function ImportPdPage() {
                   )}
                   <div style={{ marginTop: 14 }}>
                     <label className="lab" htmlFor={`pdurl-${p.key}`}>PD link (optional)</label>
-                    <input id={`pdurl-${p.key}`} className="fld" value={p.pdUrl} onChange={(e) => edit(p.key, { pdUrl: e.target.value })}
+                    <input id={`pdurl-${p.key}`} className="fld" value={p.pdUrl} onChange={(e) => update(p.key, { pdUrl: e.target.value })}
                     placeholder="https://docs.google.com/document/d/…" style={{ padding: "8px 11px", fontSize: 13.5 }} />
+                    {(r.checkedUrl ?? "") !== p.pdUrl && (
+                      <div className="hint" style={{ color: "var(--amber-ink)" }}>
+                        Link changed since the check. It is saved with the import; press Check again to re-validate it.
+                      </div>
+                    )}
 
                   </div>
                 </div>
