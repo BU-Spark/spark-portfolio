@@ -24,6 +24,8 @@ import {
   termRank,
 } from "@/lib/project";
 import { cleanBlurb } from "@/lib/gdocs";
+import { deliverableRuns } from "@/lib/runs";
+import SemesterDeliverables from "@/components/SemesterDeliverables";
 
 const muted = (v?: string | null) => (v && v.trim() ? v.trim() : null);
 
@@ -379,6 +381,17 @@ export default async function AdminProjectDetailPage({
                     </span>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {/* Per-semester final presentation / report (public data). */}
+            {deliverableRuns(project.runs).length > 0 && (
+              <div style={{ borderTop: "1px solid var(--line)", paddingTop: 20, marginTop: 22 }}>
+                <div className="eyebrow">Final presentations &amp; reports</div>
+                <SemesterDeliverables
+                  runs={project.runs}
+                  palette={{ ink: "var(--ink)", muted: "var(--ink-2)", line: "var(--line)", bg: "var(--bg2)" }}
+                />
               </div>
             )}
 

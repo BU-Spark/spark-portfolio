@@ -9,8 +9,8 @@ import {
   getProjectsForList,
   type NewProject,
 } from "@/lib/db";
-import { disciplineFromCourse, VISIBILITIES } from "@/lib/data";
-import { canonicalTerm } from "@/lib/semester";
+import { VISIBILITIES } from "@/lib/data";
+import { parseRunInput } from "@/lib/runs";
 import { parseAliases, publishBlockers } from "@/lib/project";
 
 function slugify(s: string): string {
@@ -55,32 +55,8 @@ export async function POST(req: Request) {
   const rawRuns = Array.isArray(body.runs)
     ? (body.runs as Record<string, unknown>[])
     : [];
-  const runStr = (v: unknown): string | null => {
-    const s = String(v ?? "").trim();
-    return s || null;
-  };
   const runs = rawRuns
-    .map((r) => ({
-      term: canonicalTerm(String(r.term ?? "")),
-      course: String(r.course ?? "").trim(),
-      discipline: disciplineFromCourse(String(r.course ?? "").trim()) || String(r.discipline ?? "").trim(),
-      students: Array.isArray(r.students)
-        ? (r.students as unknown[]).map(String).filter(Boolean)
-        : [],
-      teamId: r.teamId ? String(r.teamId).trim() : null,
-      // Admin-only per-semester team roles + PD link (cleaned in addProject).
-      sparkProgramLead: runStr(r.sparkProgramLead),
-      pm: runStr(r.pm),
-      tpm: runStr(r.tpm),
-      seniorAdvisor: runStr(r.seniorAdvisor),
-      techAdvisor: runStr(r.techAdvisor),
-      eir: runStr(r.eir),
-      eirIsInstructor: r.eirIsInstructor === true,
-      classInstructors: Array.isArray(r.classInstructors)
-        ? (r.classInstructors as unknown[]).map((s) => String(s).trim()).filter(Boolean)
-        : [],
-      pdUrl: runStr(r.pdUrl),
-    }))
+    .map(parseRunInput)
     .filter((r) => r.term && r.course);
 
   if (!str("title")) {

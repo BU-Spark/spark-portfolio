@@ -498,8 +498,8 @@ export default function CloseoutClient({
             [
               ["repoUrl", "Repository", "https://github.com/…"],
               ["prodUrl", "Live site or demo", "https://…"],
-              ["presentationUrl", "Final presentation", "https://docs.google.com/presentation/…"],
-              ["reportUrl", "Final report", "https://…"],
+              ["presentationUrl", `Final presentation${term ? ` (${term})` : ""}`, "https://docs.google.com/presentation/…"],
+              ["reportUrl", `Final report${term ? ` (${term})` : ""}`, "https://…"],
             ] as const
           ).map(([k, lab, ph]) => (
             <div key={k} style={{ minWidth: 0 }}>

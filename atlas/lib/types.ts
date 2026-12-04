@@ -20,6 +20,9 @@ export interface Run {
   eirIsInstructor?: boolean; // the EIR person is actually a class instructor acting as EIR
   classInstructors?: string[]; // multiple names allowed (peer of EIR)
   pdUrl?: string | null; // ADMIN-ONLY Project Description doc link for THIS semester
+  // PUBLIC per-semester deliverables (http(s) only) — each semester has its own.
+  presentationUrl?: string | null; // final presentation (slides/video)
+  reportUrl?: string | null; // final report
 }
 
 // A single project contact: a person plus their email. ADMIN-ONLY.
@@ -58,8 +61,6 @@ export interface Project {
   codePrivate?: boolean; // true → show "code available on request" instead of a repo link
   clientUrl?: string | null; // the client ORG's website (link icon by the org name)
   clientDesc?: string | null; // short "about the client" blurb (expandable dropdown; public)
-  presentationUrl?: string | null; // final presentation (slides/video) — public link
-  reportUrl?: string | null; // final report — public link
   topics?: string[]; // subject-matter tags (Criminal Justice, Healthcare, …)
   // Other human-readable names (long form, old titles). Public + searchable; the
   // project still displays under `title`. Never ids/repo slugs.

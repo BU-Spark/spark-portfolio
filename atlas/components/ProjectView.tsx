@@ -18,6 +18,8 @@ import {
   termRank,
 } from "@/lib/project";
 import { cleanBlurb } from "@/lib/gdocs";
+import { deliverableRuns } from "@/lib/runs";
+import SemesterDeliverables from "@/components/SemesterDeliverables";
 import type { Project } from "@/lib/types";
 
 const ACCENT = "#0fa392";
@@ -527,6 +529,26 @@ export default function ProjectView({ project }: { project: Project }) {
         </div>
         )}
 
+        {deliverableRuns(project.runs).length > 0 && (
+        <div style={{ marginTop: 26 }}>
+          <span
+            style={{
+              fontFamily: "var(--mono)",
+              fontSize: 10.5,
+              letterSpacing: "0.12em",
+              textTransform: "uppercase",
+              color: "#8a8a8a",
+            }}
+          >
+            Final presentations &amp; reports
+          </span>
+          <SemesterDeliverables
+            runs={project.runs}
+            palette={{ ink: "#16191c", muted: "#3a3f44", line: "#e4e4e4", bg: "#fafafa" }}
+          />
+        </div>
+        )}
+
         {(
           <div
             className="spark-detail-actions"
@@ -608,35 +630,6 @@ export default function ProjectView({ project }: { project: Project }) {
                 </svg>
                 View live →
               </a>
-            )}
-            {(
-              [
-                [project.presentationUrl, "Final presentation"],
-                [project.reportUrl, "Final report"],
-              ] as const
-            ).map(([href, label]) =>
-              href ? (
-                <a
-                  key={label}
-                  href={href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    padding: "12px 20px",
-                    border: "1px solid #16191c",
-                    color: "#16191c",
-                    textDecoration: "none",
-                    fontFamily: "var(--display)",
-                    fontSize: 14.5,
-                    fontWeight: 600,
-                    borderRadius: 4,
-                  }}
-                >
-                  {label} →
-                </a>
-              ) : null
             )}
           </div>
         )}

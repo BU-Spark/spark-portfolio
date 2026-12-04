@@ -228,7 +228,11 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           ) : (
             diff.fields.map((f) => (
               <div key={f.field} style={{ padding: "10px 0", borderBottom: "1px solid var(--rowsep)" }}>
-                <div className="lab">{LABEL[f.field] ?? f.field}</div>
+                <div className="lab">
+                  {LABEL[f.field] ?? f.field}
+                  {/* Per-semester deliverables land on this term's run, not the project. */}
+                  {(f.field === "presentationUrl" || f.field === "reportUrl") && ` · ${r.term || "this semester"}`}
+                </div>
                 <div style={{ display: "grid", gap: 6, fontSize: 14, lineHeight: 1.5 }}>
                   <div style={{ color: "var(--sec)", textDecoration: "line-through", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{show(f.before)}</div>
                   <div style={{ color: "var(--ink)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>→ {show(f.after)}</div>

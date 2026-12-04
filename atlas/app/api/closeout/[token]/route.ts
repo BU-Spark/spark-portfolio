@@ -6,12 +6,15 @@ import { loadCloseout } from "@/lib/closeout-review";
 import { diffCloseout } from "@/lib/closeout";
 import { possibleMatches } from "@/lib/closeout-start";
 import { getProjectsForList } from "@/lib/db";
+import { termsEqual } from "@/lib/semester";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const c = await loadCloseout(token);
   if ("res" in c) return c.res;
   const { request, project, draft, problems, before } = c;
+  // Final presentation / report are per semester: compare against this term's run.
+  const termRun = project?.runs.find((r) => termsEqual(r.term, request.term));
   const diff = diffCloseout(
     {
       blurb: project?.blurb ?? "",
@@ -23,8 +26,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       clientUrl: project?.clientUrl ?? "",
       clientDesc: project?.clientDesc ?? "",
       codePrivate: project?.codePrivate ?? false,
-      presentationUrl: project?.presentationUrl ?? "",
-      reportUrl: project?.reportUrl ?? "",
+      presentationUrl: termRun?.presentationUrl ?? "",
+      reportUrl: termRun?.reportUrl ?? "",
     },
     before,
     draft
