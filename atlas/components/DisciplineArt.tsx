@@ -9,6 +9,28 @@ import type { CSSProperties, ReactNode } from "react";
 // `F` marks a shape filled with the discipline tint.
 const F = "var(--art-tint)";
 
+// Scatter plot with trend line (Data Science, and the base of DS4G)
+const SCATTER = (
+  <>
+    <path d="M8 6v34h50" />
+    <path d="M12 36L56 10" strokeDasharray="3 2.5" />
+    {[
+      [15, 31],
+      [19, 34],
+      [23, 27],
+      [28, 29],
+      [31, 22],
+      [36, 24],
+      [40, 17],
+      [45, 19],
+      [49, 12],
+      [53, 15],
+    ].map(([cx, cy]) => (
+      <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.8" fill={F} />
+    ))}
+  </>
+);
+
 const ART: Record<string, ReactNode> = {
   // Code window with </> inside
   SWE: (
@@ -37,25 +59,21 @@ const ART: Record<string, ReactNode> = {
       ))}
     </>
   ),
-  // Scatter plot with trend line
-  "Data Science": (
+  "Data Science": SCATTER,
+  // The scatter plus a small heart top-left
+  "Data Science for Good": (
     <>
-      <path d="M8 6v34h50" />
-      <path d="M12 36L56 10" strokeDasharray="3 2.5" />
-      {[
-        [15, 31],
-        [19, 34],
-        [23, 27],
-        [28, 29],
-        [31, 22],
-        [36, 24],
-        [40, 17],
-        [45, 19],
-        [49, 12],
-        [53, 15],
-      ].map(([cx, cy]) => (
-        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="1.8" fill={F} />
-      ))}
+      {SCATTER}
+      <path d="M17 13.5c-1.2-1.6-4.5-1-4.5 1.6 0 2 2.5 3.6 4.5 5 2-1.4 4.5-3 4.5-5 0-2.6-3.3-3.2-4.5-1.6z" fill={F} />
+    </>
+  ),
+  // Folded newspaper: masthead rules, image block, text columns
+  "Justice Media Co-Lab": (
+    <>
+      <path d="M12 6h44v34a3 3 0 0 1-3 3H11a3 3 0 0 1-3-3V16h4z" fill={F} />
+      <path d="M12 16v24a3 3 0 0 1-3 3M17 11h34M17 16h34" />
+      <rect x="17" y="21" width="14" height="10" />
+      <path d="M36 22h15M36 26h15M36 30h15M17 36h34" />
     </>
   ),
   // Bar chart with a line over it
@@ -92,7 +110,7 @@ const ART: Record<string, ReactNode> = {
   ),
 };
 
-// Anything else (Misc, Justice Media Co-Lab, no discipline): a folder.
+// Anything else (Misc, empty, unknown): a folder.
 const FALLBACK = (
   <>
     <path d="M8 12a2 2 0 0 1 2-2h13l4 4h27a2 2 0 0 1 2 2v22a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2z" fill={F} />
@@ -132,7 +150,8 @@ export default function DisciplineArt({
       }
       className="discipline-art"
     >
-      {ART[discipline] ?? FALLBACK}
+      {/* A combined value like "UX, Software Engineering" uses its first part. */}
+      {ART[discipline] ?? ART[discipline.split(",")[0].trim()] ?? FALLBACK}
     </svg>
   );
 }
