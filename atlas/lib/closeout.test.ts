@@ -9,6 +9,9 @@ import {
   mergeClientContacts,
   answeredClientQuestions,
   emptyDraft,
+  googleDocId,
+  pdSharingFromResponse,
+  pdSharingProblem,
   type CloseoutDraft,
 } from "./closeout";
 import type { Run } from "./types";
@@ -36,6 +39,7 @@ function draft(over: Partial<CloseoutDraft> = {}): CloseoutDraft {
     codePublic: "yes",
     presentationUrl: "",
     reportUrl: "",
+    pdPublic: false,
     clientFieldsV: 1,
     ...over,
   };
@@ -241,5 +245,36 @@ describe("mergeClientContacts", () => {
   it("attach mode only adds — nobody on file is dropped or duplicated", () => {
     const out = mergeClientContacts(existing, [{ name: "Pat New", email: "pat@example.org", role: "Lead" }], true);
     expect(out.map((c) => c.name)).toEqual(["Pat New", "Sam", "No Email"]);
+  });
+});
+
+describe("PD sharing", () => {
+  const ctx = { topicVocabulary: [], runs: [] };
+  const fields = (d: Partial<CloseoutDraft>, requirePd: boolean) =>
+    validateCloseout({ ...emptyDraft(), ...d }, { ...ctx, requirePd })
+      .filter((p) => p.field === "pdUrl" || p.field === "pdPublic")
+      .map((p) => p.field);
+
+  it("requires the link and the tick on the PM's save, not at approve", () => {
+    expect(fields({}, true)).toEqual(["pdUrl", "pdPublic"]);
+    expect(fields({ pdUrl: "https://docs.google.com/document/d/abc", pdPublic: true }, true)).toEqual([]);
+    expect(fields({}, false)).toEqual([]);
+  });
+
+  it("reads Google's anonymous export response", () => {
+    expect(pdSharingFromResponse(307, "https://doc-0g-4o-docstext.googleusercontent.com/export/x")).toBe("public");
+    expect(pdSharingFromResponse(401, null)).toBe("restricted");
+    expect(pdSharingFromResponse(302, "https://accounts.google.com/ServiceLogin?x")).toBe("restricted");
+    expect(pdSharingFromResponse(404, null)).toBe("missing");
+    expect(pdSharingFromResponse(500, null)).toBe("unknown");
+    expect(pdSharingProblem("unknown")?.severity).toBe("warning");
+    expect(pdSharingProblem("restricted")?.severity).toBe("blocker");
+  });
+
+  it("only checks docs.google.com documents", () => {
+    expect(googleDocId("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit?usp=sharing")).toBe("1AbCdEfGhIjKlMnOpQrStUvWxYz");
+    expect(googleDocId("https://docs.google.com/document/u/0/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/edit")).toBe("1AbCdEfGhIjKlMnOpQrStUvWxYz");
+    expect(googleDocId("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view")).toBeNull();
+    expect(googleDocId("https://evil.example/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz")).toBeNull();
   });
 });

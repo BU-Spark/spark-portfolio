@@ -76,7 +76,7 @@ export default async function CloseoutStart({
               <input type="hidden" name="term" value={term} />
               <label className="lab" htmlFor="cs-name">Project name <span className="req">*</span></label>
               <input id="cs-name" name="name" className="fld" required maxLength={START_LIMITS.name} placeholder="e.g. Food Pantry Finder" />
-              <label className="lab" htmlFor="cs-pd" style={{ marginTop: 14 }}>Project description link (optional)</label>
+              <label className="lab" htmlFor="cs-pd" style={{ marginTop: 14 }}>Project description (PD) link <span style={{ fontWeight: 400, color: "var(--muted)" }}>· optional here, required before you submit</span></label>
               <input id="cs-pd" name="pdUrl" type="url" inputMode="url" className="fld" maxLength={START_LIMITS.url} placeholder="https://docs.google.com/…" />
               {error && <div role="alert" style={{ color: "var(--danger)", fontSize: 13.5, marginTop: 10 }}>{error}</div>}
               <button type="submit" className="btn btn-dark" style={{ padding: "11px 18px", fontSize: 14, marginTop: 16 }}>

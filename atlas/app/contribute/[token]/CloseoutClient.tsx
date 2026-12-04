@@ -395,7 +395,6 @@ export default function CloseoutClient({
                 ["title", "Project name", "e.g. Food Pantry Finder", true, 200],
                 ["partner", "Client or partner", "e.g. City of Boston", true, 200],
                 ["course", "Course", "e.g. DS519", true, 40],
-                ["pdUrl", "Project description link", "https://docs.google.com/…", false, 500],
               ] as const
             ).map(([k, lab, ph, req, max]) => (
               <div key={k} style={{ minWidth: 0 }}>
@@ -404,8 +403,7 @@ export default function CloseoutClient({
                 </label>
                 <input
                   id={`co-${k}`}
-                  type={k === "pdUrl" ? "url" : "text"}
-                  inputMode={k === "pdUrl" ? "url" : undefined}
+                  type="text"
                   maxLength={max}
                   className={`fld${bad(k) ? " co-bad" : ""}`}
                   data-bad={bad(k) ? "1" : undefined}
@@ -419,6 +417,31 @@ export default function CloseoutClient({
           </div>
         </Card>
       )}
+
+      <Card id="pd" title="Project description (PD)" sub="The Google Doc your team worked from this semester. BU Spark! keeps it on file with the project.">
+        <label className="lab" htmlFor="co-pdUrl">PD link <span className="req">*</span></label>
+        <input
+          id="co-pdUrl"
+          type="url"
+          inputMode="url"
+          maxLength={500}
+          className={`fld${bad("pdUrl") ? " co-bad" : ""}`}
+          data-bad={bad("pdUrl") ? "1" : undefined}
+          value={draft.pdUrl}
+          onChange={(e) => set("pdUrl", e.target.value)}
+          placeholder="https://docs.google.com/document/d/…"
+        />
+        <div className="hint">We check the sharing setting when you save.</div>
+        <Issues list={at("pdUrl")} />
+        <label data-bad={bad("pdPublic") ? "1" : undefined} style={{ color: bad("pdPublic") ? "var(--danger)" : undefined, display: "flex", gap: 10, alignItems: "flex-start", marginTop: 14, fontSize: 14, lineHeight: 1.45, cursor: "pointer" }}>
+          <input type="checkbox" checked={draft.pdPublic} onChange={(e) => set("pdPublic", e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            I confirm the PD&rsquo;s General access is set to <strong>Anyone with the link</strong> &middot; <em>Anyone on the internet with the link can view</em>.
+            <span className="hint" style={{ display: "block", marginTop: 2 }}>In the doc: Share &rarr; General access &rarr; Anyone with the link &rarr; Viewer.</span>
+          </span>
+        </label>
+        <Issues list={at("pdPublic")} />
+      </Card>
 
       <Card id="about" title="About the project" sub="Shown on the public project page once published.">
         <label className="lab" htmlFor="co-blurb">Description <span className="req">*</span></label>

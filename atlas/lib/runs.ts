@@ -143,19 +143,26 @@ export function deliverableRuns(runs: Run[]): Run[] {
 export function applyRunDeliverables(
   runs: Run[],
   term: string,
-  links: { presentationUrl: string; reportUrl: string },
+  links: { presentationUrl: string; reportUrl: string; pdUrl?: string },
   opts: { fillOnly: boolean; course: string }
 ): Run[] | null {
   if (!term.trim()) return null;
   const p = links.presentationUrl.trim();
   const r = links.reportUrl.trim();
+  const pd = (links.pdUrl ?? "").trim();
   const has = runs.some((rn) => termsEqual(rn.term, term));
-  if (!has && !p && !r) return null;
+  if (!has && !p && !r && !pd) return null;
   const { runs: next, idx } = ensureRunForTerm(runs, term, opts.course);
   const cur = next[idx];
   const pick = (v: string, prev?: string | null) => (opts.fillOnly ? v || prev : v) || null;
-  const updated = { ...cur, presentationUrl: pick(p, cur.presentationUrl), reportUrl: pick(r, cur.reportUrl) };
-  if (has && (cur.presentationUrl ?? null) === updated.presentationUrl && (cur.reportUrl ?? null) === updated.reportUrl) {
+  // The PD link never clears: an empty one is a draft from before it was asked.
+  const updated = { ...cur, presentationUrl: pick(p, cur.presentationUrl), reportUrl: pick(r, cur.reportUrl), pdUrl: (opts.fillOnly ? cur.pdUrl || pd : pd || cur.pdUrl) || null };
+  if (
+    has &&
+    (cur.presentationUrl ?? null) === updated.presentationUrl &&
+    (cur.reportUrl ?? null) === updated.reportUrl &&
+    (cur.pdUrl ?? null) === updated.pdUrl
+  ) {
     return null;
   }
   return next.map((rn, i) => (i === idx ? updated : rn));
