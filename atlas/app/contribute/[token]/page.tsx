@@ -147,7 +147,40 @@ export default async function ContributePage({
     );
   }
 
-  const project = await getProjectAdmin(reqRow.projectId);
+  // A PM-started close-out for a project not in Atlas yet has no project: the same
+  // form, plus the project's name/partner/course, all still only in the draft.
+  if (reqRow.kind === "closeout" && !reqRow.projectId) {
+    const term = reqRow.term ?? "";
+    const [settings, leads] = await Promise.all([getGallerySettings(), getProgramLeads()]);
+    const draft = coerceDraft(reqRow.draft);
+    const problems = validateCloseout(draft, {
+      topicVocabulary: settings.topics ?? [],
+      programLeads: leads,
+      runs: [],
+      newProject: { term },
+    });
+    return (
+      <Shell label="semester close-out">
+        <CloseoutClient
+          token={token}
+          projectTitle={draft.title || "New project"}
+          newProject
+          term={term}
+          initialDraft={draft}
+          initialProblems={problems}
+          initialImages={reqRow.images}
+          topicVocabulary={settings.topics ?? []}
+          leads={leads}
+          reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
+          initialSubmitted={reqRow.status === "submitted"}
+          expiresAt={reqRow.expiresAt}
+          replyTo={REPLY_TO}
+        />
+      </Shell>
+    );
+  }
+
+  const project = reqRow.projectId ? await getProjectAdmin(reqRow.projectId) : null;
   if (!project) {
     return (
       <Shell>

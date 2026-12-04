@@ -25,10 +25,15 @@ interface Detail {
     submittedAt: string | null;
     reviewNote: string | null;
     from: string | null;
+    startedBy: string | null;
+    submittedBy: string | null;
     programLead: string | null;
     images: string[];
   };
-  project: { id: string; title: string; images: string[] };
+  // null: a PM-started close-out for a project not in Atlas yet.
+  project: { id: string; title: string; images: string[] } | null;
+  proposed: { title: string; partner: string; course: string; pdUrl: string } | null;
+  matches: { id: string; title: string; terms: string[] }[];
   leadName: string | null;
   canApprove: boolean;
   diff: CloseoutDiff;
@@ -50,6 +55,8 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
   const [keep, setKeep] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  // New-project requests: "" = approve as a new project, else the project id to attach to.
+  const [attachTo, setAttachTo] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/closeout/${encodeURIComponent(token)}`);
@@ -57,7 +64,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
     if (!res.ok) return setErr(j.error || `HTTP ${res.status}`);
     setD(j);
     // Default: the PM's new screenshots first, then the project's current ones.
-    setKeep([...new Set([...j.request.images, ...j.project.images])].slice(0, CAP));
+    setKeep([...new Set([...j.request.images, ...(j.project?.images ?? [])])].slice(0, CAP));
   }, [token]);
   useEffect(() => { load(); }, [load]);
 
@@ -68,11 +75,19 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // submittedAt pins the version on screen: a resubmit in between makes approve fail, not apply unseen edits.
-        body: JSON.stringify(path === "approve" ? { images: keep, submittedAt: d?.request.submittedAt ?? null } : { note }),
+        body: JSON.stringify(
+          path === "approve"
+            ? {
+                images: keep,
+                submittedAt: d?.request.submittedAt ?? null,
+                ...(d && !d.project ? (attachTo ? { as: "attach", attachTo } : { as: "new" }) : {}),
+              }
+            : { note }
+        ),
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
-      if (path === "approve") notify("ok", "Signed off — the project is updated.");
+      if (path === "approve") notify("ok", d && !d.project && !attachTo ? "Signed off — the project was created (hidden)." : "Signed off — the project is updated.");
       else notify(j.emailed ? "ok" : "err", j.emailed ? `Sent back to ${j.to}.` : `Reopened, but not emailed (${j.reason}). Copy the link: ${j.url}`);
       router.push("/admin/approvals");
     } catch (e) {
@@ -102,15 +117,19 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
   const { request: r, diff } = d;
   const blockers = d.problems.filter((p) => p.severity === "blocker");
   const pending = r.status === "submitted";
-  const allImages = [...new Set([...r.images, ...d.project.images])];
+  const allImages = [...new Set([...r.images, ...(d.project?.images ?? [])])];
+  const isNew = !d.project;
+  const title = d.project?.title ?? (d.proposed?.title || "Untitled project");
   const c = diff.contributors;
   const noTeamChange = !c.added.length && !c.removed.length && !c.changed.length;
 
   return (
     <>
       {toastEl}
-      <PageHeader eyebrow={`Close-out · ${r.term ?? ""}`} title={d.project.title}>
-        <Link href={`/admin/edit/${encodeURIComponent(d.project.id)}`} className="btn-sm" style={{ textDecoration: "none" }}>Open project</Link>
+      <PageHeader eyebrow={`Close-out · ${r.term ?? ""}${isNew ? " · New project" : ""}`} title={title}>
+        {d.project && (
+          <Link href={`/admin/edit/${encodeURIComponent(d.project.id)}`} className="btn-sm" style={{ textDecoration: "none" }}>Open project</Link>
+        )}
       </PageHeader>
       <div className="content" style={{ maxWidth: 920 }}>
         <p className="subcopy" style={{ marginTop: 0 }}>
@@ -119,7 +138,49 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           <strong>{d.leadName ?? "no lead chosen"}</strong>. Approving updates the description, tech,
           topics, links, screenshots and this term&rsquo;s contributors, and marks the project complete.
           Visibility is not changed.
+          {(r.startedBy || r.submittedBy) && (
+            <>
+              <br />
+              {r.startedBy && <>Started by {r.startedBy}. </>}
+              {r.submittedBy && <>Submitted by {r.submittedBy}.</>}
+            </>
+          )}
         </p>
+
+        {isNew && d.proposed && (
+          <div className="card card-pad" style={{ marginTop: 14 }}>
+            <div className="lab">
+              <span className="badge badge-accent" style={{ marginRight: 8 }}>New project</span>
+              Not in Atlas yet — nothing is created until you approve
+            </div>
+            <div style={{ display: "grid", gap: 4, fontSize: 14, marginTop: 8 }}>
+              <div><strong>Name:</strong> {d.proposed.title || "—"}</div>
+              <div><strong>Client / partner:</strong> {d.proposed.partner || "—"}</div>
+              <div><strong>Course:</strong> {d.proposed.course || "—"}</div>
+              <div style={{ overflowWrap: "anywhere" }}>
+                <strong>PD link:</strong>{" "}
+                {d.proposed.pdUrl ? <a href={d.proposed.pdUrl} target="_blank" rel="noopener noreferrer">{d.proposed.pdUrl}</a> : "—"}
+              </div>
+            </div>
+            <div className="lab" style={{ marginTop: 14 }}>On approve</div>
+            <div role="radiogroup" style={{ display: "grid", gap: 6, fontSize: 14 }}>
+              <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <input type="radio" name="co-target" checked={attachTo === ""} disabled={!pending || !d.canApprove} onChange={() => setAttachTo("")} />
+                Create it as a new project (hidden, complete)
+              </label>
+              {d.matches.map((m) => (
+                <label key={m.id} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input type="radio" name="co-target" checked={attachTo === m.id} disabled={!pending || !d.canApprove} onChange={() => setAttachTo(m.id)} />
+                  <span>
+                    Attach to <Link href={`/admin/projects/${encodeURIComponent(m.id)}`} target="_blank">{m.title}</Link>
+                    {m.terms.length > 0 && <span className="meta"> · {m.terms.join(", ")}</span>}
+                  </span>
+                </label>
+              ))}
+              {d.matches.length === 0 && <div className="meta">No similar projects found in Atlas.</div>}
+            </div>
+          </div>
+        )}
 
         {!pending && (
           <div className="card card-pad" style={{ marginTop: 14 }}>This close-out is <strong>{r.status}</strong> — nothing to sign off.</div>
@@ -216,7 +277,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           <div className="card card-pad" style={{ marginTop: 22, display: "grid", gap: 14 }}>
             <div>
               <button className="btn btn-dark" disabled={busy || blockers.length > 0} onClick={() => act("approve")} style={{ padding: "11px 18px", fontSize: 14 }}>
-                {busy ? "Working…" : "Approve & update project"}
+                {busy ? "Working…" : isNew ? (attachTo ? "Approve & attach" : "Approve & create project") : "Approve & update project"}
               </button>
               {blockers.length > 0 && <span className="meta" style={{ marginLeft: 12 }}>Blockers must be fixed — send it back.</span>}
             </div>

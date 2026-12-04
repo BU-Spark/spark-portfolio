@@ -45,13 +45,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const invite = {
     to,
     url,
-    projectTitle: c.project.title,
+    projectTitle: c.project?.title ?? (c.draft.title || "your project"),
     expiresAt: fresh?.expiresAt ?? c.request.expiresAt,
     kind: "closeout" as const,
     term: c.request.term,
     note,
   };
   const sends = await sendUploadInvites([invite]);
-  const [row] = await recordSends([{ id: c.project.id, title: c.project.title, to, token }], sends, markUploadRequestEmailed);
+  const [row] = await recordSends([{ id: c.project?.id ?? token, title: c.project?.title ?? (c.draft.title || "your project"), to, token }], sends, markUploadRequestEmailed);
   return Response.json({ ok: true, emailed: row.sent, to, url, reason: row.reason });
 }

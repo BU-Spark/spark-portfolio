@@ -23,6 +23,10 @@ function draft(over: Partial<CloseoutDraft> = {}): CloseoutDraft {
     prodUrl: "",
     contributors: [{ firstName: "Ada", lastName: "L", githubUsername: "ada", email: "ada@bu.edu" }],
     programLead: "lead1@example.edu",
+    title: "",
+    partner: "",
+    course: "",
+    pdUrl: "",
     ...over,
   };
 }

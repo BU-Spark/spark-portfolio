@@ -22,7 +22,7 @@ import "server-only";
 import { cache } from "react";
 import { auth } from "@/auth";
 import { query, getProjectOrgs } from "@/lib/db";
-import { type Actor, canEdit } from "@/lib/authz";
+import { type Actor, canEdit, isAdminActor } from "@/lib/authz";
 
 export type { Actor };
 
@@ -78,7 +78,9 @@ const deny = (status: number, error: string): Guard => ({
 /** Any signed-in admin, either org. Replaces the old bare session check. */
 export async function requireAdmin(): Promise<Guard> {
   const a = await actor();
-  return a ? { ok: true, actor: a } : deny(401, "Unauthorized");
+  if (!a) return deny(401, "Unauthorized");
+  // A row with no valid team authorises nothing — same rule as the /admin layout.
+  return isAdminActor(a) ? { ok: true, actor: a } : deny(403, "Not an admin");
 }
 
 /** Super admins only: granting admin, the shared vocabulary, moving ownership. */

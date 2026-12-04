@@ -182,7 +182,9 @@ export type UploadRequestStatus = "open" | "submitted" | "approved";
 
 export interface UploadRequest {
   token: string;
-  projectId: string;
+  // NULL only for a PM-started close-out whose project is not in Atlas yet (010).
+  // Screenshot links always have one (upload_requests_project_or_org_chk).
+  projectId: string | null;
   projectTitle?: string; // joined from projects for the admin queue
   recipient: string | null; // the PM resolved when the link was MINTED — not proof anything was sent
   emailedAt?: string | null; // when a send last succeeded; null means never sent
@@ -199,4 +201,9 @@ export interface UploadRequest {
   programLead?: string | null; // email of the lead who must sign off
   draft?: unknown; // the PM's form — UNTRUSTED, always coerceDraft() before use
   reviewedAt?: string | null;
+  // PM-started close-outs (010).
+  org?: string | null; // the team a project-less request belongs to
+  proposed?: { title: string; pdUrl: string } | null; // what the PM typed on /closeout
+  startedBy?: string | null; // session email that started it on /closeout
+  submittedBy?: string | null; // session email at submit, when signed in
 }

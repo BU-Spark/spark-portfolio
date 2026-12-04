@@ -84,6 +84,16 @@ export function canAddAdmin(actor: Actor, target: { org: string; isSuper?: boole
   return actor.isSuper || actor.org === target.org;
 }
 
+/**
+ * Does this resolved actor carry admin authority at all? A `users` row is not
+ * enough: a non-super with no valid team authorises nothing. A signed-in BU
+ * account with no row (a PM using /closeout, a student viewer) is `null` here.
+ * The /admin layout, /after-login and requireAdmin all decide on this.
+ */
+export function isAdminActor(a: Actor | null | undefined): a is Actor {
+  return !!a && (a.isSuper || isKnownOrg(a.org));
+}
+
 /** Editing the global gallery vocabulary (shared by both orgs) is super-only. */
 export function canEditVocab(actor: Actor): boolean {
   return actor.isSuper;

@@ -13,7 +13,7 @@
 // the page you asked for beats being sent somewhere role-appropriate.
 import { redirect } from "next/navigation";
 import { actor } from "@/lib/actor";
-import { ORGS } from "@/lib/authz";
+import { isAdminActor } from "@/lib/authz";
 
 // A session lookup per visit, and the destination depends on it — nothing here is
 // cacheable.
@@ -24,6 +24,6 @@ export default async function AfterLogin() {
   // Mirrors the gate in app/admin/layout.tsx exactly. A row alone is not authority:
   // actor() maps a NULL org to "", which authorises nothing, so an admin with no
   // valid team would otherwise be routed into an admin UI that 403s on every write.
-  const isAdmin = !!a && (a.isSuper || (ORGS as readonly string[]).includes(a.org));
+  const isAdmin = isAdminActor(a);
   redirect(isAdmin ? "/admin" : "/");
 }

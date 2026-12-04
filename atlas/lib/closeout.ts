@@ -25,6 +25,11 @@ export interface CloseoutDraft {
   prodUrl: string;
   contributors: CloseoutContributor[];
   programLead: string; // the chosen lead's email
+  // A project-less (PM-started, "new project") close-out only — "" otherwise.
+  title: string;
+  partner: string;
+  course: string;
+  pdUrl: string;
 }
 
 export interface ProgramLead {
@@ -49,6 +54,9 @@ export const LIMITS = {
   github: 39, // GitHub's own maximum
   email: 254,
   programLeads: 20,
+  title: 200,
+  partner: 200,
+  course: 40,
 } as const;
 
 // Hard ceilings applied while coercing, well above the validation caps, so the
@@ -75,7 +83,10 @@ export function normalizeGithub(v: string): string {
 }
 
 export function emptyDraft(): CloseoutDraft {
-  return { blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "" };
+  return {
+    blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "",
+    title: "", partner: "", course: "", pdUrl: "",
+  };
 }
 
 /** Untrusted input → a well-formed draft. Unknown keys are dropped. */
@@ -102,10 +113,14 @@ export function coerceDraft(raw: unknown): CloseoutDraft {
     prodUrl: str(o.prodUrl),
     contributors,
     programLead: str(o.programLead).toLowerCase(),
+    title: str(o.title),
+    partner: str(o.partner),
+    course: str(o.course),
+    pdUrl: str(o.pdUrl),
   };
 }
 
-function isHttpUrl(v: string): boolean {
+export function isHttpUrl(v: string): boolean {
   try {
     const u = new URL(v);
     return u.protocol === "http:" || u.protocol === "https:";
@@ -120,6 +135,9 @@ export interface ValidateContext {
   programLeads?: readonly ProgramLead[];
   /** The project's runs, for publishBlockers. The PM can't edit these. */
   runs: Run[];
+  /** A project-less request: title/partner/course come from the draft and are
+   *  required, and the term's run is the one approval will create. */
+  newProject?: { term: string };
 }
 
 export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Problem[] {
@@ -130,9 +148,24 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   // Description: the same rules the PD sync refuses to write, plus the publish gate.
   if (d.blurb.length > LIMITS.blurb) block("blurb", `Keep the description under ${LIMITS.blurb} characters.`);
   for (const m of syncHolds(d.blurb, "").blurb) block("blurb", m);
-  for (const b of publishBlockers({ blurb: d.blurb, runs: ctx.runs })) {
+  if (ctx.newProject) {
+    for (const [f, label, max] of [
+      ["title", "the project name", LIMITS.title],
+      ["partner", "the client or partner", LIMITS.partner],
+      ["course", "the course", LIMITS.course],
+    ] as const) {
+      if (!d[f]) block(f, `Add ${label}.`);
+      else if (d[f].length > max) block(f, `Keep ${label} under ${max} characters.`);
+    }
+  }
+  if (d.pdUrl) {
+    if (d.pdUrl.length > LIMITS.url) block("pdUrl", `Keep the link under ${LIMITS.url} characters.`);
+    else if (!isHttpUrl(d.pdUrl)) block("pdUrl", "Must be a full http(s):// link.");
+  }
+  const runs = ctx.newProject ? [{ term: ctx.newProject.term, course: d.course, discipline: "", students: [] }] : ctx.runs;
+  for (const b of publishBlockers({ blurb: d.blurb, runs })) {
     if (b === "description") block("blurb", "Add a description of the project.");
-    else block("project", `This project has no ${b} on record — reply to the email and BU Spark! will fix it.`);
+    else if (!ctx.newProject) block("project", `This project has no ${b} on record — reply to the email and BU Spark! will fix it.`);
   }
 
   if (d.tech.length > LIMITS.techTags) block("tech", `At most ${LIMITS.techTags} technologies.`);
