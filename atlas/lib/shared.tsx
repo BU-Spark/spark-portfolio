@@ -46,7 +46,10 @@ export function Thumb({
   //   discipline (default) → abbr (UX, SWE, DATAVIZ)
   //   course               → course code (XC473, DS539)
   //   program              → friendly program name (fell back to discipline abbr)
-  const disciplineAbbr = DISCIPLINE_ABBR[pd] || pd;
+  // A combined value ("UX, Software Engineering") is labelled by its first part, the
+  // same one the colour and placeholder art use.
+  const pdFirst = pd.split(",")[0].trim();
+  const disciplineAbbr = DISCIPLINE_ABBR[pd] || DISCIPLINE_ABBR[pdFirst] || pdFirst;
   const badgeLabel =
     badgeField === "course"
       ? primaryCourseCode(project) || disciplineAbbr
