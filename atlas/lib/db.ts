@@ -28,6 +28,7 @@ import {
 } from "./data";
 import { deleteObject } from "./s3";
 import { ensureRunForTerm } from "./import-match";
+import { applyRunDeliverables, httpUrl, mergeRunLists, projectRun } from "./runs";
 import { connectOnceMore, isReadOnly } from "./retry";
 import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName } from "./gdocs";
 import { semesterRank, termsEqual, canonicalTerm } from "./semester";
@@ -231,8 +232,6 @@ interface ProjectRow {
   code_private: boolean;
   client_url: string | null;
   client_desc: string | null;
-  presentation_url: string | null;
-  report_url: string | null;
   topics: string[] | null;
   aliases: string[] | null;
   datasets: ProjectDataset[] | null;
@@ -255,27 +254,7 @@ interface ProjectRow {
 // students + teamId from each run — those are admin-only and must never reach
 // the client/HTML.
 function rowToProject(r: ProjectRow, includePrivate = false): Project {
-  const runs: Run[] = (r.runs ?? []).map((run) => ({
-    term: run.term,
-    course: run.course,
-    discipline: disciplineFromCourse(run.course) || run.discipline,
-    students: includePrivate ? run.students ?? [] : [],
-    teamId: includePrivate ? run.teamId ?? null : null,
-    // Per-semester admin-only roles + PD link — stripped from public reads.
-    ...(includePrivate
-      ? {
-          sparkProgramLead: run.sparkProgramLead ?? null,
-          pm: run.pm ?? null,
-          tpm: run.tpm ?? null,
-          seniorAdvisor: run.seniorAdvisor ?? null,
-          techAdvisor: run.techAdvisor ?? null,
-          eir: run.eir ?? null,
-          eirIsInstructor: run.eirIsInstructor ?? false,
-          classInstructors: run.classInstructors ?? [],
-          pdUrl: run.pdUrl ?? null,
-        }
-      : {}),
-  }));
+  const runs: Run[] = (r.runs ?? []).map((run) => projectRun(run, includePrivate));
   // Project-level roles + pdUrl are DERIVED from the latest run (highest
   // semesterRank). Admin reads only.
   const latest = includePrivate
@@ -327,8 +306,6 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
     codePrivate: r.code_private ?? false,
     clientUrl: r.client_url ?? null,
     clientDesc: r.client_desc ?? null,
-    presentationUrl: r.presentation_url ?? null,
-    reportUrl: r.report_url ?? null,
     surfaces: r.surfaces ?? ["spark"],
     // Which team may EDIT this project (authority), as opposed to `surfaces`
     // above, which is only which gallery shows it (visibility).
@@ -351,31 +328,9 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
 }
 
 const COLS =
-  "id, title, blurb, client_type, partner, contact, contacts, tech, images, featured, custom, published, visibility, repo_url, prod_url, code_private, client_url, client_desc, presentation_url, report_url, surfaces, owner_org, status, topics, aliases, datasets, pd_url, drive_url, tech_note, blurb_locked, spark_program_lead, pm, tpm, senior_advisor, tech_advisor, eir, eir_is_instructor, class_instructors, runs";
-
-// Final presentation / report links — mirrors db/migrations/011_project_final_links.sql.
-// Every COLS read goes through projectRows(), so a DB without 011 gets the columns
-// before the first SELECT that names them. Checked in the catalog first: a bare
-// ADD COLUMN IF NOT EXISTS still takes an exclusive lock on projects, and this runs
-// once per cold isolate on the public read path.
-let projectLinksEnsured = false;
-async function ensureProjectLinkColumns(): Promise<void> {
-  if (projectLinksEnsured) return;
-  await query(
-    `DO $$ BEGIN
-       IF (SELECT count(*) FROM information_schema.columns
-            WHERE table_schema = current_schema() AND table_name = 'projects'
-              AND column_name IN ('presentation_url', 'report_url')) < 2 THEN
-         ALTER TABLE projects ADD COLUMN IF NOT EXISTS presentation_url text;
-         ALTER TABLE projects ADD COLUMN IF NOT EXISTS report_url text;
-       END IF;
-     END $$`
-  );
-  projectLinksEnsured = true;
-}
+  "id, title, blurb, client_type, partner, contact, contacts, tech, images, featured, custom, published, visibility, repo_url, prod_url, code_private, client_url, client_desc, surfaces, owner_org, status, topics, aliases, datasets, pd_url, drive_url, tech_note, blurb_locked, spark_program_lead, pm, tpm, senior_advisor, tech_advisor, eir, eir_is_instructor, class_instructors, runs";
 
 async function projectRows(text: string, params?: unknown[]): Promise<ProjectRow[]> {
-  await ensureProjectLinkColumns();
   return query<ProjectRow>(text, params);
 }
 
@@ -617,6 +572,9 @@ function cleanRuns(runs: Run[] | undefined | null): Run[] {
     if (out.pdUrl !== undefined && out.pdUrl !== null) {
       out.pdUrl = String(out.pdUrl).trim() || null;
     }
+    // Public hrefs: anything that isn't http(s) is dropped, never stored.
+    if (out.presentationUrl !== undefined) out.presentationUrl = httpUrl(out.presentationUrl);
+    if (out.reportUrl !== undefined) out.reportUrl = httpUrl(out.reportUrl);
     return out;
   });
 }
@@ -724,8 +682,6 @@ export interface ProjectPatch {
   codePrivate?: boolean;
   clientUrl?: string | null;
   clientDesc?: string | null;
-  presentationUrl?: string | null;
-  reportUrl?: string | null;
   surfaces?: string[];
   /** Visibility: hidden | internal | public. Setting this also updates the legacy
    *  `published` boolean, so never patch `published` and `visibility` together. */
@@ -777,9 +733,6 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
   if (patch.codePrivate !== undefined) add("code_private", patch.codePrivate);
   if (patch.clientUrl !== undefined) add("client_url", patch.clientUrl);
   if (patch.clientDesc !== undefined) add("client_desc", patch.clientDesc);
-  if (patch.presentationUrl !== undefined || patch.reportUrl !== undefined) await ensureProjectLinkColumns();
-  if (patch.presentationUrl !== undefined) add("presentation_url", patch.presentationUrl);
-  if (patch.reportUrl !== undefined) add("report_url", patch.reportUrl);
   if (patch.surfaces !== undefined) add("surfaces", patch.surfaces);
   if (patch.topics !== undefined) add("topics", patch.topics);
   if (patch.aliases !== undefined) {
@@ -913,52 +866,6 @@ export interface MergeResolution {
   visibility?: Visibility;
 }
 
-// Combine two runs that name the same (term, course): union students + class
-// instructors, prefer the survivor's non-empty role/teamId/discipline/pdUrl, OR the
-// eir-is-instructor flag. Pure.
-function mergeRunLists(survivorRuns: Run[], absorbedRuns: Run[]): Run[] {
-  const sameCourse = (a: string, b: string) =>
-    (a || "").trim().toLowerCase() === (b || "").trim().toLowerCase();
-  const role = (x?: string | null, y?: string | null): string | null =>
-    (x && x.trim() ? x : y && y.trim() ? y : x ?? y ?? null);
-  const out: Run[] = survivorRuns.map((r) => ({ ...r }));
-  for (const r of absorbedRuns) {
-    const idx = out.findIndex((x) => termsEqual(x.term, r.term) && sameCourse(x.course, r.course));
-    if (idx < 0) {
-      out.push({ ...r });
-      continue;
-    }
-    const s = out[idx];
-    const seenStu = new Set<string>();
-    const students: string[] = [];
-    for (const n of [...(s.students ?? []), ...(r.students ?? [])]) {
-      const k = normalizeName(n);
-      if (n && !seenStu.has(k)) { seenStu.add(k); students.push(n); }
-    }
-    const seenCi = new Set<string>();
-    const classInstructors: string[] = [];
-    for (const n of [...(s.classInstructors ?? []), ...(r.classInstructors ?? [])]) {
-      const k = normalizeName(n);
-      if (n && !seenCi.has(k)) { seenCi.add(k); classInstructors.push(n); }
-    }
-    out[idx] = {
-      ...s,
-      students,
-      teamId: (s.teamId && s.teamId.trim() ? s.teamId : r.teamId) ?? null,
-      discipline: s.discipline || r.discipline,
-      pdUrl: (s.pdUrl && s.pdUrl.trim() ? s.pdUrl : r.pdUrl) ?? null,
-      sparkProgramLead: role(s.sparkProgramLead, r.sparkProgramLead),
-      pm: role(s.pm, r.pm),
-      tpm: role(s.tpm, r.tpm),
-      seniorAdvisor: role(s.seniorAdvisor, r.seniorAdvisor),
-      techAdvisor: role(s.techAdvisor, r.techAdvisor),
-      eir: role(s.eir, r.eir),
-      eirIsInstructor: !!s.eirIsInstructor || !!r.eirIsInstructor,
-      classInstructors,
-    };
-  }
-  return out;
-}
 
 // Merge the ABSORBED project into the SURVIVOR, then delete the absorbed record.
 // Per-semester data combines automatically (each run keeps its own team); only the
@@ -3211,8 +3118,11 @@ export interface CloseoutApply {
     clientDesc: string;
     /** null = not answered, leave code_private as it is. */
     codePrivate: boolean | null;
+    /** Stored on the run for the close-out's term, not on the project. */
     presentationUrl: string;
     reportUrl: string;
+    /** Course for that run if the project has none for the term yet. */
+    course: string;
   };
 }
 
@@ -3245,7 +3155,6 @@ export async function approveCloseout(
 ): Promise<{ ok: true; projectId: string } | { ok: false; error: string }> {
   await ensureUploadRequestsTable();
   await ensureContributorsTable();
-  await ensureProjectLinkColumns();
   const { client, release } = await acquireClient();
   let pending: string[] = [];
   let keys: string[] = [];
@@ -3301,10 +3210,9 @@ export async function approveCloseout(
     const cur = await client.query<{
       images: string[]; runs: Run[]; owner_org: string;
       contacts: ProjectContact[] | null; client_url: string | null; client_desc: string | null;
-      code_private: boolean; presentation_url: string | null; report_url: string | null;
+      code_private: boolean;
     }>(
-      `SELECT images, runs, owner_org, contacts, client_url, client_desc, code_private,
-              presentation_url, report_url
+      `SELECT images, runs, owner_org, contacts, client_url, client_desc, code_private
          FROM projects WHERE id = $1 FOR UPDATE`,
       [projectId]
     );
@@ -3313,12 +3221,31 @@ export async function approveCloseout(
       await client.query("ROLLBACK");
       return { ok: false, error: "That project no longer exists or belongs to another team." };
     }
+    let runs: Run[] = cur.rows[0].runs ?? [];
+    let runsChanged = false;
     if (target.kind === "attach") {
-      const { runs, added } = ensureRunForTerm(cur.rows[0].runs ?? [], req.term ?? "", target.run.course, target.run.pdUrl);
-      if (added) {
+      const r = ensureRunForTerm(runs, req.term ?? "", target.run.course, target.run.pdUrl);
+      if (r.added) {
+        runs = r.runs;
         runs[runs.length - 1] = { ...runs[runs.length - 1], pm: target.run.pm ?? null };
-        await client.query(`UPDATE projects SET runs = $2::jsonb WHERE id = $1`, [projectId, JSON.stringify(cleanRuns(runs))]);
+        runsChanged = true;
       }
+    }
+    // Final presentation / report belong to the SEMESTER: they go on the run for the
+    // close-out's term. Same rule as the other client answers — ATTACH only fills gaps.
+    if (v.client) {
+      // ponytail: a project with no run for this term gets one; course falls back to the
+      // latest run's (a continuation keeps its course) so the editor's term+course filter
+      // can't drop it. Wrong only if the course changed; the admin can fix it per run.
+      const latestCourse = [...runs].sort((a, b) => semesterRank(b.term) - semesterRank(a.term))[0]?.course ?? "";
+      const next = applyRunDeliverables(runs, req.term ?? "", v.client, {
+        fillOnly: target.kind === "attach",
+        course: v.client.course.trim() || latestCourse,
+      });
+      if (next) { runs = next; runsChanged = true; }
+    }
+    if (runsChanged) {
+      await client.query(`UPDATE projects SET runs = $2::jsonb WHERE id = $1`, [projectId, JSON.stringify(cleanRuns(runs))]);
     }
     if (target.kind !== "existing") {
       await client.query(`UPDATE upload_requests SET project_id = $2 WHERE token = $1`, [token, projectId]);
@@ -3340,7 +3267,7 @@ export async function approveCloseout(
       [projectId, v.blurb, v.tech, v.topics, v.repoUrl || null, v.prodUrl || null, keys]
     );
 
-    // Client + final links. Whitelisted like the rest: never visibility, owner_org,
+    // Client fields. Whitelisted like the rest: never visibility, owner_org,
     // surfaces, published or featured. ATTACH (the PM never saw this project) only
     // fills gaps and adds contacts — a blank answer does not clear what is on file.
     if (v.client) {
@@ -3351,7 +3278,7 @@ export async function approveCloseout(
       await client.query(
         `UPDATE projects
             SET contacts = $2::jsonb, client_url = $3, client_desc = $4,
-                code_private = coalesce($5, code_private), presentation_url = $6, report_url = $7
+                code_private = coalesce($5, code_private)
           WHERE id = $1`,
         [
           projectId,
@@ -3359,8 +3286,6 @@ export async function approveCloseout(
           pick(c.clientUrl, row.client_url),
           pick(c.clientDesc, row.client_desc),
           c.codePrivate,
-          pick(c.presentationUrl, row.presentation_url),
-          pick(c.reportUrl, row.report_url),
         ]
       );
     }

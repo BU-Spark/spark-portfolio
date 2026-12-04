@@ -211,8 +211,9 @@ export default async function ContributePage({
       clientUrl: project.clientUrl ?? "",
       clientDesc: project.clientDesc ?? "",
       codePublic: project.codePrivate ? "no" : project.repoUrl ? "yes" : "",
-      presentationUrl: project.presentationUrl ?? "",
-      reportUrl: project.reportUrl ?? "",
+      // Per semester: this term's run, not another semester's deliverables.
+      presentationUrl: project.runs.find((r) => termsEqual(r.term, term))?.presentationUrl ?? "",
+      reportUrl: project.runs.find((r) => termsEqual(r.term, term))?.reportUrl ?? "",
     };
     const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
     let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? (reqRow.draft as object) : {}) });

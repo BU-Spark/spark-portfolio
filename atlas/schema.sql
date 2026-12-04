@@ -131,10 +131,9 @@ CREATE TABLE IF NOT EXISTS projects (
   owner_org text NOT NULL DEFAULT 'spark'::text,
   status text NOT NULL DEFAULT 'pending'::text,
   visibility text NOT NULL DEFAULT 'hidden'::text,
-  aliases text[] NOT NULL DEFAULT '{}'::text[],
-  -- Migration 011 (final presentation / report links). Hand-added until the next regenerate.
-  presentation_url text,
-  report_url text
+  aliases text[] NOT NULL DEFAULT '{}'::text[]
+  -- Migration 012 dropped 011's presentation_url / report_url: final presentation and
+  -- report are per semester, on each runs[] entry (presentationUrl / reportUrl).
 );
 ALTER TABLE projects ADD CONSTRAINT projects_pkey PRIMARY KEY (id);
 ALTER TABLE projects ADD CONSTRAINT projects_owner_org_chk CHECK ((owner_org = ANY (ARRAY['spark'::text, 'cds'::text])));

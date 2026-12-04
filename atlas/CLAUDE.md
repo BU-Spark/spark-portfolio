@@ -215,9 +215,14 @@ Never derive one from another. This has already been the source of one near-miss
   The PM's "client OK with the public gallery?" answer (`draft->>'galleryOk'`) gates
   it: `no` is never offered, `unsure` is labelled "Check with the client first".
 - **Close-out client fields** (contacts, client url/desc, code public, final
-  presentation/report links — 011 adds `presentation_url`/`report_url`) apply only
+  presentation/report links) apply only
   when the draft answered `galleryOk` (`answeredClientQuestions`): a draft submitted
   before those fields existed has them empty, which means "never asked", not "clear".
+- **Final presentation / report are PER SEMESTER**: `runs[].presentationUrl` /
+  `runs[].reportUrl` (public, http(s) only — `projectRun` in `lib/runs.ts` keeps them in
+  the public projection while stripping students/team/roles/PD). The close-out writes
+  them to the run for its term (adding the run if missing). 012 dropped 011's
+  project-level columns — deploy code first, then apply 012.
 - **Close-out reminders** (`/api/closeout/reminders`, same token/org as the digest,
   run as a second step of `weekly-digest.yml`): open close-outs that were emailed and
   expire within 7 days. `reminded_at` is CLAIMED before sending (at-most-once under

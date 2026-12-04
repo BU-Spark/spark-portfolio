@@ -19,13 +19,12 @@ import {
 import { ORGS } from "@/lib/authz";
 import type { Run } from "@/lib/types";
 import {
-  disciplineFromCourse,
   SURFACE_KEYS,
   PROJECT_STATUSES,
   VISIBILITIES,
 } from "@/lib/data";
 import { parseAliases, publishBlockers } from "@/lib/project";
-import { canonicalTerm } from "@/lib/semester";
+import { parseRunInput } from "@/lib/runs";
 
 export async function GET(
   _req: Request,
@@ -90,12 +89,6 @@ export async function PATCH(
   if (body.clientUrl !== undefined) {
     const u = body.clientUrl ? String(body.clientUrl).trim() : "";
     patch.clientUrl = u && httpOk(u) ? u : null;
-  }
-  // Final presentation / report (public links on the project page).
-  for (const k of ["presentationUrl", "reportUrl"] as const) {
-    if (body[k] === undefined) continue;
-    const u = body[k] ? String(body[k]).trim() : "";
-    patch[k] = u && httpOk(u) ? u : null;
   }
   // "About the client" blurb — plain text, rendered in an expandable dropdown.
   if (body.clientDesc !== undefined)
@@ -177,32 +170,8 @@ export async function PATCH(
   if (typeof body.featured === "boolean") patch.featured = body.featured;
   if (typeof body.published === "boolean") patch.published = body.published;
   if (Array.isArray(body.runs)) {
-    const str = (v: unknown): string | null => {
-      const s = String(v ?? "").trim();
-      return s || null;
-    };
     const runs: Run[] = (body.runs as Record<string, unknown>[])
-      .map((r) => ({
-        term: canonicalTerm(String(r.term ?? "")),
-        course: String(r.course ?? "").trim(),
-        discipline: disciplineFromCourse(String(r.course ?? "").trim()) || String(r.discipline ?? "").trim(),
-        students: Array.isArray(r.students)
-          ? (r.students as unknown[]).map(String).filter(Boolean)
-          : [],
-        teamId: r.teamId ? String(r.teamId).trim() : null,
-        // Admin-only per-semester team roles + PD link.
-        sparkProgramLead: str(r.sparkProgramLead),
-        pm: str(r.pm),
-        tpm: str(r.tpm),
-        seniorAdvisor: str(r.seniorAdvisor),
-        techAdvisor: str(r.techAdvisor),
-        eir: str(r.eir),
-        eirIsInstructor: r.eirIsInstructor === true,
-        classInstructors: Array.isArray(r.classInstructors)
-          ? (r.classInstructors as unknown[]).map((s) => String(s).trim()).filter(Boolean)
-          : [],
-        pdUrl: str(r.pdUrl),
-      }))
+      .map(parseRunInput)
       .filter((r) => r.term && r.course);
     patch.runs = runs;
   }
