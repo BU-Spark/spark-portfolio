@@ -3121,6 +3121,8 @@ export interface CloseoutApply {
     /** Stored on the run for the close-out's term, not on the project. */
     presentationUrl: string;
     reportUrl: string;
+    /** The PD link for that run. Empty leaves the stored one alone. */
+    pdUrl?: string;
     /** Course for that run if the project has none for the term yet. */
     course: string;
   };

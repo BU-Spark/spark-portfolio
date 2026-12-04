@@ -15,7 +15,7 @@ const CAP = 4;
 const LABEL: Record<string, string> = {
   blurb: "Description", tech: "Tech stack", topics: "Topics", repoUrl: "Repository", prodUrl: "Live site / demo",
   contacts: "Client contacts (admin-only)", clientUrl: "Client website", clientDesc: "About the client (public)",
-  codePrivate: "Code", presentationUrl: "Final presentation", reportUrl: "Final report",
+  codePrivate: "Code", presentationUrl: "Final presentation", reportUrl: "Final report", pdUrl: "Project description (PD)",
 };
 const SEV = { blocker: "var(--danger)", warning: "var(--amber-ink)" } as const;
 
@@ -217,7 +217,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
                 <div className="lab">
                   {LABEL[f.field] ?? f.field}
                   {/* Per-semester deliverables land on this term's run, not the project. */}
-                  {(f.field === "presentationUrl" || f.field === "reportUrl") && ` · ${r.term || "this semester"}`}
+                  {(f.field === "presentationUrl" || f.field === "reportUrl" || f.field === "pdUrl") && ` · ${r.term || "this semester"}`}
                 </div>
                 <div style={{ display: "grid", gap: 6, fontSize: 14, lineHeight: 1.5 }}>
                   <div style={{ color: "var(--sec)", textDecoration: "line-through", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{show(f.before)}</div>

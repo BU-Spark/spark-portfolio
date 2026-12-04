@@ -158,6 +158,7 @@ export default async function ContributePage({
       programLeads: leads,
       runs: [],
       newProject: { term },
+      requirePd: true,
     });
     return (
       <Shell label="semester close-out">
@@ -214,6 +215,7 @@ export default async function ContributePage({
       // Per semester: this term's run, not another semester's deliverables.
       presentationUrl: project.runs.find((r) => termsEqual(r.term, term))?.presentationUrl ?? "",
       reportUrl: project.runs.find((r) => termsEqual(r.term, term))?.reportUrl ?? "",
+      pdUrl: project.runs.find((r) => termsEqual(r.term, term))?.pdUrl ?? project.pdUrl ?? "",
     };
     const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
     let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? (reqRow.draft as object) : {}) });
@@ -242,6 +244,7 @@ export default async function ContributePage({
       topicVocabulary: settings.topics ?? [],
       programLeads: leads,
       runs: project.runs,
+      requirePd: true,
     });
     return (
       <Shell label="semester close-out">

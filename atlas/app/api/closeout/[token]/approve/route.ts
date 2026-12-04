@@ -74,6 +74,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
             codePrivate: draft.codePublic ? draft.codePublic === "no" : null,
             presentationUrl: draft.presentationUrl,
             reportUrl: draft.reportUrl,
+            pdUrl: draft.pdUrl,
             course: draft.course,
           }
         : undefined,

@@ -3,7 +3,7 @@
 import "server-only";
 import { getOpenUploadRequest, getProjectAdmin, getGallerySettings, getProgramLeads } from "@/lib/db";
 import { checkRateLimit, clientIp } from "@/lib/ratelimit";
-import { coerceDraft, validateCloseout, type CloseoutDraft, type Problem } from "@/lib/closeout";
+import { coerceDraft, googleDocId, pdSharingFromResponse, pdSharingProblem, validateCloseout, type CloseoutDraft, type PdSharing, type Problem } from "@/lib/closeout";
 import { buEmail } from "@/lib/closeout-start";
 import { auth } from "@/auth";
 import { ORGS } from "@/lib/authz";
@@ -69,6 +69,28 @@ export async function readCloseoutBody(
     programLeads,
     runs: project?.runs ?? [],
     newProject: project ? undefined : { term: open.term ?? "" },
+    requirePd: true,
   });
+  // Only a link that passed the format checks is fetched.
+  if (draft.pdUrl && !problems.some((p) => p.field === "pdUrl")) {
+    const s = await checkPdSharing(draft.pdUrl);
+    const p = pdSharingProblem(s);
+    if (p) problems.push(p);
+  }
   return { draft, problems };
+}
+
+/** Ask Google, anonymously, whether the PD opens for anyone with the link. */
+async function checkPdSharing(url: string): Promise<PdSharing | "not-doc"> {
+  const id = googleDocId(url);
+  if (!id) return "not-doc";
+  try {
+    const res = await fetch(`https://docs.google.com/document/d/${id}/export?format=txt`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(5000),
+    });
+    return pdSharingFromResponse(res.status, res.headers.get("location"));
+  } catch {
+    return "unknown";
+  }
 }

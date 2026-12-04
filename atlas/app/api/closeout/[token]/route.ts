@@ -28,6 +28,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       codePrivate: project?.codePrivate ?? false,
       presentationUrl: termRun?.presentationUrl ?? "",
       reportUrl: termRun?.reportUrl ?? "",
+      pdUrl: termRun?.pdUrl ?? "",
     },
     before,
     draft

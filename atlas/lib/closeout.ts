@@ -49,6 +49,8 @@ export interface CloseoutDraft {
   codePublic: CodePublic;
   presentationUrl: string;
   reportUrl: string;
+  /** The PM ticked "the PD is shared as Anyone with the link can view". */
+  pdPublic: boolean;
   /** 1 = saved by a form that showed the client cards (see answeredClientQuestions). */
   clientFieldsV: 0 | 1;
 }
@@ -110,7 +112,7 @@ export function emptyDraft(): CloseoutDraft {
   return {
     blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "",
     title: "", partner: "", course: "", pdUrl: "",
-    clientContacts: [], clientUrl: "", clientDesc: "", codePublic: "", presentationUrl: "", reportUrl: "", clientFieldsV: 0,
+    clientContacts: [], clientUrl: "", clientDesc: "", codePublic: "", presentationUrl: "", reportUrl: "", pdPublic: false, clientFieldsV: 0,
   };
 }
 
@@ -160,6 +162,7 @@ export function coerceDraft(raw: unknown): CloseoutDraft {
     codePublic: oneOf(o.codePublic, ["yes", "no"] as const),
     presentationUrl: str(o.presentationUrl),
     reportUrl: str(o.reportUrl),
+    pdPublic: o.pdPublic === true,
     // An old stored draft may still carry galleryOk (the dropped gallery question):
     // it is read only as proof the client cards were shown, then discarded.
     clientFieldsV: o.clientFieldsV === 1 || oneOf(o.galleryOk, ["yes", "no", "unsure"] as const) ? 1 : 0,
@@ -193,6 +196,9 @@ export interface ValidateContext {
   /** A project-less request: title/partner/course come from the draft and are
    *  required, and the term's run is the one approval will create. */
   newProject?: { term: string };
+  /** The PM's own save/submit: the PD link and the sharing tick are required. Off at
+   *  approve time, so a draft submitted before this rule can still be signed off. */
+  requirePd?: boolean;
 }
 
 export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Problem[] {
@@ -216,6 +222,9 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   if (d.pdUrl) {
     if (d.pdUrl.length > LIMITS.url) block("pdUrl", `Keep the link under ${LIMITS.url} characters.`);
     else if (!isHttpUrl(d.pdUrl)) block("pdUrl", "Must be a full http(s):// link.");
+  } else if (ctx.requirePd) block("pdUrl", "Add the link to your project description (PD).");
+  if (ctx.requirePd && !d.pdPublic) {
+    block("pdPublic", "Confirm the PD is shared as \"Anyone with the link\" can view.");
   }
   const runs = ctx.newProject ? [{ term: ctx.newProject.term, course: d.course, discipline: "", students: [] }] : ctx.runs;
   for (const b of publishBlockers({ blurb: d.blurb, runs })) {
@@ -314,6 +323,7 @@ export interface ProjectFields {
   codePrivate?: boolean;
   presentationUrl?: string;
   reportUrl?: string;
+  pdUrl?: string;
 }
 
 export interface FieldChange {
@@ -369,6 +379,10 @@ export function diffCloseout(
     if (JSON.stringify(was) !== JSON.stringify(now)) fields.push({ field: "contacts", before: was, after: now });
     for (const f of ["clientUrl", "clientDesc", "presentationUrl", "reportUrl"] as const) {
       if ((before[f] ?? "").trim() !== after[f]) fields.push({ field: f, before: before[f] ?? "", after: after[f] });
+    }
+    // Fill/replace only: an empty PD link (a draft from before it was asked) clears nothing.
+    if (after.pdUrl && (before.pdUrl ?? "").trim() !== after.pdUrl) {
+      fields.push({ field: "pdUrl", before: before.pdUrl ?? "", after: after.pdUrl });
     }
     if (after.codePublic) {
       const code = (priv: boolean) => (priv ? "Private (available on request)" : "Public");
@@ -440,4 +454,48 @@ export function cleanProgramLeads(raw: unknown): { leads: ProgramLead[] } | { er
   }
   if (leads.length > LIMITS.programLeads) return { error: `At most ${LIMITS.programLeads} program leads.` };
   return { leads };
+}
+
+// ── PD sharing ──────────────────────────────────────────────────────────────
+
+export type PdSharing = "public" | "restricted" | "missing" | "unknown";
+
+/** The Google Doc id when the link is a docs.google.com document, else null. */
+export function googleDocId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "docs.google.com") return null;
+    return u.pathname.match(/^\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{20,})/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What an anonymous GET of /document/d/<id>/export?format=txt says about sharing
+ * (verified 2026-12-04): a public doc 307s to docstext.googleusercontent.com, a
+ * restricted one is 401 (or a redirect to the sign-in page), a bad id is 404.
+ */
+export function pdSharingFromResponse(status: number, location: string | null): PdSharing {
+  if (status === 200) return "public";
+  if (status >= 300 && status < 400) {
+    if (/googleusercontent\.com/.test(location ?? "")) return "public";
+    if (/accounts\.google\.com/.test(location ?? "")) return "restricted";
+    return "unknown";
+  }
+  if (status === 401 || status === 403) return "restricted";
+  if (status === 404) return "missing";
+  return "unknown";
+}
+
+/** The problem (if any) to show for a checked PD. "unknown" never blocks. */
+export function pdSharingProblem(s: PdSharing | "not-doc"): Problem | null {
+  const field = "pdUrl";
+  if (s === "restricted") {
+    return { field, severity: "blocker", message: "This PD isn't public yet. In the doc: Share → General access → \"Anyone with the link\" → Viewer." };
+  }
+  if (s === "missing") return { field, severity: "blocker", message: "No Google Doc at this link — check you copied the whole link." };
+  if (s === "not-doc") return { field, severity: "warning", message: "Not a Google Docs link, so its sharing can't be checked. Make sure anyone with the link can view it." };
+  if (s === "unknown") return { field, severity: "warning", message: "Couldn't check this PD's sharing right now. Make sure anyone with the link can view it." };
+  return null;
 }
