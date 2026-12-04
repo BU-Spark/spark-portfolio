@@ -11,13 +11,15 @@ export const DISCIPLINE_COLORS: Record<string, string> = {
   ML: "oklch(0.60 0.16 305)",
   "Data Visualization": "oklch(0.66 0.13 205)",
   "Data Science": "oklch(0.64 0.13 160)",
+  "Data Science for Good": "oklch(0.64 0.13 135)",
   Innovation: "oklch(0.70 0.14 75)",
   "Justice Media Co-Lab": "oklch(0.62 0.15 350)",
   Misc: "oklch(0.62 0.03 260)",
 };
 
+// A combined live value like "UX, Software Engineering" takes its first part's colour.
 export function disciplineColor(d: string): string {
-  return DISCIPLINE_COLORS[d] || "oklch(0.6 0.03 260)";
+  return DISCIPLINE_COLORS[d] || DISCIPLINE_COLORS[d.split(",")[0].trim()] || "oklch(0.6 0.03 260)";
 }
 
 // Short tag used on thumbnails
@@ -27,6 +29,7 @@ export const DISCIPLINE_ABBR: Record<string, string> = {
   ML: "ML",
   "Data Visualization": "DATAVIZ",
   "Data Science": "DATA SCI",
+  "Data Science for Good": "DS4G",
   Innovation: "INNOV",
   "Justice Media Co-Lab": "JMC",
   Misc: "MISC",
@@ -40,10 +43,4 @@ export function emptyCoverBackground(color: string): string {
     `radial-gradient(120% 110% at 85% 0%, color-mix(in oklab, ${color} 20%, #fff), transparent 62%)`,
     `linear-gradient(160deg, color-mix(in oklab, ${color} 8%, #fff), #fafbfa)`,
   ].join(", ");
-}
-
-/** Up to two initials from a project title, for the empty-cover monogram. */
-export function titleInitials(title: string): string {
-  const words = (title.split(":").pop() || title).match(/[A-Za-z0-9]+/g) || [];
-  return words.filter((w) => !/^(the|of|and|for|a|an|in|on|to)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 }

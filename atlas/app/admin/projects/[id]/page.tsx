@@ -135,6 +135,7 @@ export default async function AdminProjectDetailPage({
                 title={project.title}
                 images={project.images}
                 color={color}
+                discipline={primaryDiscipline(project)}
                 seed={project.id.length}
               />
             </div>

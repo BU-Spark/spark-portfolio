@@ -801,3 +801,6 @@ details[open] > summary .section__caret { transform: rotate(90deg); }
   .co-team td { display: block; padding: 0; min-width: 0; }
   .co-team td.x { grid-column: 1 / -1; width: auto; text-align: right; padding: 0; }
 }
+
+/* Empty-cover motifs (components/DisciplineArt): same line weight at any size. */
+.discipline-art * { vector-effect: non-scaling-stroke; }

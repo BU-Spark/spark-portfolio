@@ -12,15 +12,19 @@
 //   2. Tiles are buttons. They were plain <img>, so there was no way to see a
 //      screenshot at full size — the thing a screenshot exists for.
 import { useCallback, useEffect, useState } from "react";
-import { emptyCoverBackground, titleInitials } from "@/lib/colors";
+import { emptyCoverBackground } from "@/lib/colors";
+import DisciplineArt from "@/components/DisciplineArt";
 
 export default function ProjectGallery({
   title,
   images,
   color,
+  discipline,
   seed,
 }: {
   title: string;
+  /** Primary discipline (the one the badge shows); picks the empty-cover art. */
+  discipline: string;
   images: (string | null)[] | undefined;
   color: string;
   seed: number;
@@ -76,12 +80,10 @@ export default function ProjectGallery({
           display: "grid",
           placeItems: "center",
           alignContent: "center",
-          gap: 10,
+          gap: 14,
         }}
       >
-        <span style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 64, lineHeight: 1, letterSpacing: "-0.02em", color: `color-mix(in oklab, ${color} 42%, #fff)` }}>
-          {titleInitials(title) || "•"}
-        </span>
+        <DisciplineArt discipline={discipline} color={color} width="min(24%, 180px)" />
         <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: "0.14em", textTransform: "uppercase", color: `color-mix(in oklab, ${color} 60%, #555)` }}>
           No screenshot yet
         </span>

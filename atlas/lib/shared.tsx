@@ -19,7 +19,8 @@ import type { InitialFilters } from "./filters";
 // Definitions live in the pure lib/colors module (so server components can call
 // disciplineColor); imported for internal use here and re-exported so existing
 // "@/lib/shared" importers (e.g. Gallery) keep working unchanged.
-import { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR, emptyCoverBackground, titleInitials } from "./colors";
+import { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR, emptyCoverBackground } from "./colors";
+import DisciplineArt from "@/components/DisciplineArt";
 export { DISCIPLINE_COLORS, disciplineColor, DISCIPLINE_ABBR };
 
 // --- Thumbnail ---------------------------------------------------------------
@@ -45,7 +46,10 @@ export function Thumb({
   //   discipline (default) → abbr (UX, SWE, DATAVIZ)
   //   course               → course code (XC473, DS539)
   //   program              → friendly program name (fell back to discipline abbr)
-  const disciplineAbbr = DISCIPLINE_ABBR[pd] || pd;
+  // A combined value ("UX, Software Engineering") is labelled by its first part, the
+  // same one the colour and placeholder art use.
+  const pdFirst = pd.split(",")[0].trim();
+  const disciplineAbbr = DISCIPLINE_ABBR[pd] || DISCIPLINE_ABBR[pdFirst] || pdFirst;
   const badgeLabel =
     badgeField === "course"
       ? primaryCourseCode(project) || disciplineAbbr
@@ -167,19 +171,7 @@ export function Thumb({
         justifyContent: "center",
       }}
     >
-      <span
-        style={{
-          fontFamily: "var(--display)",
-          fontWeight: 700,
-          fontSize: 40,
-          lineHeight: 1,
-          letterSpacing: "-0.02em",
-          color: `color-mix(in oklab, ${color} 42%, #fff)`,
-          zIndex: 1,
-        }}
-      >
-        {titleInitials(project.title) || "•"}
-      </span>
+      <DisciplineArt discipline={pd} color={color} width="36%" />
       {label && (
         <span
           style={{
