@@ -1,10 +1,10 @@
 # hub — the Spark! link-in-bio landing page
 
-The front door to Spark!: a dark hero with the rotating holographic logo, three
-tiles for the live platforms (Atlas, Data@Spark, Bounty Board), then an index of
-every other link in four groups. Same design system as Atlas and Data@Spark
-(Space Grotesk / IBM Plex, ink + Spark teal). The hologram and its timing come from
-the original `design_handoff_spark_hub`; the 2026-12 redesign replaced the rest.
+A link-in-bio page: one narrow column with the rotating holographic logo, three
+"Start here" buttons for the live platforms (Atlas, Data@Spark, Bounty Board), then
+the other live links by group. Same design system as Atlas and Data@Spark (Space
+Grotesk / IBM Plex, ink + Spark teal). The hologram and its timing come from the
+original `design_handoff_spark_hub`.
 
 Not to be confused with **`atlas/`**, the project portfolio. That directory was
 called `hub/` until this page took the name.
@@ -31,8 +31,8 @@ one rather than emitting a card with a blank tile. The three platform tiles are
 `PLATFORMS` in the same file; each `art` must be a key of `ART` in `build.mjs`. A link
 whose href is also a platform's is left out of the index (it is already a tile).
 
-**Links still pointing at `#` render as plain text with a "Soon" tag**, not as links
-that go nowhere; socials pointing at `#` are hidden. `node build.mjs` prints both
+**Links still pointing at `#` are hidden**, and so is a group left with none, as is a
+social pointing at `#` or repeating a link above. `node build.mjs` prints both
 lists on every run, so they stay visible rather than becoming permanent. The three real ones today: the Project Portfolio (`atlas`),
 GitHub, and bu.edu/spark.
 
