@@ -9,6 +9,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getProjectAdmin } from "@/lib/db";
+import { actor } from "@/lib/actor";
+import { isAdminActor } from "@/lib/authz";
 import ProjectEditor from "./ProjectEditor";
 import { courseLabel } from "@/lib/data";
 import { disciplineColor } from "@/lib/colors";
@@ -33,6 +35,10 @@ export default async function AdminProjectDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  // Gate HERE, before any read. The admin layout's redirect is not a data boundary:
+  // Next renders layout and page concurrently, so a signed-in non-admin (any @bu.edu
+  // PM can sign in for /closeout) could otherwise receive this page's RSC payload.
+  if (!isAdminActor(await actor())) notFound();
   const project = await getProjectAdmin(id);
   if (!project) notFound();
 

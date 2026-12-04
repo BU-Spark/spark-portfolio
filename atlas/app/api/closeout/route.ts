@@ -44,7 +44,9 @@ async function load(term: string, actor: { org: string; isSuper: boolean; id: nu
   ]);
   // Newest first, so the first one seen per project is its current request.
   const latest = new Map<string, UploadRequest>();
-  for (const r of requests) if (!latest.has(r.projectId)) latest.set(r.projectId, r);
+  // Project-less (PM-started, new project) requests have no row here; they are
+  // listed separately as `selfStarted`.
+  for (const r of requests) if (r.projectId && !latest.has(r.projectId)) latest.set(r.projectId, r);
   const rows = projects
     .filter((p) => actor.isSuper || (p.ownerOrg ?? "spark") === actor.org)
     .flatMap((p: Project) => {
@@ -54,7 +56,7 @@ async function load(term: string, actor: { org: string; isSuper: boolean; id: nu
       const email = pm ? peopleMap.get(normalizeName(pm))?.email ?? null : null;
       return [{ project: p, pm, pmEmail: email && EMAIL_RE.test(email) ? email : null, request: latest.get(p.id) }];
     });
-  return rows;
+  return { rows, requests };
 }
 
 export async function GET(req: Request) {
@@ -63,7 +65,8 @@ export async function GET(req: Request) {
   const term = canonicalTerm(new URL(req.url).searchParams.get("term"));
   if (!term) return Response.json({ error: "Pick a semester" }, { status: 400 });
   const base = baseUrl(req);
-  const rows = (await load(term, g.actor)).map(({ project, pm, pmEmail, request }) => ({
+  const loaded = await load(term, g.actor);
+  const rows = loaded.rows.map(({ project, pm, pmEmail, request }) => ({
     id: project.id,
     title: project.title,
     pm,
@@ -77,7 +80,21 @@ export async function GET(req: Request) {
     reviewNote: request?.reviewNote ?? null,
   }));
   rows.sort((a, b) => a.title.localeCompare(b.title));
-  return Response.json({ term, rows, emailConfigured: emailConfigured() });
+  // Started by a PM on /closeout (org-scoped by listCloseoutRequests), including
+  // ones for projects not in Atlas yet (projectId null — no row in `rows`).
+  const selfStarted = loaded.requests
+    .filter((r) => r.startedBy)
+    .map((r) => ({
+      token: r.token,
+      title: r.projectTitle ?? r.proposed?.title ?? "Untitled project",
+      newProject: !r.projectId,
+      projectId: r.projectId,
+      startedBy: r.startedBy,
+      status: statusOf(r) === "not sent" ? "started" : statusOf(r),
+      createdAt: r.createdAt,
+      url: `${base}/contribute/${r.token}`,
+    }));
+  return Response.json({ term, rows, selfStarted, startUrl: `${base}/closeout`, emailConfigured: emailConfigured() });
 }
 
 export async function POST(req: Request) {
@@ -101,7 +118,7 @@ export async function POST(req: Request) {
   const pg = await requireProjects(ids);
   if (!pg.ok) return pg.res;
 
-  const rows = new Map((await load(term, g.actor)).map((r) => [r.project.id, r]));
+  const rows = new Map((await load(term, g.actor)).rows.map((r) => [r.project.id, r]));
   const base = baseUrl(req);
   const configured = emailConfigured();
 

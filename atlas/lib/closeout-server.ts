@@ -4,6 +4,27 @@ import "server-only";
 import { getOpenUploadRequest, getProjectAdmin, getGallerySettings, getProgramLeads } from "@/lib/db";
 import { checkRateLimit, clientIp } from "@/lib/ratelimit";
 import { coerceDraft, validateCloseout, type CloseoutDraft, type Problem } from "@/lib/closeout";
+import { buEmail } from "@/lib/closeout-start";
+import { auth } from "@/auth";
+import { ORGS } from "@/lib/authz";
+
+/**
+ * The signed-in @bu.edu email, or null. IDENTITY ONLY — it grants nothing: admin
+ * authority is actor()/requireAdmin, and a token's authority is the token. Used to
+ * start a close-out on /closeout and to record who submitted one.
+ */
+export async function sessionEmail(): Promise<string | null> {
+  return buEmail((await auth())?.user?.email);
+}
+
+/**
+ * The team PM-started close-outs belong to: CLOSEOUT_ORG, validated against ORGS
+ * like IMPORT_ORG / DIGEST_ORG, never taken from the request. Defaults to spark.
+ */
+export function closeoutOrg(): string {
+  const v = (process.env.CLOSEOUT_ORG || "spark").trim();
+  return (ORGS as readonly string[]).includes(v) ? v : "spark";
+}
 
 const MAX_BODY = 100_000; // a 40-row team plus a long description is ~10KB
 
@@ -34,16 +55,19 @@ export async function readCloseoutBody(
   }
   const draft = coerceDraft((body as { draft?: unknown } | null)?.draft);
 
+  // projectId null: a PM-started close-out for a project not in Atlas yet. Its
+  // title/partner/course come from the draft (required), not from a project.
   const [project, settings, programLeads] = await Promise.all([
-    getProjectAdmin(open.projectId),
+    open.projectId ? getProjectAdmin(open.projectId) : null,
     getGallerySettings(),
     getProgramLeads(),
   ]);
-  if (!project) return fail(410, "The project for this link no longer exists.");
+  if (open.projectId && !project) return fail(410, "The project for this link no longer exists.");
   const problems = validateCloseout(draft, {
     topicVocabulary: settings.topics ?? [],
     programLeads,
-    runs: project.runs,
+    runs: project?.runs ?? [],
+    newProject: project ? undefined : { term: open.term ?? "" },
   });
   return { draft, problems };
 }

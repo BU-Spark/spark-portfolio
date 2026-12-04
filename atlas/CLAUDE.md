@@ -218,6 +218,22 @@ Never derive one from another. This has already been the source of one near-miss
   overlap) and released only for failed sends. The workflow logs counts only — the
   body lists PM emails and Actions logs on this repo are public.
 
+## PM-started close-outs (`/closeout`, migration 010)
+- `/closeout` is ONE permanent public URL (noindex). A PM signs in with any @bu.edu
+  Google account — a session is identity only; admin authority is still `actor()`.
+  A signed-in non-admin is redirected out of every `/admin` page (layout) and gets
+  401/403 from `requireAdmin` (`isAdminActor` in `lib/authz.ts`).
+- A start binds to an existing project only on an exact/alias match WITH a run this
+  term AND the PM's email on file (run PM, term contributor, or a link already sent
+  to them) — otherwise any BU account could open a pre-filled form carrying the
+  team's contributor emails. Everything else is a request with `project_id NULL`
+  (+ `org`, `proposed`); the lead approves it as new (project created hidden +
+  complete in the approve transaction) or attaches it to a same-org project.
+- Every close-out query LEFT JOINs projects and scopes on
+  `coalesce(p.owner_org, u.org)`. Screenshot queries keep the inner join: the
+  `upload_requests_project_or_org_chk` CHECK guarantees they always have a project.
+- Env: `CLOSEOUT_ORG` (validated against `ORGS`, default spark).
+
 ## Conventions worth knowing
 - Image keys are bare S3 keys in a `text[]`; resolve via `imageUrl()` / `/api/img/[...key]`.
   Shared upload core is `lib/upload.ts` (admin + token uploaders share it).

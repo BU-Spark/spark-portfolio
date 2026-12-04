@@ -152,7 +152,7 @@ ALTER TABLE settings ADD CONSTRAINT settings_pkey PRIMARY KEY (key);
 
 CREATE TABLE IF NOT EXISTS upload_requests (
   token text NOT NULL,
-  project_id text NOT NULL,
+  project_id text,
   recipient text,
   status text NOT NULL DEFAULT 'open'::text,
   images text[] NOT NULL DEFAULT '{}'::text[],
@@ -167,7 +167,11 @@ CREATE TABLE IF NOT EXISTS upload_requests (
   program_lead text,
   draft jsonb NOT NULL DEFAULT '{}'::jsonb,
   reminded_at timestamp with time zone,
-  publish_dismissed_at timestamp with time zone
+  publish_dismissed_at timestamp with time zone,
+  org text,
+  proposed jsonb,
+  started_by text,
+  submitted_by text
 );
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_kind_chk CHECK ((kind = ANY (ARRAY['screenshots'::text, 'closeout'::text])));
 ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_pkey PRIMARY KEY (token);
@@ -176,6 +180,8 @@ CREATE INDEX idx_upload_requests_expires ON public.upload_requests USING btree (
 CREATE INDEX idx_upload_requests_kind_term ON public.upload_requests USING btree (kind, term);
 CREATE INDEX idx_upload_requests_project ON public.upload_requests USING btree (project_id);
 CREATE INDEX idx_upload_requests_status ON public.upload_requests USING btree (status);
+ALTER TABLE upload_requests ADD CONSTRAINT upload_requests_project_or_org_chk CHECK (((project_id IS NOT NULL) OR ((kind = 'closeout'::text) AND (org IS NOT NULL))));
+CREATE INDEX idx_upload_requests_started_by ON public.upload_requests USING btree (started_by);
 
 CREATE TABLE IF NOT EXISTS users (
   id serial,

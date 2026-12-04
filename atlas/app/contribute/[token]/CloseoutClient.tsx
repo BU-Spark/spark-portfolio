@@ -65,9 +65,14 @@ export default function CloseoutClient({
   initialSubmitted,
   expiresAt,
   replyTo,
+  newProject = false,
 }: {
   token: string;
   projectTitle: string;
+  /** A PM-started close-out for a project not in Atlas yet: also asks for its
+   *  name, client/partner, course and PD link. The project is created only when
+   *  the program lead approves. */
+  newProject?: boolean;
   term: string;
   initialDraft: CloseoutDraft;
   initialProblems: Problem[];
@@ -238,7 +243,7 @@ export default function CloseoutClient({
         <div className="page-eyebrow">Semester close-out · {term}</div>
         <h1 className="page" style={{ fontSize: 26 }}>Sent for sign-off</h1>
         <p className="subcopy">
-          Thanks — the close-out for <strong>{projectTitle}</strong> is with{" "}
+          Thanks — the close-out for <strong>{newProject ? draft.title || projectTitle : projectTitle}</strong> is with{" "}
           <strong>{leadName ?? "your program lead"}</strong>. Nothing on the project page changes until
           they approve it. If they ask for changes, you&rsquo;ll get an email with this same link.
         </p>
@@ -277,7 +282,7 @@ export default function CloseoutClient({
   return (
     <>
       <div className="page-eyebrow">Semester close-out · {term}</div>
-      <h1 className="page" style={{ fontSize: 26, overflowWrap: "anywhere" }}>{projectTitle}</h1>
+      <h1 className="page" style={{ fontSize: 26, overflowWrap: "anywhere" }}>{newProject ? draft.title || projectTitle : projectTitle}</h1>
       <p className="subcopy">
         Check what we have on file, fix anything that&rsquo;s off, and send it to your program lead.
         Nothing on the project page changes until they sign off. You can save and come back any time
@@ -299,6 +304,39 @@ export default function CloseoutClient({
       )}
 
       <Issues list={at("project")} />
+
+      {newProject && (
+        <Card id="project" title="The project" sub="This project isn't in Atlas yet. Your program lead adds it when they sign off.">
+          <div className="co-grid2">
+            {(
+              [
+                ["title", "Project name", "e.g. Food Pantry Finder", true, 200],
+                ["partner", "Client or partner", "e.g. City of Boston", true, 200],
+                ["course", "Course", "e.g. DS519", true, 40],
+                ["pdUrl", "Project description link", "https://docs.google.com/…", false, 500],
+              ] as const
+            ).map(([k, lab, ph, req, max]) => (
+              <div key={k} style={{ minWidth: 0 }}>
+                <label className="lab" htmlFor={`co-${k}`}>
+                  {lab} {req ? <span className="req">*</span> : null}
+                </label>
+                <input
+                  id={`co-${k}`}
+                  type={k === "pdUrl" ? "url" : "text"}
+                  inputMode={k === "pdUrl" ? "url" : undefined}
+                  maxLength={max}
+                  className={`fld${bad(k) ? " co-bad" : ""}`}
+                  data-bad={bad(k) ? "1" : undefined}
+                  value={draft[k]}
+                  onChange={(e) => set(k, e.target.value)}
+                  placeholder={ph}
+                />
+                <Issues list={at(k)} />
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card id="about" title="About the project" sub="Shown on the public project page once published.">
         <label className="lab" htmlFor="co-blurb">Description <span className="req">*</span></label>

@@ -38,8 +38,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     // Gatekeeper: a @bu.edu address, and nothing more. Deliberately no allowlist
     // check — see the header. Returning false here is the ONLY way to refuse
     // sign-in, so it must stay narrow enough that a legitimate BU viewer gets in.
-    async signIn({ user }) {
+    async signIn({ user, profile }) {
       const email = (user.email ?? "").trim().toLowerCase();
+      // Cheap hardening now that any BU account may sign in (for /closeout): refuse an
+      // unverified Google email, and a hosted domain that isn't BU's when one is sent.
+      const p = profile as { email_verified?: boolean; hd?: string } | undefined;
+      if (p?.email_verified === false) return false;
+      if (p?.hd && p.hd.toLowerCase() !== ALLOWED_DOMAIN) return false;
       return email.endsWith(`@${ALLOWED_DOMAIN}`);
     },
   },

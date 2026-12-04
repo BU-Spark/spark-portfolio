@@ -6,6 +6,7 @@ import {
   canManageUsers,
   canAddAdmin,
   canEditVocab,
+  isAdminActor,
   type Actor,
 } from "./authz";
 
@@ -112,5 +113,21 @@ describe("canAddAdmin", () => {
     expect(canAddAdmin(untagged, { org: "" })).toBe(false);
     expect(canAddAdmin(untagged, { org: "spark" })).toBe(false);
     expect(canAddAdmin({ ...untagged, org: "sparkk" }, { org: "sparkk" })).toBe(false);
+  });
+});
+
+describe("isAdminActor", () => {
+  it("is false for no actor — a signed-in PM or viewer with no users row", () => {
+    expect(isAdminActor(null)).toBe(false);
+    expect(isAdminActor(undefined)).toBe(false);
+  });
+  it("is true for a scoped admin of a known team and for a super", () => {
+    expect(isAdminActor(spark)).toBe(true);
+    expect(isAdminActor(cds)).toBe(true);
+    expect(isAdminActor(superAdmin)).toBe(true);
+  });
+  it("is false for a row with no valid team", () => {
+    expect(isAdminActor(untagged)).toBe(false);
+    expect(isAdminActor({ ...spark, org: "elsewhere" })).toBe(false);
   });
 });

@@ -49,7 +49,8 @@ export async function GET(req: Request) {
   // First wins: the list is newest-first, and the email route sends the newest
   // open link (open.find), so the row must show that same token.
   const openByProject = new Map<string, (typeof open)[number]>();
-  for (const r of open) if (!openByProject.has(r.projectId)) openByProject.set(r.projectId, r);
+  // Screenshot links always have a project (010's CHECK); the guard is for the type.
+  for (const r of open) if (r.projectId && !openByProject.has(r.projectId)) openByProject.set(r.projectId, r);
   // A PM who already delivered is waiting on us, not the other way round.
   const awaitingReview = new Set(submitted.map((r) => r.projectId));
   const base = baseUrl(req);

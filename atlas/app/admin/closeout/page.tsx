@@ -24,6 +24,15 @@ interface Row {
   reviewNote: string | null;
 }
 interface Result { id: string; title: string; to?: string; url?: string; sent: boolean; reason?: string }
+interface SelfStarted {
+  token: string;
+  title: string;
+  newProject: boolean;
+  projectId: string | null;
+  startedBy: string;
+  status: string;
+  createdAt: string;
+}
 
 const BADGE: Record<Status, string> = {
   "not sent": "badge badge-draft",
@@ -47,6 +56,8 @@ export default function CloseoutPage() {
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [results, setResults] = useState<Result[] | null>(null);
+  const [selfStarted, setSelfStarted] = useState<SelfStarted[]>([]);
+  const [startUrl, setStartUrl] = useState("");
 
   useEffect(() => {
     fetch("/api/admin/terms")
@@ -63,6 +74,8 @@ export default function CloseoutPage() {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
       setRows(d.rows);
+      setSelfStarted(d.selfStarted ?? []);
+      setStartUrl(d.startUrl ?? "");
       setEmailOk(d.emailConfigured);
       setPicked(new Set());
     } catch (e) {
@@ -124,6 +137,20 @@ export default function CloseoutPage() {
           program lead signs off.
         </p>
 
+        {startUrl && (
+          <div className="card card-pad" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginBottom: 14 }}>
+            <div style={{ flex: 1, minWidth: 220 }}>
+              <div className="lab">PM start link — the same every semester</div>
+              <div className="mono" style={{ fontSize: 13, overflowWrap: "anywhere" }}>{startUrl}</div>
+              <div className="meta">
+                Any PM can sign in with their BU account and start their own close-out, including for a
+                project that isn&rsquo;t in Atlas yet. New projects are created only when the lead approves.
+              </div>
+            </div>
+            <CopyButton value={startUrl} title="Copy start link" />
+          </div>
+        )}
+
         <div className="card card-pad" style={{ display: "flex", gap: 16, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 14 }}>
           <div style={{ width: 200 }}>
             <label className="lab" htmlFor="co-term">Semester</label>
@@ -170,6 +197,30 @@ export default function CloseoutPage() {
               </div>
             ))}
           </div>
+        )}
+
+        {!loading && selfStarted.length > 0 && (
+          <>
+            <h2 className="sec-title" style={{ marginTop: 0 }}>Started by PMs ({selfStarted.length})</h2>
+            <div className="card listcard" style={{ marginBottom: 14 }}>
+              {selfStarted.map((r) => (
+                <div key={r.token} className="lrow" style={{ cursor: "default" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="ttl">
+                      {r.title} {r.newProject && <span className="badge badge-accent">new project</span>}
+                    </div>
+                    <div className="meta">Started by {r.startedBy} · {new Date(r.createdAt).toLocaleDateString()}</div>
+                  </div>
+                  <span className={BADGE[r.status as Status] ?? "badge badge-draft"}>{r.status}</span>
+                  {r.status === "submitted" ? (
+                    <Link href={`/admin/closeout/${r.token}`} className="btn-sm" style={{ textDecoration: "none" }}>Review</Link>
+                  ) : r.projectId ? (
+                    <Link href={`/admin/edit/${encodeURIComponent(r.projectId)}`} className="btn-sm" style={{ textDecoration: "none" }}>Open project</Link>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         <div className="card listcard">

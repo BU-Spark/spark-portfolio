@@ -1,7 +1,11 @@
 // Admin: one close-out, for the sign-off view — old → new per field, contributors
 // as added/removed/changed, the server's checks, and whether THIS admin may sign.
+// A PM-started request for a project not in Atlas yet (no project) also carries the
+// proposed project and up to 5 possible existing matches to attach it to instead.
 import { loadCloseout } from "@/lib/closeout-review";
 import { diffCloseout } from "@/lib/closeout";
+import { possibleMatches } from "@/lib/closeout-start";
+import { getProjectsForList } from "@/lib/db";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -10,15 +14,25 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const { request, project, draft, problems, before } = c;
   const diff = diffCloseout(
     {
-      blurb: project.blurb ?? "",
-      tech: project.tech ?? [],
-      topics: project.topics ?? [],
-      repoUrl: project.repoUrl ?? "",
-      prodUrl: project.prodUrl ?? "",
+      blurb: project?.blurb ?? "",
+      tech: project?.tech ?? [],
+      topics: project?.topics ?? [],
+      repoUrl: project?.repoUrl ?? "",
+      prodUrl: project?.prodUrl ?? "",
     },
     before,
     draft
   );
+  let matches: { id: string; title: string; terms: string[] }[] = [];
+  if (!project) {
+    // Same org as the request only: attach refuses anything else anyway.
+    const pool = (await getProjectsForList()).filter((p) => (p.ownerOrg ?? "spark") === request.org);
+    matches = possibleMatches(pool, draft.title || request.proposed?.title || "").map((p) => ({
+      id: p.id,
+      title: p.title,
+      terms: p.runs.map((r) => r.term).filter(Boolean),
+    }));
+  }
   return Response.json({
     request: {
       token: request.token,
@@ -26,11 +40,17 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       term: request.term,
       submittedAt: request.submittedAt,
       reviewNote: request.reviewNote,
-      from: request.emailedTo ?? request.recipient,
+      from: request.submittedBy ?? request.emailedTo ?? request.recipient,
+      startedBy: request.startedBy ?? null,
+      submittedBy: request.submittedBy ?? null,
       programLead: request.programLead,
       images: request.images,
     },
-    project: { id: project.id, title: project.title, images: (project.images ?? []).filter(Boolean) },
+    project: project ? { id: project.id, title: project.title, images: (project.images ?? []).filter(Boolean) } : null,
+    proposed: project
+      ? null
+      : { title: draft.title, partner: draft.partner, course: draft.course, pdUrl: draft.pdUrl },
+    matches,
     leadName: c.leadName,
     canApprove: c.canApprove,
     diff,

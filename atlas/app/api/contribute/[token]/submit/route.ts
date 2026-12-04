@@ -5,7 +5,7 @@
 // Close-out links send their form here too: validated server-side, refused with
 // the problems list on any blocker, otherwise stored + submitted in one write.
 import { submitUploadRequest, getUploadRequest, submitCloseout } from "@/lib/db";
-import { readCloseoutBody } from "@/lib/closeout-server";
+import { readCloseoutBody, sessionEmail } from "@/lib/closeout-server";
 import { hasBlockers } from "@/lib/closeout";
 
 export async function POST(
@@ -24,7 +24,9 @@ export async function POST(
         { status: 422 }
       );
     }
-    if (!(await submitCloseout(token, r.draft, r.draft.programLead))) {
+    // Who submitted, when signed in (the /closeout path). A token-only submit (an
+    // emailed link, no session) records nothing, as before.
+    if (!(await submitCloseout(token, r.draft, r.draft.programLead, await sessionEmail()))) {
       return Response.json({ error: "This link has expired or was already submitted." }, { status: 410 });
     }
     return Response.json({ ok: true, problems: r.problems });
