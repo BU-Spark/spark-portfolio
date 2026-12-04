@@ -232,6 +232,7 @@ export default function ProjectView({ project }: { project: Project }) {
             title={project.title}
             images={project.images}
             color={color}
+            discipline={primaryDiscipline(project)}
             seed={project.id.length}
           />
         </div>

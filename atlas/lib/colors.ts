@@ -41,9 +41,3 @@ export function emptyCoverBackground(color: string): string {
     `linear-gradient(160deg, color-mix(in oklab, ${color} 8%, #fff), #fafbfa)`,
   ].join(", ");
 }
-
-/** Up to two initials from a project title, for the empty-cover monogram. */
-export function titleInitials(title: string): string {
-  const words = (title.split(":").pop() || title).match(/[A-Za-z0-9]+/g) || [];
-  return words.filter((w) => !/^(the|of|and|for|a|an|in|on|to)$/i.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-}
