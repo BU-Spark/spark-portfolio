@@ -721,26 +721,6 @@ export default function CloseoutClient({
           <Issues list={at("clientDesc")} />
           <PdHint note="Start from the paragraph under this heading.">{PD_CLIENT}</PdHint>
         </div>
-
-        <fieldset className="co-radios" style={{ marginTop: 20 }} data-bad={bad("galleryOk") ? "1" : undefined}>
-          <legend className="lab">
-            Is the client OK with this project being shown on the public gallery? <span className="req">*</span>
-          </legend>
-          {(
-            [
-              ["yes", "Yes"],
-              ["no", "No"],
-              ["unsure", "Not sure"],
-            ] as const
-          ).map(([v, lab]) => (
-            <label key={v}>
-              <input type="radio" name="co-galleryOk" checked={draft.galleryOk === v} onChange={() => set("galleryOk", v)} />
-              {lab}
-            </label>
-          ))}
-          <div className="hint">Nothing is published automatically — BU Spark! staff decide, using your answer.</div>
-          <Issues list={at("galleryOk")} />
-        </fieldset>
       </Card>
 
       <Card id="shots" title="Screenshots" sub={`Up to ${CAP}. PNG, JPEG or WebP.`}>

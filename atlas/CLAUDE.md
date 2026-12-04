@@ -212,12 +212,15 @@ Never derive one from another. This has already been the source of one near-miss
   publish blockers. Publish goes through `PATCH /api/projects/[id]` so its gate and
   team check apply; "Not now" stamps `publish_dismissed_at` on that close-out row, so
   the next approved close-out (a new row) prompts again. Approval never publishes.
-  The PM's "client OK with the public gallery?" answer (`draft->>'galleryOk'`) gates
-  it: `no` is never offered, `unsure` is labelled "Check with the client first".
+  **Visibility is the program lead's decision — there is no client-consent step**
+  (clients agree to be showcased when they work with Spark). The old PM question
+  "client OK with the public gallery?" (`galleryOk`) was removed; nothing filters on it.
 - **Close-out client fields** (contacts, client url/desc, code public, final
-  presentation/report links) apply only
-  when the draft answered `galleryOk` (`answeredClientQuestions`): a draft submitted
-  before those fields existed has them empty, which means "never asked", not "clear".
+  presentation/report links) apply only when the draft has `clientFieldsV: 1`
+  (`answeredClientQuestions`). Every PM save stamps it (`readCloseoutBody`), and
+  `coerceDraft` also maps an old stored `galleryOk` answer to 1 (then drops the key).
+  A draft with neither was submitted before those fields existed: its empty fields
+  mean "never asked", not "clear", so approval leaves the project's values alone.
 - **Final presentation / report are PER SEMESTER**: `runs[].presentationUrl` /
   `runs[].reportUrl` (public, http(s) only — `projectRun` in `lib/runs.ts` keeps them in
   the public projection while stripping students/team/roles/PD). The close-out writes

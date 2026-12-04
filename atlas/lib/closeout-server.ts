@@ -53,7 +53,8 @@ export async function readCloseoutBody(
   } catch {
     return fail(400, "Invalid body");
   }
-  const draft = coerceDraft((body as { draft?: unknown } | null)?.draft);
+  // The current form always shows the client cards, so its saves have "asked" them.
+  const draft: CloseoutDraft = { ...coerceDraft((body as { draft?: unknown } | null)?.draft), clientFieldsV: 1 };
 
   // projectId null: a PM-started close-out for a project not in Atlas yet. Its
   // title/partner/course come from the draft (required), not from a project.
