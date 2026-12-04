@@ -339,9 +339,11 @@ export default async function AdminProjectDetailPage({
                 {runs.map((r, i) => (
                   <div
                     key={`${r.term}-${r.course}-${i}`}
-                    style={{ display: "flex", alignItems: "baseline", gap: 12, padding: "5px 0", flexWrap: "wrap" }}
+                    // Grid, not wrapping flex: a long course name wraps inside its own
+                    // column instead of dropping onto a line under the term.
+                    style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr) auto", alignItems: "baseline", columnGap: 12, padding: "5px 0" }}
                   >
-                    <span style={{ fontFamily: "var(--mono)", fontSize: 12, minWidth: 92, color: "var(--ink)" }}>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
                       {r.term}
                     </span>
                     <span style={{ fontSize: 14.5, color: "var(--ink-2)" }}>{courseLabel(r.course)}</span>

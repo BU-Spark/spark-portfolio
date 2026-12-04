@@ -380,11 +380,13 @@ export default function ProjectView({ project }: { project: Project }) {
             {runs.map((r, i) => (
               <div
                 key={`${r.term}-${r.course}-${i}`}
+                // Grid, not wrapping flex: a long course name wraps inside its own
+                // column instead of dropping onto a line under the term.
                 style={{
-                  display: "flex",
+                  display: "grid",
+                  gridTemplateColumns: "92px minmax(0, 1fr) auto",
                   alignItems: "baseline",
-                  gap: 10,
-                  flexWrap: "wrap",
+                  columnGap: 10,
                 }}
               >
                 <span
@@ -392,7 +394,6 @@ export default function ProjectView({ project }: { project: Project }) {
                     fontFamily: "var(--mono)",
                     fontSize: 12,
                     color: "#16191c",
-                    minWidth: 92,
                   }}
                 >
                   {r.term}
