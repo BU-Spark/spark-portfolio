@@ -1,9 +1,10 @@
 # hub — the Spark! link-in-bio landing page
 
-A single "linktree-style" page: dark hero with a rotating holographic Spark! logo,
-a two-column grid of link cards in four groups, then social links. Built from
-`design_handoff_spark_hub` (high-fidelity handoff — colours, type, spacing, copy and
-animation timing are final-intent).
+The front door to Spark!: a dark hero with the rotating holographic logo, three
+tiles for the live platforms (Atlas, Data@Spark, Bounty Board), then an index of
+every other link in four groups. Same design system as Atlas and Data@Spark
+(Space Grotesk / IBM Plex, ink + Spark teal). The hologram and its timing come from
+the original `design_handoff_spark_hub`; the 2026-12 redesign replaced the rest.
 
 Not to be confused with **`atlas/`**, the project portfolio. That directory was
 called `hub/` until this page took the name.
@@ -26,13 +27,13 @@ is committed and is what ships.
 ```
 
 `icon` must be a key of `ICONS` in the same file — `build.mjs` throws on an unknown
-one rather than emitting a card with a blank tile. Set `featured: true` for the teal
-emphasis treatment; the handoff uses it on exactly one card and it stops meaning
-anything if that changes.
+one rather than emitting a card with a blank tile. The three platform tiles are
+`PLATFORMS` in the same file; each `art` must be a key of `ART` in `build.mjs`. A link
+whose href is also a platform's is left out of the index (it is already a tile).
 
-**9 of 12 links still point at `#`.** They are the handoff's realistic placeholders.
-`node build.mjs` prints which ones on every run, so it stays visible rather than
-becoming permanent. The three real ones today: the Project Portfolio (`atlas`),
+**Links still pointing at `#` render as plain text with a "Soon" tag**, not as links
+that go nowhere; socials pointing at `#` are hidden. `node build.mjs` prints both
+lists on every run, so they stay visible rather than becoming permanent. The three real ones today: the Project Portfolio (`atlas`),
 GitHub, and bu.edu/spark.
 
 ## Why a build step for a static page
