@@ -1,10 +1,10 @@
-# Nightly Atlas -> Airtable sync. See scripts/airtable-sync/sync.mjs.
+# Weekly (Monday) Atlas -> Airtable sync; run by hand from the Actions tab for sooner. See scripts/airtable-sync/sync.mjs.
 # Secrets arrive only through env:, never interpolated into the script.
 name: airtable sync
 
 on:
   schedule:
-    - cron: "15 8 * * *" # 04:15 Boston
+    - cron: "15 8 * * 1" # Monday 04:15 Boston
   workflow_dispatch:
     inputs:
       dry_run:

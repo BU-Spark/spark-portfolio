@@ -16,7 +16,7 @@
 # register after those), none are pending, none have failed. A PR with a failed
 # check is left open and untouched, never retried.
 #
-# Runs once a day (and on demand from the Actions tab): merges can wait a day.
+# Runs once a week, Monday (and on demand from the Actions tab).
 # It used to run every 10 minutes: 144 runs a day, each billed as at least a
 # minute, which used up the org's Actions minutes (908 of the first 1,000 runs
 # in November 2026 were this workflow). To merge sooner, run it by hand.
@@ -28,7 +28,7 @@ name: automerge
 
 on:
   schedule:
-    - cron: "0 13 * * *" # 08:00/09:00 Boston
+    - cron: "0 13 * * 1" # Monday 08:00/09:00 Boston
   workflow_dispatch: {}
 
 permissions:
