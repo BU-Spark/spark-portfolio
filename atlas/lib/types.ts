@@ -26,6 +26,7 @@ export interface Run {
 export interface ProjectContact {
   name: string;
   email: string;
+  role?: string; // optional title (e.g. from the PM close-out's client contacts)
 }
 
 export interface Project {
@@ -57,6 +58,8 @@ export interface Project {
   codePrivate?: boolean; // true → show "code available on request" instead of a repo link
   clientUrl?: string | null; // the client ORG's website (link icon by the org name)
   clientDesc?: string | null; // short "about the client" blurb (expandable dropdown; public)
+  presentationUrl?: string | null; // final presentation (slides/video) — public link
+  reportUrl?: string | null; // final report — public link
   topics?: string[]; // subject-matter tags (Criminal Justice, Healthcare, …)
   // Other human-readable names (long form, old titles). Public + searchable; the
   // project still displays under `title`. Never ids/repo slugs.

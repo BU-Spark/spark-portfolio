@@ -201,12 +201,26 @@ export default async function ContributePage({
     ]);
     // A saved draft wins; a fresh link is pre-filled from the project. Only THIS
     // project's contributors for THIS term are handed to the PM.
-    let draft: CloseoutDraft = coerceDraft(reqRow.draft);
+    // Client fields are pre-filled UNDER a saved draft too: one saved before these
+    // fields existed has none of their keys, and the stored (coerced) draft of a
+    // newer one has all of them, so spreading the saved draft on top is exact.
+    // Contacts are admin-only, but the PM is the one keeping them current, and the
+    // token holder already sees the team's emails on this same page.
+    const clientPrefill = {
+      clientContacts: (project.contacts ?? []).map((c) => ({ name: c.name, email: c.email, role: c.role ?? "" })),
+      clientUrl: project.clientUrl ?? "",
+      clientDesc: project.clientDesc ?? "",
+      codePublic: project.codePrivate ? "no" : project.repoUrl ? "yes" : "",
+      presentationUrl: project.presentationUrl ?? "",
+      reportUrl: project.reportUrl ?? "",
+    };
     const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
+    let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? (reqRow.draft as object) : {}) });
     if (!saved) {
       const run = project.runs.find((r) => termsEqual(r.term, term));
       const leadName = normalizeName(run?.sparkProgramLead ?? "");
       draft = coerceDraft({
+        ...clientPrefill,
         blurb: project.blurb,
         tech: project.tech,
         topics: project.topics ?? [],

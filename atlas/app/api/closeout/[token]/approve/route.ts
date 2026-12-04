@@ -10,7 +10,7 @@ import { revalidateTag } from "next/cache";
 import { loadCloseout } from "@/lib/closeout-review";
 import { requireProject } from "@/lib/actor";
 import { approveCloseout, getPeopleMap, type CloseoutTarget } from "@/lib/db";
-import { hasBlockers } from "@/lib/closeout";
+import { answeredClientQuestions, hasBlockers } from "@/lib/closeout";
 import { newProjectRun, pmNameFor } from "@/lib/closeout-start";
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -66,6 +66,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       repoUrl: draft.repoUrl,
       prodUrl: draft.prodUrl,
       contributors: draft.contributors,
+      client: answeredClientQuestions(draft)
+        ? {
+            contacts: draft.clientContacts,
+            clientUrl: draft.clientUrl,
+            clientDesc: draft.clientDesc,
+            codePrivate: draft.codePublic ? draft.codePublic === "no" : null,
+            presentationUrl: draft.presentationUrl,
+            reportUrl: draft.reportUrl,
+          }
+        : undefined,
       images: keys,
       // The version the approver saw; approveCloseout refuses if the PM resubmitted since.
       submittedAt: typeof body.submittedAt === "string" ? body.submittedAt : "",

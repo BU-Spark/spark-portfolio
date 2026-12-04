@@ -19,6 +19,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       topics: project?.topics ?? [],
       repoUrl: project?.repoUrl ?? "",
       prodUrl: project?.prodUrl ?? "",
+      contacts: project?.contacts ?? [],
+      clientUrl: project?.clientUrl ?? "",
+      clientDesc: project?.clientDesc ?? "",
+      codePrivate: project?.codePrivate ?? false,
+      presentationUrl: project?.presentationUrl ?? "",
+      reportUrl: project?.reportUrl ?? "",
     },
     before,
     draft
@@ -51,6 +57,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       ? null
       : { title: draft.title, partner: draft.partner, course: draft.course, pdUrl: draft.pdUrl },
     matches,
+    // "" = a close-out submitted before the form asked.
+    galleryOk: draft.galleryOk,
     leadName: c.leadName,
     canApprove: c.canApprove,
     diff,

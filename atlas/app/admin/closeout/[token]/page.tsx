@@ -14,6 +14,14 @@ import type { CloseoutContributor, CloseoutDiff, Problem } from "@/lib/closeout"
 const CAP = 4;
 const LABEL: Record<string, string> = {
   blurb: "Description", tech: "Tech stack", topics: "Topics", repoUrl: "Repository", prodUrl: "Live site / demo",
+  contacts: "Client contacts (admin-only)", clientUrl: "Client website", clientDesc: "About the client (public)",
+  codePrivate: "Code", presentationUrl: "Final presentation", reportUrl: "Final report",
+};
+const GALLERY: Record<string, { text: string; color: string }> = {
+  yes: { text: "Yes — the client is OK with it on the public gallery.", color: "var(--ok-ink)" },
+  no: { text: "No — the client does NOT want it on the public gallery. It will not be offered for publishing.", color: "var(--danger)" },
+  unsure: { text: "Not sure — check with the client before publishing.", color: "var(--amber-ink)" },
+  "": { text: "Not asked (submitted before the form had this question).", color: "var(--sec)" },
 };
 const SEV = { blocker: "var(--danger)", warning: "var(--amber-ink)" } as const;
 
@@ -38,6 +46,7 @@ interface Detail {
   canApprove: boolean;
   diff: CloseoutDiff;
   problems: Problem[];
+  galleryOk: string;
 }
 
 const show = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v) || "—";
@@ -136,8 +145,8 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           Submitted by {r.from ?? "the PM"}
           {r.submittedAt && ` on ${new Date(r.submittedAt).toLocaleDateString()}`}. Sign-off:{" "}
           <strong>{d.leadName ?? "no lead chosen"}</strong>. Approving updates the description, tech,
-          topics, links, screenshots and this term&rsquo;s contributors, and marks the project complete.
-          Visibility is not changed.
+          topics, links, client details, screenshots and this term&rsquo;s contributors, and marks the
+          project complete. Visibility is not changed.
           {(r.startedBy || r.submittedBy) && (
             <>
               <br />
@@ -204,6 +213,13 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
             ))}
           </div>
         )}
+
+        <h2 className="sec-title" style={{ marginTop: 22 }}>Public gallery</h2>
+        <div className="card card-pad" style={{ fontSize: 14 }}>
+          <div className="lab">Client OK with this on the public gallery?</div>
+          <div style={{ color: (GALLERY[d.galleryOk] ?? GALLERY[""]).color }}>{(GALLERY[d.galleryOk] ?? GALLERY[""]).text}</div>
+          <div className="meta" style={{ marginTop: 4 }}>Approving never publishes — that stays a separate choice.</div>
+        </div>
 
         <h2 className="sec-title" style={{ marginTop: 22 }}>Project fields</h2>
         <div className="card card-pad">

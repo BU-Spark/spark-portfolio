@@ -6,9 +6,22 @@
 //   diffCloseout     — old → new per field, contributors as added/removed/changed
 //   canApprove       — only the chosen program lead, or a super admin
 //   cleanProgramLeads — the settings list, validated
+//   mergeClientContacts — the PM's client contacts onto projects.contacts
 import { syncHolds } from "./pd-check";
 import { publishBlockers } from "./project";
-import type { Run } from "./types";
+import type { ProjectContact, Run } from "./types";
+
+/** A client-side contact (admin-only data, kept on projects.contacts). */
+export interface CloseoutClientContact {
+  name: string;
+  email: string;
+  role: string; // optional title, "" when blank
+}
+
+/** "" = not answered. */
+export type GalleryOk = "" | "yes" | "no" | "unsure";
+/** "" = not answered (code_private is left as it is). */
+export type CodePublic = "" | "yes" | "no";
 
 export interface CloseoutContributor {
   firstName: string;
@@ -30,6 +43,15 @@ export interface CloseoutDraft {
   partner: string;
   course: string;
   pdUrl: string;
+  // Client + final links. Added after the first close-outs went out — see
+  // answeredClientQuestions for how an older draft is told apart.
+  clientContacts: CloseoutClientContact[];
+  clientUrl: string;
+  clientDesc: string;
+  codePublic: CodePublic;
+  presentationUrl: string;
+  reportUrl: string;
+  galleryOk: GalleryOk;
 }
 
 export interface ProgramLead {
@@ -57,6 +79,9 @@ export const LIMITS = {
   title: 200,
   partner: 200,
   course: 40,
+  clientContacts: 10,
+  role: 80,
+  clientDesc: 500,
 } as const;
 
 // Hard ceilings applied while coercing, well above the validation caps, so the
@@ -86,8 +111,12 @@ export function emptyDraft(): CloseoutDraft {
   return {
     blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "",
     title: "", partner: "", course: "", pdUrl: "",
+    clientContacts: [], clientUrl: "", clientDesc: "", codePublic: "", presentationUrl: "", reportUrl: "", galleryOk: "",
   };
 }
+
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | "" =>
+  typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : "";
 
 /** Untrusted input → a well-formed draft. Unknown keys are dropped. */
 export function coerceDraft(raw: unknown): CloseoutDraft {
@@ -105,6 +134,15 @@ export function coerceDraft(raw: unknown): CloseoutDraft {
       // A row with nothing in it is an unfilled "add row", not a contributor.
       .filter((c) => c.firstName || c.lastName || c.githubUsername || c.email)
     : [];
+  const clientContacts = Array.isArray(o.clientContacts)
+    ? o.clientContacts
+        .slice(0, CEIL_ARR)
+        .map((c) => {
+          const r = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+          return { name: str(r.name), email: str(r.email).toLowerCase(), role: str(r.role) };
+        })
+        .filter((c) => c.name || c.email || c.role)
+    : [];
   return {
     blurb: str(o.blurb),
     tech: strList(o.tech),
@@ -117,8 +155,23 @@ export function coerceDraft(raw: unknown): CloseoutDraft {
     partner: str(o.partner),
     course: str(o.course),
     pdUrl: str(o.pdUrl),
+    clientContacts,
+    clientUrl: str(o.clientUrl),
+    clientDesc: str(o.clientDesc),
+    codePublic: oneOf(o.codePublic, ["yes", "no"] as const),
+    presentationUrl: str(o.presentationUrl),
+    reportUrl: str(o.reportUrl),
+    galleryOk: oneOf(o.galleryOk, ["yes", "no", "unsure"] as const),
   };
 }
+
+/**
+ * The gallery question is required on submit, so every draft submitted since these
+ * fields exist answers it. A draft without it was submitted BEFORE they existed:
+ * its empty client fields mean "never asked", not "cleared", so the diff and the
+ * approve leave those project fields alone.
+ */
+export const answeredClientQuestions = (d: CloseoutDraft) => d.galleryOk !== "";
 
 export function isHttpUrl(v: string): boolean {
   try {
@@ -176,7 +229,7 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   const unknown = d.topics.filter((t) => !vocab.has(t));
   if (unknown.length) block("topics", `Not a listed topic: ${unknown.join(", ")}.`);
 
-  for (const f of ["repoUrl", "prodUrl"] as const) {
+  for (const f of ["repoUrl", "prodUrl", "clientUrl", "presentationUrl", "reportUrl"] as const) {
     const v = d[f];
     if (!v) continue;
     if (v.length > LIMITS.url) block(f, `Keep the link under ${LIMITS.url} characters.`);
@@ -202,6 +255,33 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
       else if (!c.email.endsWith("@bu.edu")) warn(`${f}.email`, "Not a BU email address.");
     }
   });
+
+  // Client contacts: admin-only, any email domain.
+  if (d.clientContacts.length > LIMITS.clientContacts) {
+    block("clientContacts", `At most ${LIMITS.clientContacts} client contacts.`);
+  }
+  d.clientContacts.forEach((c, i) => {
+    const f = `clientContacts.${i}`;
+    if (!c.name) block(`${f}.name`, "Name is required.");
+    else if (c.name.length > LIMITS.name) block(`${f}.name`, `Names must be under ${LIMITS.name} characters.`);
+    if (c.role.length > LIMITS.role) block(`${f}.role`, `Keep the role under ${LIMITS.role} characters.`);
+    if (!c.email) warn(`${f}.email`, "No email address for this contact.");
+    else if (c.email.length > LIMITS.email || !EMAIL_RE.test(c.email)) block(`${f}.email`, "Not a valid email address.");
+  });
+
+  // About the client is shown publicly.
+  if (d.clientDesc.length > LIMITS.clientDesc) {
+    block("clientDesc", `Keep the description under ${LIMITS.clientDesc} characters.`);
+  }
+  if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(d.clientDesc)) {
+    block("clientDesc", "Remove email addresses — this is shown publicly.");
+  }
+
+  // Required from the PM. At sign-off (no lead list) a draft submitted before the
+  // question existed must still be approvable, so there it is only a warning.
+  if (!d.galleryOk) {
+    (ctx.programLeads ? block : warn)("galleryOk", "Say whether the client is OK with the project on the public gallery.");
+  }
 
   if (ctx.programLeads) {
     if (!ctx.programLeads.length) {
@@ -232,6 +312,12 @@ export interface ProjectFields {
   topics: string[];
   repoUrl: string;
   prodUrl: string;
+  contacts?: ProjectContact[];
+  clientUrl?: string;
+  clientDesc?: string;
+  codePrivate?: boolean;
+  presentationUrl?: string;
+  reportUrl?: string;
 }
 
 export interface FieldChange {
@@ -279,6 +365,21 @@ export function diffCloseout(
       fields.push({ field: f, before: before[f] ?? [], after: after[f] });
     }
   }
+  if (answeredClientQuestions(after)) {
+    const line = (c: { name: string; email: string; role?: string }) =>
+      [c.name, c.email && `<${c.email}>`, c.role && `(${c.role})`].filter(Boolean).join(" ");
+    const was = (before.contacts ?? []).map(line);
+    const now = after.clientContacts.map(line);
+    if (JSON.stringify(was) !== JSON.stringify(now)) fields.push({ field: "contacts", before: was, after: now });
+    for (const f of ["clientUrl", "clientDesc", "presentationUrl", "reportUrl"] as const) {
+      if ((before[f] ?? "").trim() !== after[f]) fields.push({ field: f, before: before[f] ?? "", after: after[f] });
+    }
+    if (after.codePublic) {
+      const code = (priv: boolean) => (priv ? "Private (available on request)" : "Public");
+      const priv = after.codePublic === "no";
+      if (!!before.codePrivate !== priv) fields.push({ field: "codePrivate", before: code(!!before.codePrivate), after: code(priv) });
+    }
+  }
 
   const unmatched = [...beforeContributors];
   const added: CloseoutContributor[] = [];
@@ -293,6 +394,35 @@ export function diffCloseout(
     if (!rowEqual(a, b)) changed.push({ before: b, after: a });
   }
   return { fields, contributors: { added, removed: unmatched, changed } };
+}
+
+/**
+ * The PM's client contacts → projects.contacts. An existing entry with the same
+ * email keeps any extra fields it carries; the form's name/email/role win.
+ * keepUnmatched (attaching a PM-started close-out to an existing project): the PM
+ * never saw that project's contacts, so nobody is dropped — new people are added.
+ */
+export function mergeClientContacts(
+  existing: ProjectContact[],
+  next: CloseoutClientContact[],
+  keepUnmatched = false
+): ProjectContact[] {
+  const byEmail = new Map(existing.filter((c) => c.email).map((c) => [lc(c.email), c]));
+  const out: ProjectContact[] = next.map((c) => {
+    const prev = c.email ? byEmail.get(lc(c.email)) : undefined;
+    const rest: Partial<ProjectContact> = { ...prev };
+    delete rest.role; // the form owns the role
+    return { ...rest, name: c.name, email: c.email, ...(c.role ? { role: c.role } : {}) };
+  });
+  if (keepUnmatched) {
+    const emails = new Set(next.map((c) => lc(c.email)).filter(Boolean));
+    const names = new Set(next.map((c) => lc(c.name)));
+    for (const c of existing) {
+      if (c.email ? emails.has(lc(c.email)) : names.has(lc(c.name ?? ""))) continue;
+      out.push(c);
+    }
+  }
+  return out;
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
