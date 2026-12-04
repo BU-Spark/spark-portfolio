@@ -9,11 +9,12 @@ name: ops blockers
 
 on:
   schedule:
-    # Every 3 hours. Frequent enough that a fix is noticed the same working day,
-    # rare enough that a long-unanswered ask does not become background noise
-    # (an ask is posted ONCE per blocker regardless — repetition is prevented by
-    # the open issue, not by the interval).
-    - cron: "0 */3 * * *"
+    # Once a day, 08:00/09:00 Boston. It was every 3 hours (~240 runs a month),
+    # and every run is billed as at least a minute against the org's Actions
+    # quota (see automerge.yml). A blocker being noticed the same day is enough;
+    # an ask is posted ONCE per blocker regardless, so the interval only sets
+    # how quickly a fix gets noticed.
+    - cron: "0 13 * * *"
   workflow_dispatch:
     inputs:
       test_message:
