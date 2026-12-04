@@ -141,6 +141,7 @@ describe("validateCloseout newProject mode", () => {
     partner: "City Example",
     course: "DS519",
     programLead: "lead@example.edu",
+    galleryOk: "unsure",
   });
   const ctx = { topicVocabulary: [], programLeads: [{ name: "Lead", email: "lead@example.edu" }], runs: [], newProject: { term: "Fall 2026" } };
   it("passes with title, partner and course", () => {

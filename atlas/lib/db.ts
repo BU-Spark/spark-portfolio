@@ -33,6 +33,7 @@ import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName } from "./gdo
 import { semesterRank, termsEqual, canonicalTerm } from "./semester";
 import { ORGS, canEdit, canMerge, type Actor } from "./authz";
 import { normalizeAliases, MAX_ALIASES } from "./project";
+import { mergeClientContacts, type CloseoutClientContact } from "./closeout";
 
 // Reuse one pool across hot reloads / warm serverless invocations.
 const globalForPool = globalThis as unknown as { sparkPool?: Pool };
@@ -230,6 +231,8 @@ interface ProjectRow {
   code_private: boolean;
   client_url: string | null;
   client_desc: string | null;
+  presentation_url: string | null;
+  report_url: string | null;
   topics: string[] | null;
   aliases: string[] | null;
   datasets: ProjectDataset[] | null;
@@ -324,6 +327,8 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
     codePrivate: r.code_private ?? false,
     clientUrl: r.client_url ?? null,
     clientDesc: r.client_desc ?? null,
+    presentationUrl: r.presentation_url ?? null,
+    reportUrl: r.report_url ?? null,
     surfaces: r.surfaces ?? ["spark"],
     // Which team may EDIT this project (authority), as opposed to `surfaces`
     // above, which is only which gallery shows it (visibility).
@@ -346,7 +351,33 @@ function rowToProject(r: ProjectRow, includePrivate = false): Project {
 }
 
 const COLS =
-  "id, title, blurb, client_type, partner, contact, contacts, tech, images, featured, custom, published, visibility, repo_url, prod_url, code_private, client_url, client_desc, surfaces, owner_org, status, topics, aliases, datasets, pd_url, drive_url, tech_note, blurb_locked, spark_program_lead, pm, tpm, senior_advisor, tech_advisor, eir, eir_is_instructor, class_instructors, runs";
+  "id, title, blurb, client_type, partner, contact, contacts, tech, images, featured, custom, published, visibility, repo_url, prod_url, code_private, client_url, client_desc, presentation_url, report_url, surfaces, owner_org, status, topics, aliases, datasets, pd_url, drive_url, tech_note, blurb_locked, spark_program_lead, pm, tpm, senior_advisor, tech_advisor, eir, eir_is_instructor, class_instructors, runs";
+
+// Final presentation / report links — mirrors db/migrations/011_project_final_links.sql.
+// Every COLS read goes through projectRows(), so a DB without 011 gets the columns
+// before the first SELECT that names them. Checked in the catalog first: a bare
+// ADD COLUMN IF NOT EXISTS still takes an exclusive lock on projects, and this runs
+// once per cold isolate on the public read path.
+let projectLinksEnsured = false;
+async function ensureProjectLinkColumns(): Promise<void> {
+  if (projectLinksEnsured) return;
+  await query(
+    `DO $$ BEGIN
+       IF (SELECT count(*) FROM information_schema.columns
+            WHERE table_schema = current_schema() AND table_name = 'projects'
+              AND column_name IN ('presentation_url', 'report_url')) < 2 THEN
+         ALTER TABLE projects ADD COLUMN IF NOT EXISTS presentation_url text;
+         ALTER TABLE projects ADD COLUMN IF NOT EXISTS report_url text;
+       END IF;
+     END $$`
+  );
+  projectLinksEnsured = true;
+}
+
+async function projectRows(text: string, params?: unknown[]): Promise<ProjectRow[]> {
+  await ensureProjectLinkColumns();
+  return query<ProjectRow>(text, params);
+}
 
 // PUBLIC reads — only published projects, private run fields stripped. Cached in
 // the Next data cache and tagged "projects" so every visitor doesn't trigger a
@@ -355,7 +386,7 @@ const COLS =
 // reads — getAllProjects/getProjectAdmin — are intentionally NOT cached.)
 export const getProjects = unstable_cache(
   async (): Promise<Project[]> => {
-    const rows = await query<ProjectRow>(
+    const rows = await projectRows(
       // OPT-IN: only 'public'. Not "<> 'hidden'" — that would leak every `internal`
       // project (ready, deliberately not opted in) onto the anonymous gallery, which
       // is the whole distinction 003 introduced.
@@ -373,7 +404,7 @@ export const getProjects = unstable_cache(
 
 export const getProject = unstable_cache(
   async (id: string): Promise<Project | null> => {
-    const rows = await query<ProjectRow>(
+    const rows = await projectRows(
       // 'public' only — same reasoning as getProjects above. An `internal` project
       // 404s here and is previewed at /admin/projects/<id> instead.
       `SELECT ${COLS} FROM projects WHERE id = $1 AND visibility = 'public'`,
@@ -403,7 +434,7 @@ export const getProject = unstable_cache(
 // correctness here is not negotiable. If it ever matters, cache per-tier under a
 // key that NAMES the tier — never per-user.
 export async function getProjectsForViewer(): Promise<Project[]> {
-  const rows = await query<ProjectRow>(
+  const rows = await projectRows(
     `SELECT ${COLS} FROM projects WHERE visibility = ANY($1)
       ORDER BY featured DESC, custom DESC, created_at DESC, title ASC`,
     [BU_VISIBLE as unknown as string[]]
@@ -412,7 +443,7 @@ export async function getProjectsForViewer(): Promise<Project[]> {
 }
 
 export async function getProjectForViewer(id: string): Promise<Project | null> {
-  const rows = await query<ProjectRow>(
+  const rows = await projectRows(
     `SELECT ${COLS} FROM projects WHERE id = $1 AND visibility = ANY($2)`,
     [id, BU_VISIBLE as unknown as string[]]
   );
@@ -422,7 +453,7 @@ export async function getProjectForViewer(id: string): Promise<Project | null> {
 // ADMIN reads — all projects (incl. drafts). List view strips private fields;
 // getProjectAdmin returns the full record (students/teamId) for the edit form.
 export async function getAllProjects(): Promise<Project[]> {
-  const rows = await query<ProjectRow>(
+  const rows = await projectRows(
     `SELECT ${COLS} FROM projects ORDER BY visibility ASC, featured DESC, created_at DESC, title ASC`
   );
   return rows.map((r) => rowToProject(r));
@@ -431,12 +462,12 @@ export async function getAllProjects(): Promise<Project[]> {
 // Every project WITH the admin-only fields (teamId, staff roles). Only for
 // token-gated server-to-server exports — never a page or a public route.
 export async function getAllProjectsAdmin(): Promise<Project[]> {
-  const rows = await query<ProjectRow>(`SELECT ${COLS} FROM projects ORDER BY id`);
+  const rows = await projectRows(`SELECT ${COLS} FROM projects ORDER BY id`);
   return rows.map((r) => rowToProject(r, true));
 }
 
 export async function getProjectAdmin(id: string): Promise<Project | null> {
-  const rows = await query<ProjectRow>(
+  const rows = await projectRows(
     `SELECT ${COLS} FROM projects WHERE id = $1`,
     [id]
   );
@@ -485,7 +516,7 @@ export async function getProjectRuns(id: string): Promise<Run[]> {
 // Auth-gated callers only (never a public route). getAllProjects stays public-
 // projection so the importer's catalog reads carry no extra PII.
 export async function getProjectsForList(): Promise<Project[]> {
-  const rows = await query<ProjectRow>(
+  const rows = await projectRows(
     `SELECT ${COLS} FROM projects ORDER BY visibility ASC, featured DESC, created_at DESC, title ASC`
   );
   // Attach the derived (admin-only) student-contributor count so the admin list
@@ -532,14 +563,18 @@ export interface NewProject {
 }
 
 // Normalize a contacts list for storage: trim name/email, drop rows that are
-// entirely blank, and coerce to the {name, email} shape. Keeps a row that has
+// entirely blank, and coerce to the {name, email, role?} shape. Keeps a row that has
 // only a name or only an email (partial entries are allowed).
 function cleanContacts(list: ProjectContact[] | undefined | null): ProjectContact[] {
   return (list ?? [])
-    .map((c) => ({
-      name: String(c?.name ?? "").trim(),
-      email: String(c?.email ?? "").trim(),
-    }))
+    .map((c) => {
+      const role = String(c?.role ?? "").trim();
+      return {
+        name: String(c?.name ?? "").trim(),
+        email: String(c?.email ?? "").trim(),
+        ...(role ? { role } : {}),
+      };
+    })
     .filter((c) => c.name || c.email);
 }
 
@@ -689,6 +724,8 @@ export interface ProjectPatch {
   codePrivate?: boolean;
   clientUrl?: string | null;
   clientDesc?: string | null;
+  presentationUrl?: string | null;
+  reportUrl?: string | null;
   surfaces?: string[];
   /** Visibility: hidden | internal | public. Setting this also updates the legacy
    *  `published` boolean, so never patch `published` and `visibility` together. */
@@ -740,6 +777,9 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
   if (patch.codePrivate !== undefined) add("code_private", patch.codePrivate);
   if (patch.clientUrl !== undefined) add("client_url", patch.clientUrl);
   if (patch.clientDesc !== undefined) add("client_desc", patch.clientDesc);
+  if (patch.presentationUrl !== undefined || patch.reportUrl !== undefined) await ensureProjectLinkColumns();
+  if (patch.presentationUrl !== undefined) add("presentation_url", patch.presentationUrl);
+  if (patch.reportUrl !== undefined) add("report_url", patch.reportUrl);
   if (patch.surfaces !== undefined) add("surfaces", patch.surfaces);
   if (patch.topics !== undefined) add("topics", patch.topics);
   if (patch.aliases !== undefined) {
@@ -3163,6 +3203,17 @@ export interface CloseoutApply {
   contributors: ContributorInput[];
   images: string[]; // the final ordered set the approver chose
   submittedAt: string; // ISO time of the submission the approver reviewed
+  /** Client + final-link answers. Undefined for a draft submitted before the form
+   *  asked them (see answeredClientQuestions) — those project fields are left alone. */
+  client?: {
+    contacts: CloseoutClientContact[];
+    clientUrl: string;
+    clientDesc: string;
+    /** null = not answered, leave code_private as it is. */
+    codePrivate: boolean | null;
+    presentationUrl: string;
+    reportUrl: string;
+  };
 }
 
 /**
@@ -3194,6 +3245,7 @@ export async function approveCloseout(
 ): Promise<{ ok: true; projectId: string } | { ok: false; error: string }> {
   await ensureUploadRequestsTable();
   await ensureContributorsTable();
+  await ensureProjectLinkColumns();
   const { client, release } = await acquireClient();
   let pending: string[] = [];
   let keys: string[] = [];
@@ -3246,8 +3298,14 @@ export async function approveCloseout(
         { client, insertOnly: true }
       );
     }
-    const cur = await client.query<{ images: string[]; runs: Run[]; owner_org: string }>(
-      `SELECT images, runs, owner_org FROM projects WHERE id = $1 FOR UPDATE`,
+    const cur = await client.query<{
+      images: string[]; runs: Run[]; owner_org: string;
+      contacts: ProjectContact[] | null; client_url: string | null; client_desc: string | null;
+      code_private: boolean; presentation_url: string | null; report_url: string | null;
+    }>(
+      `SELECT images, runs, owner_org, contacts, client_url, client_desc, code_private,
+              presentation_url, report_url
+         FROM projects WHERE id = $1 FOR UPDATE`,
       [projectId]
     );
     if (!cur.rows[0] || (target.kind !== "existing" && cur.rows[0].owner_org !== req.org)) {
@@ -3281,6 +3339,31 @@ export async function approveCloseout(
         WHERE id = $1`,
       [projectId, v.blurb, v.tech, v.topics, v.repoUrl || null, v.prodUrl || null, keys]
     );
+
+    // Client + final links. Whitelisted like the rest: never visibility, owner_org,
+    // surfaces, published or featured. ATTACH (the PM never saw this project) only
+    // fills gaps and adds contacts — a blank answer does not clear what is on file.
+    if (v.client) {
+      const c = v.client;
+      const row = cur.rows[0];
+      const attach = target.kind === "attach";
+      const pick = (next: string, prev: string | null) => (attach ? next || prev : next) || null;
+      await client.query(
+        `UPDATE projects
+            SET contacts = $2::jsonb, client_url = $3, client_desc = $4,
+                code_private = coalesce($5, code_private), presentation_url = $6, report_url = $7
+          WHERE id = $1`,
+        [
+          projectId,
+          JSON.stringify(cleanContacts(mergeClientContacts(row.contacts ?? [], c.contacts, attach))),
+          pick(c.clientUrl, row.client_url),
+          pick(c.clientDesc, row.client_desc),
+          c.codePrivate,
+          pick(c.presentationUrl, row.presentation_url),
+          pick(c.reportUrl, row.report_url),
+        ]
+      );
+    }
 
     // Replace this term's team only. Stored terms predate the canonical spelling,
     // so match with termsEqual rather than SQL equality, then delete by id.
@@ -3501,17 +3584,23 @@ export async function listOpenApprovals(scope: {
        -- under way), and "Not now" stamps that row, so the next approval asks again.
        -- 'restricted' is excluded: that is a deliberate decision to keep it closed.
        -- The blocker test mirrors publishBlockers() in lib/project.ts, like 'draft'.
+       -- The PM's "client OK with the public gallery?" answer (draft.galleryOk) gates
+       -- it: 'no' never prompts, 'unsure' prompts with a warning, and a close-out
+       -- from before the question (no answer) prompts as before.
        SELECT 'publish', p.id, p.title,
-              coalesce(c.term || ' close-out', 'Close-out') || ' signed off — currently '
+              CASE WHEN c.gallery_ok = 'unsure' THEN 'Check with the client first — ' ELSE '' END
+                || coalesce(c.term || ' close-out', 'Close-out') || ' signed off — currently '
                 || CASE p.visibility WHEN 'hidden' THEN 'a draft' ELSE 'BU-only' END,
               p.owner_org, coalesce(c.reviewed_at, c.created_at)
          FROM projects p
          JOIN LATERAL (
-              SELECT u.status, u.term, u.reviewed_at, u.created_at, u.publish_dismissed_at
+              SELECT u.status, u.term, u.reviewed_at, u.created_at, u.publish_dismissed_at,
+                     u.draft->>'galleryOk' AS gallery_ok
                 FROM upload_requests u
                WHERE u.project_id = p.id AND u.kind = 'closeout'
                ORDER BY u.created_at DESC LIMIT 1) c ON true
         WHERE c.status = 'approved' AND c.publish_dismissed_at IS NULL
+          AND c.gallery_ok IS DISTINCT FROM 'no'
           AND p.visibility IN ('hidden', 'internal')
           AND coalesce(btrim(p.blurb), '') <> ''
           AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r

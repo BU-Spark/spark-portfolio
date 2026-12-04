@@ -6,14 +6,16 @@
 // every save and submit (lib/closeout.ts); problems shown here are the server's,
 // so the browser never decides what is allowed. Screenshots reuse the token
 // upload endpoint and <ImageSlot>, exactly like the screenshot-only page.
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
 import ImageSlot from "@/components/ImageSlot";
 import { keyToUrl } from "@/lib/imageClient";
-import type { CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
+import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
 
 const CAP = 4; // screenshots per link (UPLOAD_REQ_CAP)
 const MAX_BLURB = 2000; // LIMITS.blurb — kept literal so the client bundle skips the checks
 const MAX_TEAM = 40; // LIMITS.contributors
+const MAX_CLIENTS = 10; // LIMITS.clientContacts
+const MAX_CLIENT_DESC = 500; // LIMITS.clientDesc
 
 const SEV = {
   blocker: { label: "Fix", color: "var(--danger)" },
@@ -21,6 +23,86 @@ const SEV = {
 } as const;
 
 const blankRow = (): CloseoutContributor => ({ firstName: "", lastName: "", githubUsername: "", email: "" });
+const blankClient = (): CloseoutClientContact => ({ name: "", email: "", role: "" });
+
+// ── "Where is this in the PD?" ──────────────────────────────────────────────
+// Look-alikes of the Project Description Google Doc, in HTML/CSS. Every name,
+// organisation and address here is INVENTED placeholder text; the team table's
+// person cells are blurred and hidden from screen readers, so only the Role
+// column reads.
+
+function PdHint({ children, note }: { children: React.ReactNode; note: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return (
+    <div className="co-pdhint">
+      <button type="button" className="co-pdhint-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+        <span aria-hidden>{open ? "▾" : "▸"}</span> Where is this in the PD?
+      </button>
+      <div id={id} hidden={!open}>
+        <figure className="co-pd-fig">
+          <div className="co-pd">{children}</div>
+          <figcaption className="co-pd-note">{note}</figcaption>
+        </figure>
+      </div>
+    </div>
+  );
+}
+
+const PD_ABOUT = (
+  <>
+    <p className="co-pd-h">Project Description:</p>
+    <p>
+      Example City collects thousands of street-maintenance requests each year, but staff sort them by hand. This
+      project builds a small web tool that groups similar requests, maps where they cluster, and shows a weekly
+      summary, so the maintenance team can plan routes and spot recurring problems sooner.
+    </p>
+  </>
+);
+
+const PD_CLIENT = (
+  <>
+    <p className="co-pd-h">Client Name and Description:</p>
+    <p>
+      Sample Neighborhood Network is a volunteer-run group that connects residents with local food, housing and
+      transport resources. It runs weekly drop-in hours and an online directory, and wants a clearer picture of
+      which services people search for most.
+    </p>
+  </>
+);
+
+const PD_TECH = (
+  <table>
+    <tbody>
+      <tr><th colSpan={2}>Additional Details</th></tr>
+      <tr>
+        <td>Preferred Tech Stack</td>
+        <td>- Python<br />- PostgreSQL<br />- React</td>
+      </tr>
+    </tbody>
+  </table>
+);
+
+const PD_TEAM = (
+  <>
+    <p className="co-pd-h">Contact Information:</p>
+    <table>
+      <thead>
+        <tr><th>Role</th><th>First Name</th><th>Last Name</th><th>Email</th></tr>
+      </thead>
+      <tbody>
+        {["Client", "EIR", "PM", "TPM", "Teammate", "Teammate"].map((role, i) => (
+          <tr key={i}>
+            <td>{role}</td>
+            <td><span className="co-pd-blur" aria-hidden>Firstname</span></td>
+            <td><span className="co-pd-blur" aria-hidden>Lastname</span></td>
+            <td><span className="co-pd-blur" aria-hidden>name@example.org</span></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </>
+);
 
 function Issues({ list }: { list: Problem[] }) {
   if (!list.length) return null;
@@ -356,6 +438,7 @@ export default function CloseoutClient({
           </span>
         </div>
         <Issues list={at("blurb")} />
+        <PdHint note="Copy the description paragraph under this heading.">{PD_ABOUT}</PdHint>
 
         <div style={{ marginTop: 20 }}>
           <label className="lab" htmlFor="co-tech">Tech stack</label>
@@ -384,6 +467,7 @@ export default function CloseoutClient({
           </div>
           <div className="hint">Press Enter or comma after each one.</div>
           <Issues list={at("tech")} />
+          <PdHint note="The tools listed here.">{PD_TECH}</PdHint>
         </div>
 
         <div style={{ marginTop: 20 }}>
@@ -408,12 +492,14 @@ export default function CloseoutClient({
         </div>
       </Card>
 
-      <Card id="links" title="Links" sub="Full addresses, starting with https://.">
+      <Card id="links" title="Links" sub="Full addresses, starting with https://. All optional, and shown on the public project page.">
         <div className="co-grid2">
           {(
             [
               ["repoUrl", "Repository", "https://github.com/…"],
               ["prodUrl", "Live site or demo", "https://…"],
+              ["presentationUrl", "Final presentation", "https://docs.google.com/presentation/…"],
+              ["reportUrl", "Final report", "https://…"],
             ] as const
           ).map(([k, lab, ph]) => (
             <div key={k} style={{ minWidth: 0 }}>
@@ -432,6 +518,21 @@ export default function CloseoutClient({
             </div>
           ))}
         </div>
+        <fieldset className="co-radios" style={{ marginTop: 20 }}>
+          <legend className="lab">Is the code public?</legend>
+          {(
+            [
+              ["yes", "Yes"],
+              ["no", "No — private repo"],
+            ] as const
+          ).map(([v, lab]) => (
+            <label key={v}>
+              <input type="radio" name="co-codePublic" checked={draft.codePublic === v} onChange={() => set("codePublic", v)} />
+              {lab}
+            </label>
+          ))}
+          <div className="hint">If it&rsquo;s private, the project page says &ldquo;code available on request&rdquo; instead of linking the repo.</div>
+        </fieldset>
       </Card>
 
       <Card
@@ -502,9 +603,157 @@ export default function CloseoutClient({
         </button>
         <span className="hint" style={{ marginLeft: 10 }}>{draft.contributors.length}/{MAX_TEAM}</span>
         <Issues list={at("contributors")} />
+        <PdHint note="Your teammates are the Teammate rows; the Client row goes in Client contacts below.">{PD_TEAM}</PdHint>
       </Card>
 
-      <Card id="shots" title="Screenshots" sub={`Up to ${CAP}. PNG, JPEG or WebP, ideally 1600px wide or more. Full-window shots work best.`}>
+      <Card
+        id="clients"
+        title="Client contacts"
+        sub="The people you worked with on the client side. Kept on file for BU Spark! staff; never shown publicly."
+      >
+        {draft.clientContacts.length > 0 && (
+          <table className="co-team">
+            <thead>
+              <tr>
+                <th className="lab">Name</th>
+                <th className="lab">Email</th>
+                <th className="lab">Role or title</th>
+                <th className="x" aria-label="Remove" />
+              </tr>
+            </thead>
+            <tbody>
+              {draft.clientContacts.map((c, i) => {
+                const f = `clientContacts.${i}`;
+                const rowIssues = [...at(`${f}.name`), ...at(`${f}.email`), ...at(`${f}.role`)];
+                const cell = (k: keyof CloseoutClientContact, ph: string, type = "text") => (
+                  <td>
+                    <input
+                      className={`fld${bad(`${f}.${k}`) ? " co-bad" : ""}`}
+                      data-bad={bad(`${f}.${k}`) ? "1" : undefined}
+                      type={type}
+                      aria-label={`${ph}, client contact ${i + 1}`}
+                      placeholder={ph}
+                      value={c[k]}
+                      onChange={(e) =>
+                        set("clientContacts", draft.clientContacts.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)), `${f}.${k}`)
+                      }
+                    />
+                  </td>
+                );
+                return (
+                  <Fragment key={i}>
+                    <tr>
+                      {cell("name", "Full name")}
+                      {cell("email", "name@organization.org", "email")}
+                      {cell("role", "Role (optional)")}
+                      <td className="x">
+                        <button
+                          type="button"
+                          className="xbtn"
+                          aria-label={`Remove client contact ${i + 1}`}
+                          onClick={() => set("clientContacts", draft.clientContacts.filter((_, j) => j !== i), "clientContacts")}
+                        >
+                          ×
+                        </button>
+                      </td>
+                    </tr>
+                    {rowIssues.length > 0 && (
+                      <tr>
+                        <td colSpan={4} style={{ gridColumn: "1 / -1", paddingTop: 0 }}>
+                          <Issues list={rowIssues} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        <button
+          type="button"
+          className="btn-sm teal-out"
+          style={{ marginTop: draft.clientContacts.length ? 6 : 0 }}
+          disabled={draft.clientContacts.length >= MAX_CLIENTS}
+          onClick={() => set("clientContacts", [...draft.clientContacts, blankClient()], "clientContacts")}
+        >
+          + Add client contact
+        </button>
+        <span className="hint" style={{ marginLeft: 10 }}>{draft.clientContacts.length}/{MAX_CLIENTS}</span>
+        <Issues list={at("clientContacts")} />
+      </Card>
+
+      <Card id="client" title="About the client" sub="The organisation you built this for.">
+        <label className="lab" htmlFor="co-clientUrl">Client website</label>
+        <input
+          id="co-clientUrl"
+          type="url"
+          inputMode="url"
+          className={`fld${bad("clientUrl") ? " co-bad" : ""}`}
+          data-bad={bad("clientUrl") ? "1" : undefined}
+          value={draft.clientUrl}
+          onChange={(e) => set("clientUrl", e.target.value)}
+          placeholder="https://organization.org"
+        />
+        <Issues list={at("clientUrl")} />
+
+        <div style={{ marginTop: 20 }}>
+          <label className="lab" htmlFor="co-clientDesc">About the client</label>
+          <p className="co-warn" id="co-clientDesc-w">
+            Shown publicly. Describe the organisation and its work in one or two sentences — leave out personal
+            details about individuals.
+          </p>
+          <textarea
+            id="co-clientDesc"
+            aria-describedby="co-clientDesc-w"
+            className={`fld${bad("clientDesc") ? " co-bad" : ""}`}
+            data-bad={bad("clientDesc") ? "1" : undefined}
+            rows={3}
+            value={draft.clientDesc}
+            onChange={(e) => set("clientDesc", e.target.value)}
+            placeholder="What the organisation does and who it serves."
+          />
+          <div className="hint" style={{ display: "flex", justifyContent: "flex-end" }}>
+            <span className="mono" style={{ color: draft.clientDesc.length > MAX_CLIENT_DESC ? "var(--danger)" : undefined }}>
+              {draft.clientDesc.length}/{MAX_CLIENT_DESC}
+            </span>
+          </div>
+          <Issues list={at("clientDesc")} />
+          <PdHint note="Start from the paragraph under this heading.">{PD_CLIENT}</PdHint>
+        </div>
+
+        <fieldset className="co-radios" style={{ marginTop: 20 }} data-bad={bad("galleryOk") ? "1" : undefined}>
+          <legend className="lab">
+            Is the client OK with this project being shown on the public gallery? <span className="req">*</span>
+          </legend>
+          {(
+            [
+              ["yes", "Yes"],
+              ["no", "No"],
+              ["unsure", "Not sure"],
+            ] as const
+          ).map(([v, lab]) => (
+            <label key={v}>
+              <input type="radio" name="co-galleryOk" checked={draft.galleryOk === v} onChange={() => set("galleryOk", v)} />
+              {lab}
+            </label>
+          ))}
+          <div className="hint">Nothing is published automatically — BU Spark! staff decide, using your answer.</div>
+          <Issues list={at("galleryOk")} />
+        </fieldset>
+      </Card>
+
+      <Card id="shots" title="Screenshots" sub={`Up to ${CAP}. PNG, JPEG or WebP.`}>
+        <div className="co-shotguide">
+          <p>Good screenshots show:</p>
+          <ul>
+            <li><b>The final product</b> — the app, website or dashboard interface, if the project has a frontend</li>
+            <li><b>Data visualisations</b> — charts, maps or dashboards the team made</li>
+            <li><b>Analysis results</b> — a notebook output, model results or a key table</li>
+            <li><b>Design work</b> — Figma wireframes or mockups</li>
+          </ul>
+          <p>Full-window, at least 1600px wide. No personal data, logins or client-confidential numbers.</p>
+        </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 12 }}>
           {images.map((key) => (
             <div key={key} style={{ position: "relative", aspectRatio: "4 / 3", borderRadius: 8, overflow: "hidden", background: "#000" }}>

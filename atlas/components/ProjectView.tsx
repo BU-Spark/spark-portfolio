@@ -609,6 +609,35 @@ export default function ProjectView({ project }: { project: Project }) {
                 View live →
               </a>
             )}
+            {(
+              [
+                [project.presentationUrl, "Final presentation"],
+                [project.reportUrl, "Final report"],
+              ] as const
+            ).map(([href, label]) =>
+              href ? (
+                <a
+                  key={label}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    padding: "12px 20px",
+                    border: "1px solid #16191c",
+                    color: "#16191c",
+                    textDecoration: "none",
+                    fontFamily: "var(--display)",
+                    fontSize: 14.5,
+                    fontWeight: 600,
+                    borderRadius: 4,
+                  }}
+                >
+                  {label} →
+                </a>
+              ) : null
+            )}
           </div>
         )}
       </div>

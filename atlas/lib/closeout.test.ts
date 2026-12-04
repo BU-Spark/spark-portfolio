@@ -6,6 +6,8 @@ import {
   canApprove,
   cleanProgramLeads,
   hasBlockers,
+  mergeClientContacts,
+  answeredClientQuestions,
   type CloseoutDraft,
 } from "./closeout";
 import type { Run } from "./types";
@@ -27,6 +29,13 @@ function draft(over: Partial<CloseoutDraft> = {}): CloseoutDraft {
     partner: "",
     course: "",
     pdUrl: "",
+    clientContacts: [{ name: "Pat Client", email: "pat@example.org", role: "Director" }],
+    clientUrl: "https://example.org",
+    clientDesc: "A fictional nonprofit that runs community programs.",
+    codePublic: "yes",
+    presentationUrl: "",
+    reportUrl: "",
+    galleryOk: "yes",
     ...over,
   };
 }
@@ -99,7 +108,13 @@ describe("canApprove", () => {
 });
 
 describe("diffCloseout", () => {
-  const before = { blurb: "Old", tech: ["React"], topics: [], repoUrl: "", prodUrl: "" };
+  const before = {
+    blurb: "Old", tech: ["React"], topics: [], repoUrl: "", prodUrl: "",
+    contacts: [{ name: "Pat Client", email: "pat@example.org", role: "Director" }],
+    clientUrl: "https://example.org",
+    clientDesc: "A fictional nonprofit that runs community programs.",
+    codePrivate: false,
+  };
   it("reports only changed fields", () => {
     const d = diffCloseout(before, [], draft({ blurb: "Old", tech: ["React"], topics: [], repoUrl: "https://x.org", contributors: [] }));
     expect(d.fields.map((f) => f.field)).toEqual(["repoUrl"]);
@@ -136,5 +151,72 @@ describe("cleanProgramLeads", () => {
     expect("error" in cleanProgramLeads([{ name: "A", email: "a@x.edu" }, { name: "B", email: "A@x.edu" }])).toBe(true);
     const many = Array.from({ length: 21 }, (_, i) => ({ name: `L${i}`, email: `l${i}@x.edu` }));
     expect("error" in cleanProgramLeads(many)).toBe(true);
+  });
+});
+
+describe("client + final-link fields", () => {
+  it("coerces enums and contacts, dropping junk", () => {
+    const d = coerceDraft({
+      galleryOk: "maybe",
+      codePublic: "no",
+      clientContacts: [{ name: " Pat ", email: "PAT@Example.ORG" }, {}, "x"],
+    });
+    expect(d.galleryOk).toBe("");
+    expect(d.codePublic).toBe("no");
+    expect(d.clientContacts).toEqual([{ name: "Pat", email: "pat@example.org", role: "" }]);
+    expect(coerceDraft({ galleryOk: "unsure" }).galleryOk).toBe("unsure");
+  });
+
+  it("validates contacts, links, the public client blurb and the gallery answer", () => {
+    const many = Array.from({ length: 11 }, (_, i) => ({ name: `C${i}`, email: `c${i}@example.org`, role: "" }));
+    expect(fields(validateCloseout(draft({ clientContacts: many }), ctx))).toContain("clientContacts");
+    const f = fields(validateCloseout(draft({ clientContacts: [{ name: "", email: "nope", role: "x".repeat(81) }] }), ctx));
+    expect(f).toEqual(expect.arrayContaining(["clientContacts.0.name", "clientContacts.0.email", "clientContacts.0.role"]));
+    // Any domain is fine; a missing email is only a warning.
+    expect(hasBlockers(validateCloseout(draft({ clientContacts: [{ name: "Pat", email: "pat@city.gov", role: "" }] }), ctx))).toBe(false);
+    expect(hasBlockers(validateCloseout(draft({ clientContacts: [{ name: "Pat", email: "", role: "" }] }), ctx))).toBe(false);
+    for (const k of ["clientUrl", "presentationUrl", "reportUrl"] as const) {
+      expect(fields(validateCloseout(draft({ [k]: "javascript:alert(1)" }), ctx))).toContain(k);
+    }
+    expect(fields(validateCloseout(draft({ clientDesc: "x".repeat(501) }), ctx))).toContain("clientDesc");
+    expect(fields(validateCloseout(draft({ clientDesc: "Reach them at info@example.org." }), ctx))).toContain("clientDesc");
+    expect(fields(validateCloseout(draft({ galleryOk: "" }), ctx))).toContain("galleryOk");
+    // At sign-off (no lead list) an older draft without the answer is still approvable.
+    expect(fields(validateCloseout(draft({ galleryOk: "" }), { ...ctx, programLeads: undefined }))).not.toContain("galleryOk");
+  });
+
+  it("diffs the new fields only when the draft answered them", () => {
+    const before = { blurb: "B", tech: [], topics: [], repoUrl: "", prodUrl: "", contacts: [], clientUrl: "", codePrivate: false };
+    const next = draft({ blurb: "B", tech: [], topics: [], contributors: [], codePublic: "no", reportUrl: "https://example.org/r.pdf" });
+    const changed = diffCloseout(before, [], next).fields.map((f) => f.field);
+    expect(changed).toEqual(expect.arrayContaining(["contacts", "clientUrl", "clientDesc", "codePrivate", "reportUrl"]));
+    expect(changed).not.toContain("presentationUrl");
+    const legacy = { ...next, galleryOk: "" as const };
+    expect(answeredClientQuestions(legacy)).toBe(false);
+    expect(diffCloseout(before, [], { ...legacy, repoUrl: "" }).fields).toEqual([]);
+    // An unanswered code question leaves code_private out of the diff.
+    expect(diffCloseout(before, [], { ...next, codePublic: "" }).fields.map((f) => f.field)).not.toContain("codePrivate");
+  });
+});
+
+describe("mergeClientContacts", () => {
+  const existing = [
+    { name: "Pat Old", email: "Pat@Example.org", role: "Old title", phone: "555-0100" },
+    { name: "Sam", email: "sam@example.org" },
+    { name: "No Email", email: "" },
+  ];
+  it("keeps extra fields of a contact matched by email; the form wins on name/email/role", () => {
+    const out = mergeClientContacts(existing, [
+      { name: "Pat New", email: "pat@example.org", role: "" },
+      { name: "Lee", email: "lee@example.org", role: "Analyst" },
+    ]);
+    expect(out).toEqual([
+      { name: "Pat New", email: "pat@example.org", phone: "555-0100" },
+      { name: "Lee", email: "lee@example.org", role: "Analyst" },
+    ]);
+  });
+  it("attach mode only adds — nobody on file is dropped or duplicated", () => {
+    const out = mergeClientContacts(existing, [{ name: "Pat New", email: "pat@example.org", role: "Lead" }], true);
+    expect(out.map((c) => c.name)).toEqual(["Pat New", "Sam", "No Email"]);
   });
 });

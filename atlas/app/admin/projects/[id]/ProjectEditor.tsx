@@ -184,6 +184,8 @@ interface EditState {
   repoUrl: string;
   prodUrl: string;
   clientUrl: string; // partner org's own website
+  presentationUrl: string; // final presentation (public link)
+  reportUrl: string; // final report (public link)
   clientDesc: string; // short "about the client" blurb (public, expandable dropdown)
   codePrivate: boolean; // repo is private — show "available on request" instead of a link
   driveUrl: string; // admin-only Drive folder link
@@ -561,6 +563,8 @@ export default function ProjectEditor({
         repoUrl: project.repoUrl ?? "",
         prodUrl: project.prodUrl ?? "",
         clientUrl: project.clientUrl ?? "",
+        presentationUrl: project.presentationUrl ?? "",
+        reportUrl: project.reportUrl ?? "",
         clientDesc: project.clientDesc ?? "",
         codePrivate: project.codePrivate ?? false,
         driveUrl: project.driveUrl ?? "",
@@ -719,6 +723,8 @@ export default function ProjectEditor({
       (!urlOk(form.repoUrl) && "Project URL") ||
       (!urlOk(form.prodUrl) && "Live / production URL") ||
       (!urlOk(form.clientUrl) && "Client website") ||
+      (!urlOk(form.presentationUrl) && "Final presentation link") ||
+      (!urlOk(form.reportUrl) && "Final report link") ||
       (form.runs.some((r) => !urlOk(r.pdUrl ?? "")) && "PD doc link") ||
       (!urlOk(form.driveUrl) && "Drive folder link");
     if (badUrl) {
@@ -769,6 +775,8 @@ export default function ProjectEditor({
       repoUrl: form.repoUrl,
       prodUrl: form.prodUrl,
       clientUrl: form.clientUrl || null,
+      presentationUrl: form.presentationUrl || null,
+      reportUrl: form.reportUrl || null,
       clientDesc: form.clientDesc || null,
       codePrivate: form.codePrivate,
       driveUrl: form.driveUrl,
@@ -1246,6 +1254,39 @@ export default function ProjectEditor({
                 )}
               </div>
             )}
+          </div>
+
+          {/* Final presentation + report — public links, usually from the PM close-out. */}
+          <div style={{ display: "grid", gap: 16, gridTemplateColumns: "1fr 1fr" }}>
+            {(
+              [
+                ["presentationUrl", "Final presentation", "Slides or recording — shown publicly."],
+                ["reportUrl", "Final report", "Report or write-up — shown publicly."],
+              ] as const
+            ).map(([k, lab, hint]) => (
+              <div key={k} style={S.field}>
+                <label style={S.lab}>{lab}</label>
+                <input
+                  className="fld"
+                  value={form[k]}
+                  onChange={setVal(k)}
+                  placeholder="https://…"
+                  style={!urlOk(form[k]) ? { borderColor: "var(--rose)" } : undefined}
+                />
+                {!urlOk(form[k]) ? (
+                  <div style={{ ...S.hint, color: "var(--rose)" }}>Must be a valid http(s) URL.</div>
+                ) : (
+                  <div style={S.hint}>
+                    {hint}{" "}
+                    {form[k].trim() && (
+                      <a href={form[k].trim()} target="_blank" rel="noopener noreferrer" style={{ color: "var(--teal-deep)", fontFamily: "var(--mono)" }}>
+                        Open ↗
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
 
           {/* Code is private toggle (mirrors the repo link's public treatment). */}

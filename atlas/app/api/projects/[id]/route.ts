@@ -67,11 +67,12 @@ export async function PATCH(
   if (typeof body.partner === "string") patch.partner = body.partner.trim();
   if (body.contact !== undefined)
     patch.contact = body.contact ? String(body.contact).trim() : null;
-  // Admin-only contacts: [{name, email}]. Cleaning/blank-drop happens in updateProject.
+  // Admin-only contacts: [{name, email, role?}]. Cleaning/blank-drop happens in updateProject.
   if (Array.isArray(body.contacts))
     patch.contacts = (body.contacts as Record<string, unknown>[]).map((c) => ({
       name: String(c?.name ?? "").trim(),
       email: String(c?.email ?? "").trim(),
+      role: String(c?.role ?? "").trim().slice(0, 80),
     }));
   if (typeof body.clientType === "string") patch.clientType = body.clientType.trim();
   if (Array.isArray(body.tech))
@@ -89,6 +90,12 @@ export async function PATCH(
   if (body.clientUrl !== undefined) {
     const u = body.clientUrl ? String(body.clientUrl).trim() : "";
     patch.clientUrl = u && httpOk(u) ? u : null;
+  }
+  // Final presentation / report (public links on the project page).
+  for (const k of ["presentationUrl", "reportUrl"] as const) {
+    if (body[k] === undefined) continue;
+    const u = body[k] ? String(body[k]).trim() : "";
+    patch[k] = u && httpOk(u) ? u : null;
   }
   // "About the client" blurb — plain text, rendered in an expandable dropdown.
   if (body.clientDesc !== undefined)
