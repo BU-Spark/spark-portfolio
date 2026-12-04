@@ -5,8 +5,10 @@
 // (app/admin/spark-control.css) to /admin only — the public gallery keeps
 // globals.css :root untouched.
 //
-// This is also the ONLY server-side auth check the admin pages have. Every page
-// under /admin is a client component, so before this the whole surface relied on
+// This is the server-side auth check for the CLIENT pages under /admin. It is NOT a
+// data boundary for server pages: layout and page render concurrently, so any server
+// page that reads the DB must check isAdminActor(await actor()) itself first (see
+// projects/[id]/page.tsx). Before this the client pages relied on
 // middleware alone — and middleware can only assert "a JWT exists", which stays
 // true after an admin's row is deleted. Resolving the actor here covers all of
 // them in one place and makes revocation immediate.

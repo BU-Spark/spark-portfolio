@@ -3284,13 +3284,24 @@ export async function approveCloseout(
 
     // Replace this term's team only. Stored terms predate the canonical spelling,
     // so match with termsEqual rather than SQL equality, then delete by id.
-    const existing = await client.query<{ id: string; term: string | null }>(
-      `SELECT id, term FROM contributors WHERE project_id = $1`,
+    // ATTACH is different: the PM started without seeing the existing team, and the
+    // sign-off diff shows only what they typed, so attaching only ADDS people —
+    // anyone already on that term's team is kept, and duplicates are skipped.
+    const existing = await client.query<{ id: string; term: string | null; first_name: string | null; last_name: string | null; email: string | null }>(
+      `SELECT id, term, first_name, last_name, email FROM contributors WHERE project_id = $1`,
       [projectId]
     );
-    const drop = existing.rows.filter((r) => termsEqual(r.term, req.term)).map((r) => r.id);
-    if (drop.length) await client.query(`DELETE FROM contributors WHERE id = ANY($1::bigint[])`, [drop]);
+    const sameTerm = existing.rows.filter((r) => termsEqual(r.term, req.term));
+    const personKey = (first?: string | null, last?: string | null, email?: string | null) =>
+      (email || "").trim().toLowerCase() || `${(first || "").trim()} ${(last || "").trim()}`.toLowerCase().trim();
+    const have = new Set(sameTerm.map((r) => personKey(r.first_name, r.last_name, r.email)));
+    const attaching = target?.kind === "attach";
+    if (!attaching) {
+      const drop = sameTerm.map((r) => r.id);
+      if (drop.length) await client.query(`DELETE FROM contributors WHERE id = ANY($1::bigint[])`, [drop]);
+    }
     for (const c of v.contributors) {
+      if (attaching && have.has(personKey(c.firstName, c.lastName, c.email))) continue;
       await client.query(
         `INSERT INTO contributors (project_id, term, first_name, last_name, github_username, email)
          VALUES ($1,$2,$3,$4,$5,$6)`,
