@@ -1,6 +1,6 @@
 // Public (outside /admin), SESSION-gated: a signed-in @bu.edu PM starts their own
-// semester close-out from /closeout. A plain HTML form posts here; the answer is
-// always a 303 — to the close-out form on success, back to /closeout?e=… otherwise.
+// semester close-out from /wrap-up. A plain HTML form posts here; the answer is
+// always a 303 — to the close-out form on success, back to /wrap-up?e=… otherwise.
 //
 // The session is identity only. It grants no admin access (that is actor() / the
 // users table), and the PM only ever gets a close-out link that writes its own draft.
@@ -36,7 +36,7 @@ function base(req: Request): string {
   return explicit ? explicit.replace(/\/$/, "") : new URL(req.url).origin;
 }
 const back = (req: Request, path: string) => Response.redirect(`${base(req)}${path}`, 303);
-const fail = (req: Request, code: string) => back(req, `/closeout?e=${code}`);
+const fail = (req: Request, code: string) => back(req, `/wrap-up?e=${code}`);
 
 export async function POST(req: Request) {
   // Same-origin form posts only (the session cookie is SameSite=Lax already; this
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
   if (origin && origin !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
 
   const email = await sessionEmail();
-  if (!email) return back(req, "/closeout");
+  if (!email) return back(req, "/wrap-up");
 
   if (!(await checkRateLimit(`closeout-start:ip:${clientIp(req)}`)) || !(await checkRateLimit(`closeout-start:acct:${email}`))) {
     return fail(req, "busy");

@@ -94,7 +94,7 @@ export async function GET(req: Request) {
       createdAt: r.createdAt,
       url: `${base}/contribute/${r.token}`,
     }));
-  return Response.json({ term, rows, selfStarted, startUrl: `${base}/closeout`, emailConfigured: emailConfigured() });
+  return Response.json({ term, rows, selfStarted, startUrl: `${base}/wrap-up`, emailConfigured: emailConfigured() });
 }
 
 export async function POST(req: Request) {
