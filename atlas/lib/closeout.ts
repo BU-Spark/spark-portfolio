@@ -18,8 +18,6 @@ export interface CloseoutClientContact {
   role: string; // optional title, "" when blank
 }
 
-/** "" = not answered. */
-export type GalleryOk = "" | "yes" | "no" | "unsure";
 /** "" = not answered (code_private is left as it is). */
 export type CodePublic = "" | "yes" | "no";
 
@@ -51,7 +49,8 @@ export interface CloseoutDraft {
   codePublic: CodePublic;
   presentationUrl: string;
   reportUrl: string;
-  galleryOk: GalleryOk;
+  /** 1 = saved by a form that showed the client cards (see answeredClientQuestions). */
+  clientFieldsV: 0 | 1;
 }
 
 export interface ProgramLead {
@@ -111,7 +110,7 @@ export function emptyDraft(): CloseoutDraft {
   return {
     blurb: "", tech: [], topics: [], repoUrl: "", prodUrl: "", contributors: [], programLead: "",
     title: "", partner: "", course: "", pdUrl: "",
-    clientContacts: [], clientUrl: "", clientDesc: "", codePublic: "", presentationUrl: "", reportUrl: "", galleryOk: "",
+    clientContacts: [], clientUrl: "", clientDesc: "", codePublic: "", presentationUrl: "", reportUrl: "", clientFieldsV: 0,
   };
 }
 
@@ -161,17 +160,20 @@ export function coerceDraft(raw: unknown): CloseoutDraft {
     codePublic: oneOf(o.codePublic, ["yes", "no"] as const),
     presentationUrl: str(o.presentationUrl),
     reportUrl: str(o.reportUrl),
-    galleryOk: oneOf(o.galleryOk, ["yes", "no", "unsure"] as const),
+    // An old stored draft may still carry galleryOk (the dropped gallery question):
+    // it is read only as proof the client cards were shown, then discarded.
+    clientFieldsV: o.clientFieldsV === 1 || oneOf(o.galleryOk, ["yes", "no", "unsure"] as const) ? 1 : 0,
   };
 }
 
 /**
- * The gallery question is required on submit, so every draft submitted since these
- * fields exist answers it. A draft without it was submitted BEFORE they existed:
- * its empty client fields mean "never asked", not "cleared", so the diff and the
- * approve leave those project fields alone.
+ * Every PM save stamps clientFieldsV: 1 (readCloseoutBody), and drafts from before
+ * the stamp answered the then-required galleryOk, which coerceDraft maps to 1. A
+ * draft with neither was submitted BEFORE the client fields existed: its empty
+ * client fields mean "never asked", not "cleared", so the diff and the approve
+ * leave those project fields alone.
  */
-export const answeredClientQuestions = (d: CloseoutDraft) => d.galleryOk !== "";
+export const answeredClientQuestions = (d: CloseoutDraft) => d.clientFieldsV === 1;
 
 export function isHttpUrl(v: string): boolean {
   try {
@@ -275,12 +277,6 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   }
   if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(d.clientDesc)) {
     block("clientDesc", "Remove email addresses — this is shown publicly.");
-  }
-
-  // Required from the PM. At sign-off (no lead list) a draft submitted before the
-  // question existed must still be approvable, so there it is only a warning.
-  if (!d.galleryOk) {
-    (ctx.programLeads ? block : warn)("galleryOk", "Say whether the client is OK with the project on the public gallery.");
   }
 
   if (ctx.programLeads) {

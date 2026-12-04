@@ -3509,23 +3509,19 @@ export async function listOpenApprovals(scope: {
        -- under way), and "Not now" stamps that row, so the next approval asks again.
        -- 'restricted' is excluded: that is a deliberate decision to keep it closed.
        -- The blocker test mirrors publishBlockers() in lib/project.ts, like 'draft'.
-       -- The PM's "client OK with the public gallery?" answer (draft.galleryOk) gates
-       -- it: 'no' never prompts, 'unsure' prompts with a warning, and a close-out
-       -- from before the question (no answer) prompts as before.
+       -- No client-consent filter: clients agree to be showcased when they work with
+       -- Spark, and going public is the program lead's call.
        SELECT 'publish', p.id, p.title,
-              CASE WHEN c.gallery_ok = 'unsure' THEN 'Check with the client first — ' ELSE '' END
-                || coalesce(c.term || ' close-out', 'Close-out') || ' signed off — currently '
+              coalesce(c.term || ' close-out', 'Close-out') || ' signed off — currently '
                 || CASE p.visibility WHEN 'hidden' THEN 'a draft' ELSE 'BU-only' END,
               p.owner_org, coalesce(c.reviewed_at, c.created_at)
          FROM projects p
          JOIN LATERAL (
-              SELECT u.status, u.term, u.reviewed_at, u.created_at, u.publish_dismissed_at,
-                     u.draft->>'galleryOk' AS gallery_ok
+              SELECT u.status, u.term, u.reviewed_at, u.created_at, u.publish_dismissed_at
                 FROM upload_requests u
                WHERE u.project_id = p.id AND u.kind = 'closeout'
                ORDER BY u.created_at DESC LIMIT 1) c ON true
         WHERE c.status = 'approved' AND c.publish_dismissed_at IS NULL
-          AND c.gallery_ok IS DISTINCT FROM 'no'
           AND p.visibility IN ('hidden', 'internal')
           AND coalesce(btrim(p.blurb), '') <> ''
           AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r

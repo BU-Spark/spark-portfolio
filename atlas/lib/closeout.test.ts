@@ -8,6 +8,7 @@ import {
   hasBlockers,
   mergeClientContacts,
   answeredClientQuestions,
+  emptyDraft,
   type CloseoutDraft,
 } from "./closeout";
 import type { Run } from "./types";
@@ -35,7 +36,7 @@ function draft(over: Partial<CloseoutDraft> = {}): CloseoutDraft {
     codePublic: "yes",
     presentationUrl: "",
     reportUrl: "",
-    galleryOk: "yes",
+    clientFieldsV: 1,
     ...over,
   };
 }
@@ -157,14 +158,27 @@ describe("cleanProgramLeads", () => {
 describe("client + final-link fields", () => {
   it("coerces enums and contacts, dropping junk", () => {
     const d = coerceDraft({
-      galleryOk: "maybe",
       codePublic: "no",
       clientContacts: [{ name: " Pat ", email: "PAT@Example.ORG" }, {}, "x"],
     });
-    expect(d.galleryOk).toBe("");
     expect(d.codePublic).toBe("no");
     expect(d.clientContacts).toEqual([{ name: "Pat", email: "pat@example.org", role: "" }]);
-    expect(coerceDraft({ galleryOk: "unsure" }).galleryOk).toBe("unsure");
+  });
+
+  it("marks a draft as having asked the client questions by stamp or a legacy galleryOk", () => {
+    // Stamped by the current form's saves.
+    expect(answeredClientQuestions(coerceDraft({ clientFieldsV: 1 }))).toBe(true);
+    // Saved before the stamp, while galleryOk was required: still "asked", and the
+    // dropped key itself does not survive coercion.
+    for (const v of ["yes", "no", "unsure"]) {
+      const d = coerceDraft({ galleryOk: v });
+      expect(answeredClientQuestions(d)).toBe(true);
+      expect("galleryOk" in d).toBe(false);
+    }
+    // Saved before the client fields existed: never asked.
+    expect(answeredClientQuestions(coerceDraft({ blurb: "x" }))).toBe(false);
+    expect(answeredClientQuestions(coerceDraft({ galleryOk: "maybe", clientFieldsV: "1" }))).toBe(false);
+    expect(answeredClientQuestions(emptyDraft())).toBe(false);
   });
 
   it("validates contacts, links, the public client blurb and the gallery answer", () => {
@@ -180,9 +194,8 @@ describe("client + final-link fields", () => {
     }
     expect(fields(validateCloseout(draft({ clientDesc: "x".repeat(501) }), ctx))).toContain("clientDesc");
     expect(fields(validateCloseout(draft({ clientDesc: "Reach them at info@example.org." }), ctx))).toContain("clientDesc");
-    expect(fields(validateCloseout(draft({ galleryOk: "" }), ctx))).toContain("galleryOk");
-    // At sign-off (no lead list) an older draft without the answer is still approvable.
-    expect(fields(validateCloseout(draft({ galleryOk: "" }), { ...ctx, programLeads: undefined }))).not.toContain("galleryOk");
+    // No client-consent question: nothing about the gallery is asked or required.
+    expect(validateCloseout(draft({ clientFieldsV: 0 }), ctx).map((p) => p.field)).not.toContain("galleryOk");
   });
 
   it("diffs the new fields only when the draft answered them", () => {
@@ -191,11 +204,21 @@ describe("client + final-link fields", () => {
     const changed = diffCloseout(before, [], next).fields.map((f) => f.field);
     expect(changed).toEqual(expect.arrayContaining(["contacts", "clientUrl", "clientDesc", "codePrivate", "reportUrl"]));
     expect(changed).not.toContain("presentationUrl");
-    const legacy = { ...next, galleryOk: "" as const };
+    const legacy = { ...next, clientFieldsV: 0 as const };
     expect(answeredClientQuestions(legacy)).toBe(false);
     expect(diffCloseout(before, [], { ...legacy, repoUrl: "" }).fields).toEqual([]);
     // An unanswered code question leaves code_private out of the diff.
     expect(diffCloseout(before, [], { ...next, codePublic: "" }).fields.map((f) => f.field)).not.toContain("codePrivate");
+  });
+});
+
+describe("Ready to publish", () => {
+  // listOpenApprovals is SQL with no DB in tests: guard its source instead. Visibility
+  // is the program lead's call, so no PM/client answer may filter the publish list.
+  it("does not depend on the dropped gallery-consent answer", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("./db.ts", import.meta.url), "utf8");
+    expect(src).not.toMatch(/galleryOk|gallery_ok|Check with the client/);
   });
 });
 
