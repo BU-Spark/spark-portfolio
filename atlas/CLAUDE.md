@@ -224,8 +224,8 @@ Never derive one from another. This has already been the source of one near-miss
   overlap) and released only for failed sends. The workflow logs counts only — the
   body lists PM emails and Actions logs on this repo are public.
 
-## PM-started close-outs (`/closeout`, migration 010)
-- `/closeout` is ONE permanent public URL (noindex). A PM signs in with any @bu.edu
+## PM-started close-outs (`/wrap-up`, migration 010; `/closeout` redirects)
+- `/wrap-up` is ONE permanent public URL (noindex). A PM signs in with any @bu.edu
   Google account — a session is identity only; admin authority is still `actor()`.
   A signed-in non-admin is redirected out of every `/admin` page (layout) and gets
   401/403 from `requireAdmin` (`isAdminActor` in `lib/authz.ts`).
