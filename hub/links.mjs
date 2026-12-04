@@ -32,6 +32,15 @@ export const ICONS = {
   discord: S('<path fill="currentColor" stroke="none" d="M19.3 5.3A16.9 16.9 0 0 0 15.1 4l-.2.4c1.5.37 2.9 1.1 3.5 1.6a13.5 13.5 0 0 0-12.8 0c.6-.5 2-1.23 3.5-1.6L8.9 4a16.9 16.9 0 0 0-4.2 1.3C2.3 8.9 1.7 12.4 2 15.9c1.8 1.33 3.6 2.14 5.3 2.67l.86-1.42a10 10 0 0 1-1.66-.8l.4-.3a12 12 0 0 0 10.2 0l.4.3c-.53.32-1.09.58-1.66.8l.86 1.42c1.7-.53 3.5-1.34 5.3-2.67.4-4.1-.68-7.6-2.7-10.6ZM8.7 13.9c-1 0-1.8-.92-1.8-2.05s.78-2.05 1.8-2.05 1.82.92 1.8 2.05c0 1.13-.8 2.05-1.8 2.05Zm6.6 0c-1 0-1.8-.92-1.8-2.05s.78-2.05 1.8-2.05 1.82.92 1.8 2.05c0 1.13-.78 2.05-1.8 2.05Z"/>'),
 };
 
+// The three live Spark! platforms: the hero tiles. Each gets its own small CSS
+// illustration in build.mjs (keyed by `art`), so the page shows what each one IS
+// rather than another icon in a box. A link here is left out of the index below.
+export const PLATFORMS = [
+  { name: "Atlas", what: "Project portfolio", desc: "Every product BU students have shipped with Spark!, with the partner, the team and the code.", href: "https://atlas.buspark.io", host: "atlas.buspark.io", art: "atlas" },
+  { name: "Data@Spark", what: "Data catalog", desc: "Datasets from Spark projects and public sources, organised by what they are about.", href: "https://data.buspark.io", host: "data.buspark.io", art: "data" },
+  { name: "Bounty Board", what: "Paid challenges", desc: "Get paid to build. Open bounties, including the HackBU × BU IS&T track.", href: "https://bounties.buspark.io", host: "bounties.buspark.io", art: "bounty" },
+];
+
 // TODO(links): hrefs are the handoff's realistic placeholders. Swap in real URLs.
 // "#" is deliberate and visible rather than a plausible-but-wrong guess.
 export const GROUPS = [
