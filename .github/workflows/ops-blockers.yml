@@ -9,12 +9,12 @@ name: ops blockers
 
 on:
   schedule:
-    # Once a day, 08:00/09:00 Boston. It was every 3 hours (~240 runs a month),
+    # Once a week, Monday 08:00/09:00 Boston. It was every 3 hours (~240 runs a month),
     # and every run is billed as at least a minute against the org's Actions
-    # quota (see automerge.yml). A blocker being noticed the same day is enough;
+    # quota (see automerge.yml). Run it by hand to re-check a fix sooner;
     # an ask is posted ONCE per blocker regardless, so the interval only sets
     # how quickly a fix gets noticed.
-    - cron: "0 13 * * *"
+    - cron: "0 13 * * 1"
   workflow_dispatch:
     inputs:
       test_message:
