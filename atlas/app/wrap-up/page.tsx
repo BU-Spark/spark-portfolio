@@ -13,6 +13,7 @@ import { isAdminActor } from "@/lib/authz";
 import { sessionEmail } from "@/lib/closeout-server";
 import { startTerm, START_LIMITS } from "@/lib/closeout-start";
 import { REPLY_TO } from "@/lib/email";
+import DiscardButton from "./DiscardButton";
 
 export const dynamic = "force-dynamic"; // per-session page
 
@@ -122,6 +123,7 @@ export default async function CloseoutStart({
                           {m.term ?? ""} · {expired ? "Expired — start again above" : STATUS[m.status] ?? m.status}
                           {m.newProject && m.status !== "approved" ? " · new project" : ""}
                         </span>
+                        {m.discardable && <DiscardButton token={m.token} title={m.title} />}
                       </li>
                     );
                   })}
