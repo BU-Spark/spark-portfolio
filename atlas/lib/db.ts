@@ -3081,6 +3081,23 @@ export async function saveCloseoutDraft(token: string, draft: unknown): Promise<
   return rows.length > 0;
 }
 
+/**
+ * The program lead edits a SUBMITTED close-out before signing it off. Pinned to the
+ * submission on screen (same rule as approveCloseout), so it never writes over a
+ * version the lead has not seen. Status and submitted_at are left alone.
+ */
+export async function editSubmittedCloseout(token: string, draft: unknown, submittedAt: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests SET draft = $2::jsonb
+      WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'
+        AND date_trunc('milliseconds', submitted_at) = $3::timestamptz
+      RETURNING token`,
+    [token, JSON.stringify(draft), submittedAt || null]
+  );
+  return rows.length > 0;
+}
+
 /** PM submits: draft + chosen lead stored, status → submitted, in one guarded write. */
 export async function submitCloseout(
   token: string,

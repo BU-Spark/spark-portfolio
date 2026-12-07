@@ -11,7 +11,7 @@
  * then this file is a local mirror and must be kept in step with atlas.
  */
 
-/** spine/vocabularies.md § topic taxonomy — eleven groupings, one per item. */
+/** spine/vocabularies.md § topic taxonomy — eleven groupings plus Other, one per item. */
 export const TOPICS = [
   'Housing & Urban Development',
   'Health, Medicine & Wellbeing',
@@ -24,6 +24,7 @@ export const TOPICS = [
   'Immigration, Community & Social Services',
   'Arts, Culture & Humanities',
   'Business, Economy & Work',
+  'Other',
 ] as const;
 
 export type Topic = (typeof TOPICS)[number];

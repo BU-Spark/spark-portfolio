@@ -1,6 +1,7 @@
 "use client";
-// Sign-off view for one PM close-out: old → new per field, contributors as
-// added / removed / changed rows, screenshots to keep, and Approve / Send back.
+// Sign-off view for one PM close-out: old → new per field (the lead can Edit them
+// in place), contributors as added / removed / changed rows, screenshots to keep,
+// and Approve / Send back.
 // Only the program lead the PM chose (or a super admin) gets the buttons; everyone
 // else sees it read-only with who it is waiting on. The server enforces the same.
 import { use, useCallback, useEffect, useState } from "react";
@@ -40,7 +41,19 @@ interface Detail {
   canApprove: boolean;
   diff: CloseoutDiff;
   problems: Problem[];
+  editable: Record<string, string | string[]>;
+  topicVocabulary: string[];
 }
+
+// The fields the lead can edit here (LEAD_EDITABLE in lib/closeout). Title/partner/
+// course only matter for a project not in Atlas yet.
+const EDIT_TEXT: [string, string, "line" | "area" | "url"][] = [
+  ["title", "Project name", "line"], ["partner", "Client or partner", "line"], ["course", "Course", "line"],
+  ["blurb", "Description", "area"], ["repoUrl", "Repository", "url"], ["prodUrl", "Live site / demo", "url"],
+  ["clientUrl", "Client website", "url"], ["clientDesc", "About the client (public)", "area"],
+  ["presentationUrl", "Final presentation", "url"], ["reportUrl", "Final report", "url"], ["pdUrl", "Project description (PD)", "url"],
+];
+const NEW_ONLY = new Set(["title", "partner", "course"]);
 
 const show = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v) || "—";
 const person = (c: CloseoutContributor) =>
@@ -59,6 +72,8 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
   const [busy, setBusy] = useState(false);
   // New-project requests: "" = approve as a new project, else the project id to attach to.
   const [attachTo, setAttachTo] = useState("");
+  // Inline edit by the signing lead: null = viewing.
+  const [edit, setEdit] = useState<Record<string, string | string[]> | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/closeout/${encodeURIComponent(token)}`);
@@ -92,6 +107,27 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
       if (path === "approve") notify("ok", d && !d.project && !attachTo ? "Signed off — the project was created (hidden)." : "Signed off — the project is updated.");
       else notify(j.emailed ? "ok" : "err", j.emailed ? `Sent back to ${j.to}.` : `Reopened, but not emailed (${j.reason}). Copy the link: ${j.url}`);
       router.push("/admin/approvals");
+    } catch (e) {
+      notify("err", e instanceof Error ? e.message : "Failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEdit = async () => {
+    if (!edit || !d) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/closeout/${encodeURIComponent(token)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: edit, submittedAt: d.request.submittedAt }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+      setEdit(null);
+      notify("ok", "Saved. Check the changes below, then approve.");
+      await load();
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Failed.");
     } finally {
@@ -207,7 +243,60 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           </div>
         )}
 
-        <h2 className="sec-title" style={{ marginTop: 22 }}>Project fields</h2>
+        <h2 className="sec-title" style={{ marginTop: 22, display: "flex", alignItems: "center", gap: 12 }}>
+          Project fields
+          {pending && d.canApprove && !edit && (
+            <button className="btn-sm" onClick={() => setEdit({ ...d.editable })}>Edit</button>
+          )}
+        </h2>
+        {edit ? (
+          <div className="card card-pad" style={{ display: "grid", gap: 14 }}>
+            <div className="meta">Your edits replace what the PM submitted. Team, client contacts and screenshots are not edited here.</div>
+            {EDIT_TEXT.filter(([k]) => isNew || !NEW_ONLY.has(k)).map(([k, lab, kind]) => (
+              <div key={k}>
+                <label className="lab" htmlFor={`ed-${k}`}>{lab}</label>
+                {kind === "area" ? (
+                  <textarea id={`ed-${k}`} className="fld" rows={k === "blurb" ? 8 : 4} value={String(edit[k] ?? "")} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+                ) : (
+                  <input id={`ed-${k}`} className="fld" type={kind === "url" ? "url" : "text"} value={String(edit[k] ?? "")} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+                )}
+              </div>
+            ))}
+            <div>
+              <label className="lab" htmlFor="ed-tech">Tech stack <span className="meta">· comma-separated</span></label>
+              <input
+                id="ed-tech"
+                className="fld"
+                value={Array.isArray(edit.tech) ? edit.tech.join(", ") : String(edit.tech ?? "")}
+                onChange={(e) => setEdit({ ...edit, tech: e.target.value.split(",").map((t) => t.trim()) })}
+              />
+            </div>
+            <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+              <legend className="lab">Topics</legend>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: 6, fontSize: 14 }}>
+                {d.topicVocabulary.map((t) => {
+                  const cur = Array.isArray(edit.topics) ? edit.topics : [];
+                  return (
+                    <label key={t} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                      <input
+                        type="checkbox"
+                        checked={cur.includes(t)}
+                        onChange={() => setEdit({ ...edit, topics: cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t] })}
+                      />
+                      {t}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button className="btn btn-dark" disabled={busy} onClick={saveEdit} style={{ padding: "10px 16px", fontSize: 14 }}>
+                {busy ? "Saving…" : "Save edits"}
+              </button>
+              <button className="btn btn-ghost" disabled={busy} onClick={() => setEdit(null)} style={{ padding: "10px 16px", fontSize: 14 }}>Cancel</button>
+            </div>
+          </div>
+        ) : (
         <div className="card card-pad">
           {diff.fields.length === 0 ? (
             <div className="meta">No changes to the project fields.</div>
@@ -227,6 +316,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
             ))
           )}
         </div>
+        )}
 
         <h2 className="sec-title" style={{ marginTop: 22 }}>Contributors ({r.term})</h2>
         <div className="card card-pad" style={{ fontSize: 14 }}>
@@ -282,10 +372,11 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
         {pending && d.canApprove && (
           <div className="card card-pad" style={{ marginTop: 22, display: "grid", gap: 14 }}>
             <div>
-              <button className="btn btn-dark" disabled={busy || blockers.length > 0} onClick={() => act("approve")} style={{ padding: "11px 18px", fontSize: 14 }}>
+              <button className="btn btn-dark" disabled={busy || blockers.length > 0 || !!edit} onClick={() => act("approve")} style={{ padding: "11px 18px", fontSize: 14 }}>
                 {busy ? "Working…" : isNew ? (attachTo ? "Approve & attach" : "Approve & create project") : "Approve & update project"}
               </button>
-              {blockers.length > 0 && <span className="meta" style={{ marginLeft: 12 }}>Blockers must be fixed — send it back.</span>}
+              {edit ? <span className="meta" style={{ marginLeft: 12 }}>Save or cancel your edits first.</span>
+                : blockers.length > 0 && <span className="meta" style={{ marginLeft: 12 }}>Fix the blockers with Edit, or send it back.</span>}
             </div>
             <div>
               <label className="lab" htmlFor="co-note">Send back with a note</label>

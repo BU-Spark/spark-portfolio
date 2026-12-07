@@ -75,8 +75,11 @@ Government, Politics & Public Policy        Environment & Sustainability
 Criminal Justice & Public Safety            Law & Civil Rights
 Education & Learning                        Media, Technology & Communication
 Immigration, Community & Social Services    Arts, Culture & Humanities
-Business, Economy & Work
+Business, Economy & Work                    Other
 ```
+
+**Other** (added 2026-12) is for the few projects no subject term fits. Keep it rare:
+if several Other projects share a subject, that subject is a missing term.
 
 Replaced an earlier 18-term set that had overlapping pairs an editor had to choose
 between arbitrarily (Housing vs Community Development, Public Safety vs Criminal

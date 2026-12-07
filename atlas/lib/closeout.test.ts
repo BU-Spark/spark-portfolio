@@ -196,7 +196,7 @@ describe("client + final-link fields", () => {
     for (const k of ["clientUrl", "presentationUrl", "reportUrl"] as const) {
       expect(fields(validateCloseout(draft({ [k]: "javascript:alert(1)" }), ctx))).toContain(k);
     }
-    expect(fields(validateCloseout(draft({ clientDesc: "x".repeat(501) }), ctx))).toContain("clientDesc");
+    expect(fields(validateCloseout(draft({ clientDesc: "x".repeat(8001) }), ctx))).toContain("clientDesc");
     expect(fields(validateCloseout(draft({ clientDesc: "Reach them at info@example.org." }), ctx))).toContain("clientDesc");
     // No client-consent question: nothing about the gallery is asked or required.
     expect(validateCloseout(draft({ clientFieldsV: 0 }), ctx).map((p) => p.field)).not.toContain("galleryOk");
