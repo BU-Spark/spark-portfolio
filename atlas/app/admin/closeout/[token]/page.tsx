@@ -11,6 +11,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import { useToast } from "@/components/admin/useToast";
 import { keyToUrl } from "@/lib/imageClient";
 import type { CloseoutContributor, CloseoutDiff, Problem } from "@/lib/closeout";
+import { wordDiff } from "@/lib/worddiff";
 
 const CAP = 4;
 const LABEL: Record<string, string> = {
@@ -54,6 +55,43 @@ const EDIT_TEXT: [string, string, "line" | "area" | "url"][] = [
   ["presentationUrl", "Final presentation", "url"], ["reportUrl", "Final report", "url"], ["pdUrl", "Project description (PD)", "url"],
 ];
 const NEW_ONLY = new Set(["title", "partner", "course"]);
+
+const ADD = { background: "var(--ok-bg, #e3f5ee)", color: "var(--ok-ink)", borderRadius: 3 } as const;
+const DEL = { background: "var(--danger-bg, #fbe7e6)", color: "var(--danger)", textDecoration: "line-through", borderRadius: 3 } as const;
+const PROSE = new Set(["blurb", "clientDesc"]);
+const TEXT = { color: "var(--ink)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+
+/** One field's change: tags as +/−, prose as an inline word diff, the rest old → new. */
+function FieldChange({ field, before, after }: { field: string; before: string | string[]; after: string | string[] }) {
+  const empty = Array.isArray(before) ? before.length === 0 : !before;
+  if (empty) return <div style={TEXT}>{show(after)}</div>;
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const b = [before].flat(), a = [after].flat();
+    const tag = (t: string, add: boolean) => (
+      <span key={`${add}${t}`} className="mono" style={{ ...(add ? ADD : DEL), padding: "2px 7px", fontSize: 12.5 }}>{add ? "+" : "−"} {t}</span>
+    );
+    return (
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+        {a.filter((t) => !b.includes(t)).map((t) => tag(t, true))}
+        {b.filter((t) => !a.includes(t)).map((t) => tag(t, false))}
+      </div>
+    );
+  }
+  const parts = PROSE.has(field) && after ? wordDiff(before, after) : null;
+  if (parts) {
+    return (
+      <div style={TEXT}>
+        {parts.map((p, i) => (p.op === "same" ? p.text : <span key={i} style={p.op === "add" ? ADD : DEL}>{p.text}</span>))}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div style={{ ...TEXT, color: "var(--sec)", textDecoration: "line-through" }}>{show(before)}</div>
+      <div style={TEXT}>→ {show(after)}</div>
+    </>
+  );
+}
 
 const show = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v) || "—";
 const person = (c: CloseoutContributor) =>
@@ -309,8 +347,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
                   {(f.field === "presentationUrl" || f.field === "reportUrl" || f.field === "pdUrl") && ` · ${r.term || "this semester"}`}
                 </div>
                 <div style={{ display: "grid", gap: 6, fontSize: 14, lineHeight: 1.5 }}>
-                  <div style={{ color: "var(--sec)", textDecoration: "line-through", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{show(f.before)}</div>
-                  <div style={{ color: "var(--ink)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>→ {show(f.after)}</div>
+                  <FieldChange field={f.field} before={f.before} after={f.after} />
                 </div>
               </div>
             ))
