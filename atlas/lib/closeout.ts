@@ -67,7 +67,8 @@ export interface Problem {
 }
 
 export const LIMITS = {
-  blurb: 2000,
+  // ponytail: no real cap on the two blurbs; 8000 only bounds storage, under CEIL_STR so it is reported, not cut.
+  blurb: 8000,
   techTags: 30,
   techTag: 60,
   topics: 20,
@@ -82,7 +83,7 @@ export const LIMITS = {
   course: 40,
   clientContacts: 10,
   role: 80,
-  clientDesc: 500,
+  clientDesc: 8000,
 } as const;
 
 // Hard ceilings applied while coercing, well above the validation caps, so the
@@ -118,6 +119,12 @@ export function emptyDraft(): CloseoutDraft {
 
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | "" =>
   typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : "";
+
+/** Fields the signing program lead may edit on the sign-off screen. */
+export const LEAD_EDITABLE = [
+  "title", "partner", "course", "blurb", "tech", "topics", "repoUrl", "prodUrl",
+  "clientUrl", "clientDesc", "presentationUrl", "reportUrl", "pdUrl",
+] as const satisfies readonly (keyof CloseoutDraft)[];
 
 /** Untrusted input → a well-formed draft. Unknown keys are dropped. */
 export function coerceDraft(raw: unknown): CloseoutDraft {

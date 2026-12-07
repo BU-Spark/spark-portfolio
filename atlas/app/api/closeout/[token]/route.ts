@@ -3,9 +3,9 @@
 // A PM-started request for a project not in Atlas yet (no project) also carries the
 // proposed project and up to 5 possible existing matches to attach it to instead.
 import { loadCloseout } from "@/lib/closeout-review";
-import { diffCloseout } from "@/lib/closeout";
+import { coerceDraft, diffCloseout, LEAD_EDITABLE } from "@/lib/closeout";
 import { possibleMatches } from "@/lib/closeout-start";
-import { getProjectsForList } from "@/lib/db";
+import { editSubmittedCloseout, getGallerySettings, getProjectsForList } from "@/lib/db";
 import { termsEqual } from "@/lib/semester";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -65,5 +65,35 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     canApprove: c.canApprove,
     diff,
     problems,
+    // For the lead's inline edit: the current values of the editable fields.
+    editable: Object.fromEntries(LEAD_EDITABLE.map((k) => [k, draft[k]])),
+    topicVocabulary: (await getGallerySettings()).topics ?? [],
   });
+}
+
+// The signing lead edits the submitted draft in place. Only LEAD_EDITABLE keys are
+// taken; the result is coerced like any PM save, and the checks rerun on reload
+// (approve re-checks too). Contributors, contacts and screenshots are not edited here.
+export async function PATCH(req: Request, { params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const c = await loadCloseout(token);
+  if ("res" in c) return c.res;
+  if (!c.canApprove) {
+    return Response.json({ error: `Only ${c.leadName ?? "the chosen program lead"} or a super admin can edit this.` }, { status: 403 });
+  }
+  if (c.request.status !== "submitted") {
+    return Response.json({ error: "This close-out is not waiting on sign-off." }, { status: 409 });
+  }
+  let body: { fields?: unknown; submittedAt?: unknown };
+  try {
+    body = (await req.json()) ?? {};
+  } catch {
+    return Response.json({ error: "Invalid body" }, { status: 400 });
+  }
+  const f = body.fields && typeof body.fields === "object" ? (body.fields as Record<string, unknown>) : {};
+  const patch = Object.fromEntries(LEAD_EDITABLE.filter((k) => k in f).map((k) => [k, f[k]]));
+  const next = coerceDraft({ ...c.draft, ...patch });
+  const ok = await editSubmittedCloseout(token, next, typeof body.submittedAt === "string" ? body.submittedAt : "");
+  if (!ok) return Response.json({ error: "The PM changed this close-out since you opened it — reload." }, { status: 409 });
+  return Response.json({ ok: true });
 }

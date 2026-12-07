@@ -82,6 +82,7 @@ export const SPARK_TOPICS = [
   "Law & Civil Rights",
   "Media, Technology & Communication",
   "Arts, Culture & Humanities",
+  "Other", // for the few projects no subject term fits; keep it rare
 ];
 
 // Baseline gallery config. The admin settings panel can override the

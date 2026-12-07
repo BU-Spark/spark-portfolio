@@ -12,10 +12,8 @@ import { keyToUrl } from "@/lib/imageClient";
 import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
 
 const CAP = 4; // screenshots per link (UPLOAD_REQ_CAP)
-const MAX_BLURB = 2000; // LIMITS.blurb — kept literal so the client bundle skips the checks
 const MAX_TEAM = 40; // LIMITS.contributors
 const MAX_CLIENTS = 10; // LIMITS.clientContacts
-const MAX_CLIENT_DESC = 500; // LIMITS.clientDesc
 
 const SEV = {
   blocker: { label: "Fix", color: "var(--danger)" },
@@ -456,9 +454,6 @@ export default function CloseoutClient({
         />
         <div className="hint" style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
           <span>Two to four sentences, third person. No emails or meeting logistics.</span>
-          <span className="mono" style={{ color: draft.blurb.length > MAX_BLURB ? "var(--danger)" : undefined }}>
-            {draft.blurb.length}/{MAX_BLURB}
-          </span>
         </div>
         <Issues list={at("blurb")} />
         <PdHint note="Copy the description paragraph under this heading.">{PD_ABOUT}</PdHint>
@@ -736,11 +731,6 @@ export default function CloseoutClient({
             onChange={(e) => set("clientDesc", e.target.value)}
             placeholder="What the organisation does and who it serves."
           />
-          <div className="hint" style={{ display: "flex", justifyContent: "flex-end" }}>
-            <span className="mono" style={{ color: draft.clientDesc.length > MAX_CLIENT_DESC ? "var(--danger)" : undefined }}>
-              {draft.clientDesc.length}/{MAX_CLIENT_DESC}
-            </span>
-          </div>
           <Issues list={at("clientDesc")} />
           <PdHint note="Start from the paragraph under this heading.">{PD_CLIENT}</PdHint>
         </div>
