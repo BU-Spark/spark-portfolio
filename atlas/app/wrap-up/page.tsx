@@ -57,6 +57,29 @@ export default async function CloseoutStart({
           it to your program lead for sign-off. Nothing changes on the project page until they approve it.
         </p>
 
+        <details className="card co-card wu-guide" style={{ marginTop: 18 }}>
+          <summary>How it works &amp; what to have ready <span className="hint">· about 15 minutes</span></summary>
+          <h3>Have these ready</h3>
+          <ul>
+            <li>Your <strong>PD link</strong>, with General access set to <strong>Anyone with the link</strong> (Viewer). The form checks this.</li>
+            <li>A <strong>2–4 sentence description</strong> of the project. The PD&rsquo;s &ldquo;Project Description&rdquo; section is a good start.</li>
+            <li>The <strong>tech stack</strong>, the <strong>repo link</strong> (and whether the code is public), and the <strong>live site</strong> if there is one.</li>
+            <li>Links to this semester&rsquo;s <strong>final presentation</strong> and <strong>final report</strong>.</li>
+            <li><strong>3–5 screenshots</strong>: the interface, data visualisations, analysis or Figma wireframes.</li>
+            <li>Your <strong>team</strong>: names, GitHub usernames and BU emails.</li>
+            <li>Your <strong>client contacts</strong>: name, email and role.</li>
+          </ul>
+          <h3>Steps</h3>
+          <ol>
+            <li>Sign in with your BU Google account, enter the project name and press Continue.</li>
+            <li>Fill in the form. Press <strong>Save draft</strong> to stop and come back later from &ldquo;Your close-outs&rdquo; on this page (the form stays open for 14 days).</li>
+            <li>Choose your program lead and press <strong>Submit for sign-off</strong>.</li>
+            <li>Your program lead signs it off, or sends it back with a note. If it comes back, fix what they asked and submit again.</li>
+            <li>Once signed off, the project page is updated. Your program lead decides when it goes on the public gallery.</li>
+          </ol>
+          <p className="hint">Continuing next semester? Wrap up again then. Each semester keeps its own presentation, report and team.</p>
+        </details>
+
         {!email ? (
           <div style={{ marginTop: 24 }}>
             <a
