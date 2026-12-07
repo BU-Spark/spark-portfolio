@@ -3042,6 +3042,8 @@ export interface MyCloseout {
   status: string;
   expiresAt: string;
   newProject: boolean;
+  /** This PM started it and never submitted it, so they may discard it. */
+  discardable: boolean;
 }
 
 /**
@@ -3050,9 +3052,10 @@ export interface MyCloseout {
  */
 export async function listMyCloseouts(email: string): Promise<MyCloseout[]> {
   await ensureUploadRequestsTable();
-  const rows = await query<{ token: string; title: string | null; term: string | null; status: string; expires_at: string; new_project: boolean }>(
+  const rows = await query<{ token: string; title: string | null; term: string | null; status: string; expires_at: string; new_project: boolean; discardable: boolean }>(
     `SELECT u.token, coalesce(p.title, u.proposed->>'title') AS title, u.term, u.status, u.expires_at,
-            (u.project_id IS NULL) AS new_project
+            (u.project_id IS NULL) AS new_project,
+            (u.status = 'open' AND u.submitted_at IS NULL AND u.started_by = $1) AS discardable
        FROM upload_requests u LEFT JOIN projects p ON p.id = u.project_id
       WHERE u.kind = 'closeout'
         AND (u.started_by = $1 OR lower(u.recipient) = $1 OR lower(u.last_emailed_to) = $1)
@@ -3066,7 +3069,39 @@ export async function listMyCloseouts(email: string): Promise<MyCloseout[]> {
     status: r.status,
     expiresAt: new Date(r.expires_at).toISOString(),
     newProject: r.new_project,
+    discardable: r.discardable,
   }));
+}
+
+/**
+ * A PM discards a wrap-up they started themselves and never submitted. Close-outs
+ * an admin sent, or ones a lead has seen (submitted at least once), are never
+ * deleted here. Pending screenshots go too, except any key a project already uses.
+ */
+export async function discardCloseout(token: string, email: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ images: string[] }>(
+    `DELETE FROM upload_requests
+      WHERE token = $1 AND kind = 'closeout' AND status = 'open'
+        AND submitted_at IS NULL AND started_by = $2
+      RETURNING images`,
+    [token, email]
+  );
+  if (!rows[0]) return false;
+  const keys = rows[0].images ?? [];
+  if (keys.length) {
+    const used = await query<{ k: string }>(
+      `SELECT DISTINCT k FROM projects, unnest(images) AS k WHERE k = ANY($1::text[])`,
+      [keys]
+    );
+    const keep = new Set(used.map((r) => r.k));
+    for (const k of keys) {
+      if (!keep.has(k)) {
+        try { await deleteObject(k); } catch { /* orphan tolerated, mirrors removeProject */ }
+      }
+    }
+  }
+  return true;
 }
 
 /** PM saves their draft. Only an open, unexpired close-out link may write. */
