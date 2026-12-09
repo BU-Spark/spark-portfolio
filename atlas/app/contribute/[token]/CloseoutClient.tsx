@@ -392,7 +392,7 @@ export default function CloseoutClient({
             {(
               [
                 ["title", "Project name (without the client)", "e.g. Christian Supremacy Tracker", true, 200],
-                ["partner", "Client or partner", "e.g. GOSPEL", true, 200],
+                ["partner", "Client or partner", "e.g. [GOSPEL]", true, 200],
                 ["course", "Course", "e.g. DS519", true, 40],
               ] as const
             ).map(([k, lab, ph, req, max]) => (
@@ -419,7 +419,7 @@ export default function CloseoutClient({
             {draft.title.trim() && draft.partner.trim() ? (
               <>This one will appear as <strong>{clientTitle(draft.title, draft.partner)}</strong>.</>
             ) : (
-              <>For example, GOSPEL: Christian Supremacy Tracker.</>
+              <>For example, [GOSPEL]: Christian Supremacy Tracker.</>
             )}
           </p>
         </Card>
