@@ -11,6 +11,10 @@ import { syncHolds } from "./pd-check";
 import { publishBlockers } from "./project";
 import type { ProjectContact, Run } from "./types";
 
+// Where a PM asks for a fix nobody can make from the form. Not "reply to the email":
+// a PM who started from /wrap-up never got one. Same inbox as email.ts's REPLY_TO.
+const CONTACT_EMAIL = "buspark@bu.edu";
+
 /** A client-side contact (admin-only data, kept on projects.contacts). */
 export interface CloseoutClientContact {
   name: string;
@@ -236,7 +240,7 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   const runs = ctx.newProject ? [{ term: ctx.newProject.term, course: d.course, discipline: "", students: [] }] : ctx.runs;
   for (const b of publishBlockers({ blurb: d.blurb, runs })) {
     if (b === "description") block("blurb", "Add a description of the project.");
-    else if (!ctx.newProject) block("project", `This project has no ${b} on record — reply to the email and BU Spark! will fix it.`);
+    else if (!ctx.newProject) block("project", `This project has no ${b} on record. Email ${CONTACT_EMAIL} with the project name and we'll fix it.`);
   }
 
   if (d.tech.length > LIMITS.techTags) block("tech", `At most ${LIMITS.techTags} technologies.`);
@@ -297,7 +301,7 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
 
   if (ctx.programLeads) {
     if (!ctx.programLeads.length) {
-      block("programLead", "No program leads are set up yet — reply to the email and BU Spark! will fix it.");
+      block("programLead", `No program leads are set up yet. Email ${CONTACT_EMAIL} with the project name and we'll fix it.`);
     } else if (!d.programLead) {
       block("programLead", "Pick your program lead.");
     } else if (!ctx.programLeads.some((l) => l.email.toLowerCase() === d.programLead)) {

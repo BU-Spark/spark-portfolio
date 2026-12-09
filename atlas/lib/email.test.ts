@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 const send = vi.fn();
 vi.mock("resend", () => ({ Resend: class { batch = { send }; } }));
 
-const { sendUploadInvites, recordSends } = await import("./email");
+const { sendUploadInvites, recordSends, sendWrapUpNotice } = await import("./email");
 const invite = (i: number) => ({ to: `pm${i}@bu.edu`, url: `https://x/${i}`, projectTitle: `P${i}`, expiresAt: "2026-12-01" });
 
 describe("sendUploadInvites", () => {
@@ -83,5 +83,39 @@ describe("close-out invites", () => {
     expect(msg.subject).toMatch(/^Reminder: close out/);
     expect(msg.html).toContain('href="https://x/2"');
     expect(msg.html).toContain("A &lt;Project&gt;");
+  });
+});
+
+describe("hand-off emails", () => {
+  beforeEach(() => { send.mockReset(); process.env.RESEND_API_KEY = "k"; });
+
+  it("screenshots sent back: own template, note escaped, and works without a note", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    await sendUploadInvites([{ ...invite(3), sentBack: true, note: "<i>blurry</i>" }, { ...invite(4), sentBack: true }]);
+    const [withNote, without] = send.mock.calls[0][0];
+    expect(withNote.subject).toMatch(/^Changes requested: screenshots for "P3"/);
+    expect(withNote.html).toContain("&lt;i&gt;blurry&lt;/i&gt;");
+    expect(without.html).not.toContain("blockquote");
+    expect(without.html).toContain('href="https://x/4"');
+  });
+
+  it("wrap-up submitted goes to the lead; approved tells the PM, hedged when the page is not visible", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    const base = { to: "a@bu.edu", url: "https://x/p", projectTitle: "A <B>", term: "Fall 2026" };
+    expect(await sendWrapUpNotice({ ...base, kind: "submitted" })).toEqual({ sent: true });
+    expect(await sendWrapUpNotice({ ...base, kind: "approved", visible: false })).toEqual({ sent: true });
+    await sendWrapUpNotice({ ...base, kind: "approved", visible: true });
+    const [lead, hidden, shown] = send.mock.calls.map((c) => c[0][0]);
+    expect(lead.subject).toMatch(/^Wrap-up waiting for your sign-off/);
+    expect(lead.html).toContain("A &lt;B&gt;");
+    expect(hidden.subject).toMatch(/was approved/);
+    expect(hidden.html).toContain("The page opens once");
+    expect(shown.html).not.toContain("The page opens once");
+  });
+
+  it("wrap-up notices send nothing without a key", async () => {
+    delete process.env.RESEND_API_KEY;
+    expect(await sendWrapUpNotice({ kind: "approved", to: "a@bu.edu", url: "u", projectTitle: "P" })).toEqual({ sent: false });
+    expect(send).not.toHaveBeenCalled();
   });
 });

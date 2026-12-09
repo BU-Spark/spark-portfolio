@@ -9,7 +9,8 @@
 //       → that project's close-out for the term (reused exactly as "Send links" does)
 //   - anything else → a close-out with NO project; the program lead creates the
 //       project on approval, or attaches it to an existing one
-// Repeat starts for the same account + project + term reuse the live request.
+// Repeat starts for the same account + project + term reuse the live request, and
+// an expired open one this account started is revived for 14 days so its draft is kept.
 import {
   getProjectsForList,
   getAliasMap,
@@ -19,6 +20,8 @@ import {
   listOpenSelfStarted,
   createSelfStartedCloseout,
   countRecentSelfStarts,
+  listExpiredSelfStarted,
+  reviveSelfStarted,
 } from "@/lib/db";
 import { actor } from "@/lib/actor";
 import { isAdminActor } from "@/lib/authz";
@@ -88,10 +91,13 @@ export async function POST(req: Request) {
 
   if (decision.kind === "project") {
     // Reuse exactly as "Send links" does: a submitted or signed-off close-out is
-    // the one (its page says so); an open one is reused until it expires.
-    const reuse =
-      latest && (latest.status !== "open" || new Date(latest.expiresAt).getTime() > Date.now()) ? latest : null;
-    if (reuse) return back(req, `/contribute/${reuse.token}`);
+    // the one (its page says so), and so is a live open one. An expired open one
+    // this PM started is revived, so its saved draft is kept. One someone else
+    // started, or a lead emailed, is not extended: this PM gets a fresh one, as before.
+    if (latest) {
+      const expired = latest.status === "open" && new Date(latest.expiresAt).getTime() <= Date.now();
+      if (!expired || (await reviveSelfStarted(latest.token, email))) return back(req, `/contribute/${latest.token}`);
+    }
     if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
     const token = await createSelfStartedCloseout({ projectId: decision.project.id, org, term, startedBy: email, proposed: null });
     return back(req, `/contribute/${token}`);
@@ -99,6 +105,8 @@ export async function POST(req: Request) {
 
   const mine = (await listOpenSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
   if (mine) return back(req, `/contribute/${mine.token}`);
+  const expired = (await listExpiredSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
+  if (expired && (await reviveSelfStarted(expired.token, email))) return back(req, `/contribute/${expired.token}`);
   if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
   const token = await createSelfStartedCloseout({
     projectId: null,
