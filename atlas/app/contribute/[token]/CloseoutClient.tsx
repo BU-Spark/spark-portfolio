@@ -9,6 +9,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
 import ImageSlot from "@/components/ImageSlot";
 import { keyToUrl } from "@/lib/imageClient";
+import { clientTitle } from "@/lib/project-title";
 import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
 
 const CAP = 4; // screenshots per link (UPLOAD_REQ_CAP)
@@ -390,8 +391,8 @@ export default function CloseoutClient({
           <div className="co-grid2">
             {(
               [
-                ["title", "Project name", "e.g. Food Pantry Finder", true, 200],
-                ["partner", "Client or partner", "e.g. City of Boston", true, 200],
+                ["title", "Project name (without the client)", "e.g. Christian Supremacy Tracker", true, 200],
+                ["partner", "Client or partner", "e.g. GOSPEL", true, 200],
                 ["course", "Course", "e.g. DS519", true, 40],
               ] as const
             ).map(([k, lab, ph, req, max]) => (
@@ -413,6 +414,14 @@ export default function CloseoutClient({
               </div>
             ))}
           </div>
+          <p className="hint" style={{ marginTop: 10 }}>
+            Atlas names new projects <strong>Client: Project</strong>.{" "}
+            {draft.title.trim() && draft.partner.trim() ? (
+              <>This one will appear as <strong>{clientTitle(draft.title, draft.partner)}</strong>.</>
+            ) : (
+              <>For example, GOSPEL: Christian Supremacy Tracker.</>
+            )}
+          </p>
         </Card>
       )}
 

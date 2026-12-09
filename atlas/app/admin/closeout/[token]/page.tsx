@@ -49,7 +49,7 @@ interface Detail {
 // The fields the lead can edit here (LEAD_EDITABLE in lib/closeout). Title/partner/
 // course only matter for a project not in Atlas yet.
 const EDIT_TEXT: [string, string, "line" | "area" | "url"][] = [
-  ["title", "Project name", "line"], ["partner", "Client or partner", "line"], ["course", "Course", "line"],
+  ["title", "Project name (without the client; it is added as Client: Project)", "line"], ["partner", "Client or partner", "line"], ["course", "Course", "line"],
   ["blurb", "Description", "area"], ["repoUrl", "Repository", "url"], ["prodUrl", "Live site / demo", "url"],
   ["clientUrl", "Client website", "url"], ["clientDesc", "About the client (public)", "area"],
   ["presentationUrl", "Final presentation", "url"], ["reportUrl", "Final report", "url"], ["pdUrl", "Project description (PD)", "url"],
@@ -230,7 +230,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
               Not in Atlas yet — nothing is created until you approve
             </div>
             <div style={{ display: "grid", gap: 4, fontSize: 14, marginTop: 8 }}>
-              <div><strong>Name:</strong> {d.proposed.title || "—"}</div>
+              <div><strong>Name:</strong> {d.proposed.title || "—"} <span className="meta">· created as Client: Project</span></div>
               <div><strong>Client / partner:</strong> {d.proposed.partner || "—"}</div>
               <div><strong>Course:</strong> {d.proposed.course || "—"}</div>
               <div style={{ overflowWrap: "anywhere" }}>
