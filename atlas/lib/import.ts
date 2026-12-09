@@ -253,8 +253,10 @@ export async function runImport(
     if (drive && !match.driveUrl) patch.driveUrl = drive;
 
     // Client from the Organization cell, else from the "Client:" name prefix.
+    // Fill-not-clobber: that cell often holds the point of contact, so a client an
+    // admin corrected to the organisation must not be overwritten on the next sync.
     const client = cleanClientName(r.client || "") || splitClientProject(name).client;
-    if (client) patch.partner = client;
+    if (client && !(match.partner ?? "").trim()) patch.partner = client;
 
     // Only fill the repo link if we don't already have one (don't clobber).
     const repo = (r.github || "").trim();
