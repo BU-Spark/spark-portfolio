@@ -5,6 +5,7 @@
 import { loadCloseout } from "@/lib/closeout-review";
 import { coerceDraft, diffCloseout, LEAD_EDITABLE } from "@/lib/closeout";
 import { possibleMatches } from "@/lib/closeout-start";
+import { clientTitle, cleanPartner } from "@/lib/project-title";
 import { editSubmittedCloseout, getGallerySettings, getProjectsForList } from "@/lib/db";
 import { termsEqual } from "@/lib/semester";
 
@@ -59,7 +60,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     project: project ? { id: project.id, title: project.title, images: (project.images ?? []).filter(Boolean) } : null,
     proposed: project
       ? null
-      : { title: draft.title, partner: draft.partner, course: draft.course, pdUrl: draft.pdUrl },
+      : { title: clientTitle(draft.title, draft.partner), partner: cleanPartner(draft.partner), course: draft.course, pdUrl: draft.pdUrl },
     matches,
     leadName: c.leadName,
     canApprove: c.canApprove,
