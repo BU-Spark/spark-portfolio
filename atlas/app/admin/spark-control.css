@@ -97,6 +97,12 @@
   border:1px solid var(--field); background:var(--panel); color:var(--ink-2); transition:all .15s; white-space:nowrap;}
 .spark-control .btn-sm:hover{border-color:var(--ink-4);}
 .spark-control .btn-sm.teal{background:var(--teal); color:#042a25; border-color:transparent;}
+/* .btn-sm above resets background/colour at the same specificity as .btn-dark/.btn-teal and
+   beats globals' .modal__danger, so a small primary or danger button rendered white. */
+.spark-control .btn-sm.btn-dark{background:var(--ink); color:#fff; border-color:var(--ink);}
+.spark-control .btn-sm.btn-teal{background:linear-gradient(140deg,var(--teal),var(--teal-deep)); color:#042a25; border-color:transparent;}
+.spark-control .btn-sm.modal__danger{background:var(--danger); color:#fff; border-color:var(--danger);}
+.spark-control .btn-sm.modal__danger:hover{background:color-mix(in oklab, var(--danger) 88%, #000);}
 .spark-control .tlink{font-family:var(--mono); font-size:12px; font-weight:600; color:var(--teal-deep); cursor:pointer; background:none; border:none; padding:0; display:inline-flex; align-items:center; gap:5px;}
 .spark-control .tlink:hover{color:var(--teal);}
 

@@ -36,6 +36,13 @@ describe("coerceSuggestion", () => {
     expect(coerceSuggestion({ repoUrl: "javascript:alert(1)" })).toBeNull();
     expect(coerceSuggestion({ prodUrl: "data:text/html,<script>" })).toBeNull();
     expect(coerceSuggestion({ repoUrl: "ftp://x/y" })).toBeNull();
+    expect(coerceSuggestion({ repoUrl: "mailto:a@b.co" })).toBeNull();
+  });
+
+  it("adds https:// to a bare address instead of dropping it", () => {
+    expect(coerceSuggestion({ repoUrl: "github.com/x/y", prodUrl: "www.app.org:8080/a" }))
+      .toEqual({ repoUrl: "https://github.com/x/y", prodUrl: "https://www.app.org:8080/a" });
+    expect(coerceSuggestion({ repoUrl: "not a url" })).toBeNull();
   });
 
   it("restricts topics to the supplied vocabulary", () => {

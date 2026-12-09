@@ -70,12 +70,32 @@ const str = (v: unknown, max: number): string | undefined => {
   return s ? s.slice(0, max) : undefined;
 };
 
-// http(s) only. A `javascript:` or `data:` url stored here would be rendered as a
-// link on the project page the moment an admin accepted it.
+/**
+ * A typed web address as an http(s) URL, or undefined when it isn't one. A bare
+ * "github.com/x/y" gets https:// (people rarely type the scheme); any other scheme
+ * is refused, because a `javascript:` or `data:` url stored here would be rendered
+ * as a link on the project page the moment an admin accepted it. Shared by the
+ * form (to say so inline) and the API, so the two can't disagree.
+ */
+export function toHttpUrl(raw: string): string | undefined {
+  const s = raw.trim();
+  if (!s) return undefined;
+  const hasHttp = /^https?:\/\//i.test(s);
+  // "host:8080/x" is a port, not a scheme; "javascript:…" / "mailto:…" are schemes.
+  if (!hasHttp && /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(s)) return undefined;
+  const full = hasHttp ? s : `https://${s}`;
+  try {
+    const u = new URL(full);
+    // ponytail: a dot in the host rules out "https://asdf"; intranet hosts aren't project links.
+    return (u.protocol === "http:" || u.protocol === "https:") && u.hostname.includes(".") ? full : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const url = (v: unknown): string | undefined => {
   const s = str(v, MAX_URL);
-  if (!s || !/^https?:\/\//i.test(s)) return undefined;
-  return s;
+  return s ? toHttpUrl(s) : undefined;
 };
 
 const tags = (v: unknown, allowed?: readonly string[]): string[] | undefined => {

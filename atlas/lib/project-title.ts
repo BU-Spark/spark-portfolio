@@ -41,3 +41,20 @@ export function clientTitle(title: string, partner: string): string {
   if (rest !== t && rest.split(/\s+/).length < 2) rest = t;
   return `${c}: ${rest}`;
 }
+
+/**
+ * The project a typed "merge into…" value names: an exact id, a datalist pick
+ * ("Title (id)"), or a title that matches exactly one project, ignoring case.
+ * Null otherwise, so the caller keeps Merge disabled instead of sending free text
+ * the server can only 404 on.
+ */
+export function resolveProjectPick<T extends { id: string; title: string }>(input: string, projects: T[]): T | null {
+  const s = input.trim();
+  if (!s) return null;
+  const tail = s.match(/\(([^()]+)\)$/)?.[1];
+  const byId = projects.find((p) => p.id === s) ?? (tail ? projects.find((p) => p.id === tail) : undefined);
+  if (byId) return byId;
+  const k = s.toLowerCase();
+  const hits = projects.filter((p) => p.title.trim().toLowerCase() === k);
+  return hits.length === 1 ? hits[0] : null;
+}

@@ -16,6 +16,7 @@ import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import { useRouter } from "next/navigation";
 import type { InboxRow } from "@/lib/db";
 import type { Project } from "@/lib/types";
+import { resolveProjectPick } from "@/lib/project-title";
 import PageHeader from "@/components/admin/PageHeader";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
 import ConfirmModal from "@/components/admin/ConfirmModal";
@@ -570,6 +571,8 @@ export default function ImportInboxPage() {
               const blurbExpanded = expandedBlurbs.has(r.id);
               const longBlurb = !!r.blurb && r.blurb.length > BLURB_CLIP;
               const hot = r.seenCount >= 3;
+              const typed = target[r.id] ?? "";
+              const pick = resolveProjectPick(typed, projects);
               return (
                 <div
                   key={r.id}
@@ -749,14 +752,15 @@ export default function ImportInboxPage() {
 
                       <span style={{ fontSize: 12, color: "var(--ink-4)" }}>or</span>
 
-                      {/* Typeahead combobox: type a title, the datalist filters. The
-                          underlying value persists as the project id once a full
-                          "Title (id)" option is matched. */}
+                      {/* Typeahead combobox: type a title, the datalist filters.
+                          Merge only enables once the text names exactly one project
+                          (resolveProjectPick), and that project's id is what's sent. */}
                       <input
                         list={`projlist-${r.id}`}
                         className="fld"
+                        aria-label="Merge into existing project"
                         placeholder="merge into existing…"
-                        value={target[r.id] ?? ""}
+                        value={typed}
                         onChange={(e) =>
                           setTarget((m) => ({ ...m, [r.id]: e.target.value }))
                         }
@@ -770,23 +774,29 @@ export default function ImportInboxPage() {
                       />
                       <datalist id={`projlist-${r.id}`}>
                         {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.title} ({p.id})
-                          </option>
+                          <option key={p.id} value={`${p.title} (${p.id})`} />
                         ))}
                       </datalist>
 
                       <button
                         className="btn-sm"
-                        onClick={() => act(r.id, "merge", target[r.id])}
-                        disabled={anyBusy || !target[r.id]}
+                        onClick={() => pick && act(r.id, "merge", pick.id)}
+                        disabled={anyBusy || !pick}
                         style={{
-                          cursor: anyBusy || !target[r.id] ? "not-allowed" : "pointer",
-                          opacity: !target[r.id] ? 0.55 : 1,
+                          cursor: anyBusy || !pick ? "not-allowed" : "pointer",
+                          opacity: !pick ? 0.55 : 1,
                         }}
                       >
                         Merge
                       </button>
+                      {typed.trim() && (
+                        <span
+                          aria-live="polite"
+                          style={{ fontSize: 12, color: pick ? "var(--teal-deep)" : "var(--rose)" }}
+                        >
+                          {pick ? `→ ${pick.title}` : "No single project matches; pick one from the list"}
+                        </span>
+                      )}
 
                       <button
                         onClick={() => act(r.id, "dismiss")}

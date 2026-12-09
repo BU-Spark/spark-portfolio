@@ -401,6 +401,7 @@ function SettingsForm({
                     placeholder={s.metric === "students" ? "student experiences" : "projects since 2019"}
                   />
                   <Switch
+                    ariaLabel={`Show "${s.text || s.metric}" on the gallery`}
                     checked={s.show}
                     onChange={(checked) =>
                       setSettings({
@@ -645,9 +646,11 @@ function GroupDivider({ label }: { label: string }) {
 function Switch({
   checked,
   onChange,
+  ariaLabel,
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
+  ariaLabel?: string;
 }) {
   return (
     <span
@@ -663,7 +666,10 @@ function Switch({
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        style={{ opacity: 0, width: 0, height: 0, position: "absolute" }}
+        aria-label={ariaLabel}
+        // The input IS the hit target: a 0x0 input only toggled when a wrapping
+        // <label> forwarded the click, so a bare Switch (hero stats) did nothing.
+        style={{ opacity: 0, position: "absolute", inset: 0, width: "100%", height: "100%", margin: 0, zIndex: 1, cursor: "pointer" }}
       />
       <span
         style={{

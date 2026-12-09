@@ -23,8 +23,12 @@ export default function NotFound() {
         Page not found
       </div>
       <p style={{ fontSize: 15, color: "#6a6f74", maxWidth: 420, lineHeight: 1.55, margin: 0 }}>
-        That project or page doesn&rsquo;t exist. It may have been moved or unpublished.
+        We couldn&rsquo;t find that project or page. It may have been moved or unpublished,
+        or it may be visible to BU accounts only.
       </p>
+      <Link href="/login" style={{ fontSize: 14, color: "#0b7a6c", fontWeight: 600 }}>
+        BU account? Sign in
+      </Link>
       <Link
         href="/"
         style={{
