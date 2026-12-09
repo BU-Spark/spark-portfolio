@@ -14,6 +14,7 @@ import { REPLY_TO } from "@/lib/email";
 import { coerceDraft, validateCloseout, type CloseoutDraft } from "@/lib/closeout";
 import { termsEqual } from "@/lib/semester";
 import { normalizeName } from "@/lib/gdocs";
+import Link from "next/link";
 import UploadClient from "./UploadClient";
 import CloseoutClient from "./CloseoutClient";
 
@@ -72,7 +73,12 @@ function Shell({ children, label = "project screenshots" }: { children: React.Re
   );
 }
 
-function Notice({ title, body }: { title: string; body: string }) {
+const WRAPUP = "semester wrap-up";
+const StartAgain = () => (
+  <Link href="/wrap-up" style={{ color: "#0fa392" }}>/wrap-up</Link>
+);
+
+function Notice({ title, body }: { title: string; body: React.ReactNode }) {
   return (
     <>
       <h1
@@ -107,7 +113,12 @@ export default async function ContributePage({
       <Shell>
         <Notice
           title="Link not found"
-          body="This upload link is invalid. Ask your BU Spark! contact to send a new one."
+          body={
+            <>
+              This link is invalid or was discarded. For a semester wrap-up, start again at <StartAgain />. For
+              screenshots, ask your BU Spark! contact to send a new link.
+            </>
+          }
         />
       </Shell>
     );
@@ -118,7 +129,7 @@ export default async function ContributePage({
 
   if (reqRow.status === "approved" && reqRow.kind === "closeout") {
     return (
-      <Shell label="semester close-out">
+      <Shell label={WRAPUP}>
         <Notice
           title="Signed off — thank you!"
           body="Your program lead approved this close-out and the project page has been updated. There's nothing more to do here."
@@ -132,6 +143,16 @@ export default async function ContributePage({
         <Notice
           title="All set — thank you!"
           body="These screenshots have already been reviewed and published. There's nothing more to do here."
+        />
+      </Shell>
+    );
+  }
+  if (expired && reqRow.kind === "closeout") {
+    return (
+      <Shell label={WRAPUP}>
+        <Notice
+          title="This wrap-up link has expired"
+          body={<>This wrap-up link expired. Start it again at <StartAgain />.</>}
         />
       </Shell>
     );
@@ -161,7 +182,7 @@ export default async function ContributePage({
       requirePd: true,
     });
     return (
-      <Shell label="semester close-out">
+      <Shell label={WRAPUP}>
         <CloseoutClient
           token={token}
           projectTitle={draft.title || "New project"}
@@ -183,11 +204,18 @@ export default async function ContributePage({
 
   const project = reqRow.projectId ? await getProjectAdmin(reqRow.projectId) : null;
   if (!project) {
+    const wrapUp = reqRow.kind === "closeout";
     return (
-      <Shell>
+      <Shell label={wrapUp ? WRAPUP : undefined}>
         <Notice
           title="Project unavailable"
-          body="The project for this link no longer exists. Please contact BU Spark!."
+          body={
+            wrapUp ? (
+              <>The project for this link no longer exists. Start a new wrap-up at <StartAgain />.</>
+            ) : (
+              "The project for this link no longer exists. Please contact BU Spark!"
+            )
+          }
         />
       </Shell>
     );
@@ -247,7 +275,7 @@ export default async function ContributePage({
       requirePd: true,
     });
     return (
-      <Shell label="semester close-out">
+      <Shell label={WRAPUP}>
         <CloseoutClient
           token={token}
           projectTitle={project.title}
