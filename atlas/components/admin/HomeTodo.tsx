@@ -7,22 +7,13 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { GAP_FIELDS } from "@/lib/project";
+import { approvalLink } from "@/lib/approval-links";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
 
 interface Approval { kind: string; ref: string; title: string; detail: string; org: string; waitingSince: string }
 interface InboxItem { id: string; rawName: string; term?: string | null; lastSeen: string }
 
 const PER_GROUP = 5;
-// Labels match /admin/approvals; anything else falls back to the raw kind.
-const KIND_LABEL: Record<string, string> = {
-  screenshots: "Screenshots to review",
-  closeout: "Semester close-outs to sign off",
-  publish: "Ready to publish",
-  nudge: "Waiting on a PM",
-  draft: "Drafts not yet published",
-  suggestion: "Community suggestions",
-};
-const label = (k: string) => KIND_LABEL[k] ?? k.charAt(0).toUpperCase() + k.slice(1).replace(/[-_]/g, " ");
 
 function age(iso: string): number {
   const t = new Date(iso).getTime();
@@ -46,9 +37,9 @@ function Group({ title, count, href, children }: { title: string; count: number;
 
 function Row({ title, meta, badge, href, cta }: { title: string; meta: string; badge?: React.ReactNode; href: string; cta: string }) {
   return (
-    <div className="lrow" style={{ cursor: "default" }}>
+    <div className="lrow">
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div className="ttl">{title}</div>
+        <div className="ttl"><Link href={href} className="stretch">{title}</Link></div>
         <div className="meta">{meta}</div>
       </div>
       {badge}
@@ -115,17 +106,18 @@ export default function HomeTodo() {
           {total === 0 && !failed && <div className="empty">Nothing waiting</div>}
 
           {groups.map(([kind, list]) => (
-            <Group key={kind} title={label(kind)} count={list.length} href="/admin/approvals">
+            <Group key={kind} title={approvalLink(kind, "").label} count={list.length} href="/admin/approvals">
               {list.slice(0, PER_GROUP).map((it) => {
                 const d = age(it.waitingSince);
+                const link = approvalLink(it.kind, it.ref);
                 return (
                   <Row
                     key={`${it.kind}:${it.ref}:${it.waitingSince}`}
                     title={it.title}
                     meta={[actor?.isSuper ? orgLabel(it.org) : null, it.detail].filter(Boolean).join(" · ")}
                     badge={<span className={`badge ${d >= 14 ? "b-amber" : "b-draft"}`}>{ageText(d)}</span>}
-                    href="/admin/approvals"
-                    cta="Act"
+                    href={link.href}
+                    cta={link.cta}
                   />
                 );
               })}

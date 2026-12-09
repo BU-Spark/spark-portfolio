@@ -16,6 +16,7 @@ import PageHeader from "@/components/admin/PageHeader";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
 import type { ApprovalKind } from "@/lib/db";
 import { GAP_FIELDS } from "@/lib/project";
+import { APPROVAL_KINDS } from "@/lib/approval-links";
 
 interface ApprovalItem {
   kind: ApprovalKind;
@@ -26,51 +27,8 @@ interface ApprovalItem {
   waitingSince: string;
 }
 
-// Presentation per source. `href` is where the work actually gets done.
-const KINDS: Record<
-  ApprovalKind,
-  { label: string; href: (ref: string) => string; cta: string }
-> = {
-  screenshots: {
-    label: "Screenshots to review",
-    href: () => "/admin/uploads",
-    cta: "Review",
-  },
-  closeout: {
-    label: "Semester close-outs to sign off",
-    // ref is the token; the detail page shows old → new and who may sign off.
-    href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`,
-    cta: "Review",
-  },
-  publish: {
-    label: "Ready to publish",
-    // ref is the project id. The row's own Publish / Not now buttons do the work;
-    // this link is for looking first.
-    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
-    cta: "Open",
-  },
-  nudge: {
-    label: "Waiting on a PM",
-    // ref is the project id. Not the bulk tab: it lists only image-less projects.
-    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
-    cta: "Chase",
-  },
-  inbox: {
-    label: "Tracker rows to triage",
-    href: () => "/admin/inbox",
-    cta: "Triage",
-  },
-  draft: {
-    label: "Drafts not yet published",
-    href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`,
-    cta: "Open",
-  },
-  suggestion: {
-    label: "Community suggestions",
-    href: () => "/admin/suggestions",
-    cta: "Review",
-  },
-};
+// Presentation per source lives in lib/approval-links (shared with the home To do card).
+const KINDS = APPROVAL_KINDS;
 
 // Whole days waited. Floor, not round: "1 day" should not appear after 13 hours.
 function daysSince(iso: string): number {
@@ -260,10 +218,10 @@ export default function ApprovalsPage() {
             const ready = it.kind === "draft" && it.detail.startsWith("Ready");
             return (
               // waitingSince too: two emailed links on one project share a nudge ref.
-              <div key={`${it.kind}:${it.ref}:${it.waitingSince}`} className="lrow" style={{ cursor: "default" }}>
+              <div key={`${it.kind}:${it.ref}:${it.waitingSince}`} className="lrow">
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div className="ttl">
-                    {it.title}
+                    <Link href={k.href(it.ref)} className="stretch">{it.title}</Link>
                     {/* Team chip only for supers — for everyone else every row is
                         their own team, so the chip would be noise on every line. */}
                     {actor?.isSuper && <span className="chip">{orgLabel(it.org)}</span>}
