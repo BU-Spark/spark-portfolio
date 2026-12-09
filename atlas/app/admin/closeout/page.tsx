@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import PageHeader from "@/components/admin/PageHeader";
 import CopyButton from "@/components/admin/CopyButton";
+import ConfirmModal from "@/components/admin/ConfirmModal";
 import { useToast } from "@/components/admin/useToast";
 import { currentTerm } from "@/lib/semester";
 
@@ -44,6 +45,9 @@ const BADGE: Record<Status, string> = {
 };
 // Rows that can (re)receive a link. Submitted/approved are past that point.
 const sendable = (r: Row) => r.status !== "submitted" && r.status !== "approved";
+// Select all only picks PMs who have no working link yet, so it never re-emails
+// someone who already has one. Sent / sent back rows can still be ticked by hand.
+const unsent = (r: Row) => r.status === "not sent" || r.status === "expired";
 
 export default function CloseoutPage() {
   const { toastEl, notify } = useToast();
@@ -58,6 +62,8 @@ export default function CloseoutPage() {
   const [results, setResults] = useState<Result[] | null>(null);
   const [selfStarted, setSelfStarted] = useState<SelfStarted[]>([]);
   const [startUrl, setStartUrl] = useState("");
+  // Bulk email is confirmed before it goes out.
+  const [confirmSend, setConfirmSend] = useState(false);
 
   useEffect(() => {
     fetch("/api/admin/terms")
@@ -93,7 +99,9 @@ export default function CloseoutPage() {
     return c;
   }, [rows]);
   const noEmail = rows.filter((r) => !r.pmEmail && sendable(r));
-  const sendableIds = rows.filter(sendable).map((r) => r.id);
+  const unsentIds = rows.filter(unsent).map((r) => r.id);
+  // Picked rows whose PM already has a link, named in the confirm.
+  const resends = rows.filter((r) => picked.has(r.id) && !unsent(r)).length;
 
   const send = async (ids: string[]) => {
     if (!ids.length) return;
@@ -128,6 +136,26 @@ export default function CloseoutPage() {
   return (
     <>
       {toastEl}
+      <ConfirmModal
+        open={confirmSend}
+        title={emailOk ? `Email ${picked.size} PMs?` : `Create ${picked.size} links?`}
+        body={
+          <>
+            {emailOk
+              ? "Each PM with an email on file gets an email with their private link."
+              : "Email isn’t configured, so nobody is emailed: the links are created for you to copy."}
+            {resends > 0 && (
+              <> <strong>{resends} of them already {resends === 1 ? "has" : "have"} a link</strong>{emailOk ? " and will get it again" : ""}.</>
+            )}
+          </>
+        }
+        confirmLabel={emailOk ? `Send ${picked.size} emails` : `Create ${picked.size} links`}
+        onConfirm={() => {
+          setConfirmSend(false);
+          void send([...picked]);
+        }}
+        onCancel={() => setConfirmSend(false)}
+      />
       <PageHeader eyebrow="Pipeline" title="Semester close-out" />
       <div className="content" style={{ maxWidth: 960 }}>
         <p className="subcopy" style={{ marginTop: 0, marginBottom: 20 }}>
@@ -167,7 +195,7 @@ export default function CloseoutPage() {
             className="btn btn-dark"
             style={{ padding: "11px 18px", fontSize: 14 }}
             disabled={busy || !picked.size}
-            onClick={() => send([...picked])}
+            onClick={() => (picked.size > 1 ? setConfirmSend(true) : send([...picked]))}
           >
             {busy ? "Sending…" : `Send links${picked.size ? ` (${picked.size})` : ""}`}
           </button>
@@ -235,11 +263,12 @@ export default function CloseoutPage() {
               <div className="lrow" style={{ cursor: "default" }}>
                 <input
                   type="checkbox"
-                  aria-label="Select all that can be sent"
-                  checked={sendableIds.length > 0 && sendableIds.every((id) => picked.has(id))}
-                  onChange={(e) => setPicked(new Set(e.target.checked ? sendableIds : []))}
+                  aria-label="Select all not yet sent"
+                  disabled={unsentIds.length === 0}
+                  checked={unsentIds.length > 0 && unsentIds.every((id) => picked.has(id))}
+                  onChange={(e) => setPicked(new Set(e.target.checked ? unsentIds : []))}
                 />
-                <div className="meta" style={{ flex: 1 }}>Select all that can be sent ({sendableIds.length})</div>
+                <div className="meta" style={{ flex: 1 }}>Select all not yet sent ({unsentIds.length})</div>
               </div>
               {rows.map((r) => (
                 <div key={r.id} className="lrow" style={{ cursor: "default" }}>
