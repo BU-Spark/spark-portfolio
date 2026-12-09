@@ -13,6 +13,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import PageHeader from "@/components/admin/PageHeader";
+import ConfirmModal from "@/components/admin/ConfirmModal";
+import { useToast } from "@/components/admin/useToast";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
 import type { ApprovalKind } from "@/lib/db";
 import { GAP_FIELDS } from "@/lib/project";
@@ -51,6 +53,9 @@ export default function ApprovalsPage() {
   const [kindFilter, setKindFilter] = useState<ApprovalKind | "all">("all");
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Publish puts a project on the public gallery, so it is confirmed first.
+  const [publishTarget, setPublishTarget] = useState<ApprovalItem | null>(null);
+  const { toastEl, notify } = useToast();
 
   // Ready to publish: Publish goes through the normal project PATCH, so the
   // server-side publish gate and team check apply exactly as on the edit page.
@@ -77,6 +82,12 @@ export default function ApprovalsPage() {
         return;
       }
       setItems((xs) => xs.filter((x) => !(x.kind === "publish" && x.ref === it.ref)));
+      notify(
+        "ok",
+        what === "publish"
+          ? `${it.title} is now on the public gallery.`
+          : `${it.title} won't be suggested for the gallery again until its next sign-off.`
+      );
     } catch {
       setActionError(`${it.title}: network error — try again.`);
     } finally {
@@ -127,6 +138,23 @@ export default function ApprovalsPage() {
 
   return (
     <>
+      {toastEl}
+      <ConfirmModal
+        open={!!publishTarget}
+        title="Add to public gallery?"
+        body={
+          <>
+            <strong>{publishTarget?.title}</strong> will become visible to anyone on the public gallery.
+          </>
+        }
+        confirmLabel="Add to gallery"
+        onConfirm={() => {
+          const it = publishTarget;
+          setPublishTarget(null);
+          if (it) void act(it, "publish");
+        }}
+        onCancel={() => setPublishTarget(null)}
+      />
       <PageHeader eyebrow="Pipeline" title="Approvals" />
 
       <div className="content" style={{ maxWidth: 920 }}>
@@ -248,7 +276,7 @@ export default function ApprovalsPage() {
                     <button className="btn btn-sm" disabled={busy === it.ref} onClick={() => act(it, "dismiss")}>
                       Not now
                     </button>
-                    <button className="btn btn-sm btn-teal" disabled={busy === it.ref} onClick={() => act(it, "publish")}>
+                    <button className="btn btn-sm btn-teal" disabled={busy === it.ref} onClick={() => setPublishTarget(it)}>
                       Publish
                     </button>
                   </>

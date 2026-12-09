@@ -6,8 +6,8 @@
 // else sees it read-only with who it is waiting on. The server enforces the same.
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import PageHeader from "@/components/admin/PageHeader";
+import CopyButton from "@/components/admin/CopyButton";
 import { useToast } from "@/components/admin/useToast";
 import { keyToUrl } from "@/lib/imageClient";
 import type { CloseoutContributor, CloseoutDiff, Problem } from "@/lib/closeout";
@@ -101,7 +101,6 @@ const person = (c: CloseoutContributor) =>
 
 export default function CloseoutReview({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
-  const router = useRouter();
   const { toastEl, notify } = useToast();
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -112,6 +111,13 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
   const [attachTo, setAttachTo] = useState("");
   // Inline edit by the signing lead: null = viewing.
   const [edit, setEdit] = useState<Record<string, string | string[]> | null>(null);
+  // What sign-off / send-back did. Shown on this page (not a toast before a redirect)
+  // so the lead sees it, and so a link that was not emailed can still be copied.
+  const [outcome, setOutcome] = useState<
+    | { kind: "approved"; projectId: string | null; created: boolean }
+    | { kind: "sent-back"; emailed: boolean; to: string | null; url: string | null; reason: string | null }
+    | null
+  >(null);
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/closeout/${encodeURIComponent(token)}`);
@@ -142,9 +148,14 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
-      if (path === "approve") notify("ok", d && !d.project && !attachTo ? "Signed off — the project was created (hidden)." : "Signed off — the project is updated.");
-      else notify(j.emailed ? "ok" : "err", j.emailed ? `Sent back to ${j.to}.` : `Reopened, but not emailed (${j.reason}). Copy the link: ${j.url}`);
-      router.push("/admin/approvals");
+      setOutcome(
+        path === "approve"
+          ? { kind: "approved", projectId: j.projectId ?? d?.project?.id ?? null, created: !!d && !d.project && !attachTo }
+          : { kind: "sent-back", emailed: !!j.emailed, to: j.to ?? null, url: j.url ?? null, reason: j.reason ?? null }
+      );
+      setEdit(null);
+      // The request is no longer waiting, so the action buttons go away.
+      setD((cur) => cur && { ...cur, request: { ...cur.request, status: path === "approve" ? "approved" : "sent back" } });
     } catch (e) {
       notify("err", e instanceof Error ? e.message : "Failed.");
     } finally {
@@ -258,7 +269,7 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
           </div>
         )}
 
-        {!pending && (
+        {!pending && !outcome && (
           <div className="card card-pad" style={{ marginTop: 14 }}>This close-out is <strong>{r.status}</strong> — nothing to sign off.</div>
         )}
         {pending && !d.canApprove && (
@@ -405,6 +416,43 @@ export default function CloseoutReview({ params }: { params: Promise<{ token: st
             </>
           )}
         </div>
+
+        {outcome && (
+          <div
+            className="card card-pad"
+            role="status"
+            style={{ marginTop: 22, display: "grid", gap: 10, fontSize: 14, color: outcome.kind === "sent-back" && !outcome.emailed ? "var(--amber-ink)" : "var(--ink)" }}
+          >
+            {outcome.kind === "approved" ? (
+              <div>
+                <strong>Signed off.</strong>{" "}
+                {outcome.created ? "The project was created as a Draft, so only admins can see it." : "The project is updated. Its visibility did not change."}
+              </div>
+            ) : outcome.emailed ? (
+              <div>
+                <strong>Sent back to {outcome.to ?? "the PM"}.</strong> They were emailed your note and their link.
+              </div>
+            ) : (
+              <>
+                <div>
+                  <strong>Sent back, but the PM was not emailed</strong> ({outcome.reason ?? "unknown reason"}). Send them this link yourself:
+                </div>
+                {outcome.url && (
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <span className="mono" style={{ fontSize: 13, overflowWrap: "anywhere", color: "var(--ink)" }}>{outcome.url}</span>
+                    <CopyButton value={outcome.url} title="Copy link" />
+                  </div>
+                )}
+              </>
+            )}
+            <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+              <Link href="/admin/approvals">Back to Approvals</Link>
+              {outcome.kind === "approved" && outcome.projectId && (
+                <Link href={`/admin/edit/${encodeURIComponent(outcome.projectId)}`}>Open project</Link>
+              )}
+            </div>
+          </div>
+        )}
 
         {pending && d.canApprove && (
           <div className="card card-pad" style={{ marginTop: 22, display: "grid", gap: 14 }}>

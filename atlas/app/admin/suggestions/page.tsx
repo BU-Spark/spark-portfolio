@@ -50,6 +50,8 @@ function SuggestionsInner() {
   const { notify, toastEl } = useToast();
   const [items, setItems] = useState<Suggestion[]>([]);
   const [loading, setLoading] = useState(true);
+  // A failed load must not read as "Nothing waiting".
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
   // Per-suggestion set of fields the reviewer has ticked to overwrite.
   const [overwrite, setOverwrite] = useState<Record<number, string[]>>({});
@@ -57,15 +59,18 @@ function SuggestionsInner() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await fetch("/api/suggestions?status=pending");
-    if (res.ok) {
-      const d = await res.json();
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/suggestions?status=pending");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
       setItems(d.suggestions ?? []);
-    } else {
-      notify("err", "Couldn't load the queue.");
+    } catch (e) {
+      setLoadError(e instanceof TypeError ? "the network request failed" : e instanceof Error ? e.message : "unknown error");
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-  }, [notify]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -76,18 +81,25 @@ function SuggestionsInner() {
     // so a rejection can't be undone from the UI.
     if (verdict === "rejected" && !window.confirm("Reject this suggestion? It can't be reopened afterwards.")) return;
     setBusy(id);
-    const res = await fetch("/api/suggestions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id,
-        verdict,
-        note: notes[id] || undefined,
-        overwrite: overwrite[id] ?? [],
-      }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setBusy(null);
+    let res: Response, d: { error?: string; applied?: string[] };
+    try {
+      res = await fetch("/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          verdict,
+          note: notes[id] || undefined,
+          overwrite: overwrite[id] ?? [],
+        }),
+      });
+      d = await res.json().catch(() => ({}));
+    } catch {
+      notify("err", "Couldn't reach the server. Nothing was saved; try again.");
+      return;
+    } finally {
+      setBusy(null);
+    }
     if (!res.ok) {
       notify("err", d.error || "That didn't work.");
       // A 409 means someone else got there first — reload so the row disappears
@@ -120,6 +132,11 @@ function SuggestionsInner() {
         {toastEl}
         {loading ? (
           <p style={{ color: "var(--ink-4)" }}>Loading…</p>
+        ) : loadError ? (
+          <div className="card" role="alert" style={{ padding: 22 }}>
+            Couldn&rsquo;t load the suggestions ({loadError}).{" "}
+            <button className="tlink" onClick={() => void load()}>Retry</button>
+          </div>
         ) : !items.length ? (
           <div className="card" style={{ padding: 22 }}>
             <strong>Nothing waiting.</strong>
@@ -203,14 +220,14 @@ function SuggestionsInner() {
                     style={{ flex: 1, minWidth: 200 }}
                   />
                   <button
-                    className="btn primary"
+                    className="btn btn-teal"
                     disabled={busy === s.id}
                     onClick={() => review(s.id, "accepted")}
                   >
                     {busy === s.id ? "…" : "Accept"}
                   </button>
                   <button
-                    className="btn"
+                    className="btn btn-ghost"
                     disabled={busy === s.id}
                     onClick={() => review(s.id, "rejected")}
                   >
