@@ -13,6 +13,7 @@ import Link from "next/link";
 import PageHeader from "@/components/admin/PageHeader";
 import type { Project } from "@/lib/types";
 import { rankForTopic, excerpt, termSpan } from "@/lib/one-pager";
+import type { AiDraft } from "@/lib/one-pager-ai";
 import { SITE_URL } from "@/lib/site";
 
 const PICKS = 3;
@@ -28,6 +29,10 @@ function OnePager() {
   const [picked, setPicked] = useState<string[] | null>(sp.get("ids")?.split(",").filter(Boolean) ?? null);
   const [intro, setIntro] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [clientEdits, setClientEdits] = useState<Record<string, string>>({});
+  const [ai, setAi] = useState<Record<string, AiDraft>>({});
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState("");
 
   useEffect(() => {
     fetch("/api/projects")
@@ -38,6 +43,8 @@ function OnePager() {
 
   const q = sp.get("topic") ?? "";
   const ranked = useMemo(() => (projects ? rankForTopic(projects, q) : []), [projects, q]);
+  const draft = ai[q];
+  const why = new Map((draft?.picks ?? []).map((x) => [x.id, x.why]));
   // Default picks: the top three. An explicit ?ids= (shared link) wins.
   const ids = picked ?? ranked.slice(0, PICKS).map((s) => s.project.id);
   const byId = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p])), [projects]);
@@ -50,6 +57,35 @@ function OnePager() {
     if (idList) u.set("ids", idList.join(","));
     router.replace(`/admin/one-pager${u.size ? `?${u}` : ""}`);
   };
+  // AI draft: Claude picks the projects and writes the wording; everything lands in
+  // the same editable boxes, so a person still reads it before printing.
+  const draftWithAi = async () => {
+    const t = topic.trim();
+    if (!t) return;
+    setAiBusy(true); setAiError("");
+    try {
+      const r = await fetch("/api/one-pager", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic: t }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
+      const dr = d as AiDraft;
+      setAi((a) => ({ ...a, [t]: dr }));
+      setIntro((x) => ({ ...x, [t]: dr.intro }));
+      setEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.project])) }));
+      setClientEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.client])) }));
+      const next = dr.picks.map((p) => p.id);
+      setPicked(next);
+      go(t, next);
+    } catch (e) {
+      setAiError(`AI draft failed: ${(e as Error).message}`);
+    } finally {
+      setAiBusy(false);
+    }
+  };
+  // AI picks first (they may not contain the keyword), then keyword matches.
+  const candidates = [
+    ...(draft?.picks ?? []).map((x) => byId.get(x.id)).filter((p): p is Project => !!p),
+    ...ranked.map((s) => s.project).filter((p) => !why.has(p.id)),
+  ];
   const toggle = (id: string) => {
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : ids.length < PICKS ? [...ids, id] : ids;
     setPicked(next);
@@ -112,22 +148,26 @@ function OnePager() {
             <input id="op-topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. E-waste, housing, public health" autoFocus />
           </div>
           <button className="btn btn-sm" type="submit" disabled={!topic.trim()}>Find projects</button>
+          <button className="btn btn-sm btn-teal" type="button" disabled={!topic.trim() || aiBusy || !projects} onClick={draftWithAi}>
+            {aiBusy ? "Drafting… (about 20s)" : "Draft with AI"}
+          </button>
         </form>
+        {aiError && <div className="no-print card" style={{ padding: 14, color: "var(--amber-ink)" }}>{aiError}</div>}
 
         {error && <div className="no-print card" style={{ padding: 18, color: "var(--amber-ink)" }}>{error}</div>}
         {!error && !projects && q && <div className="no-print card" style={{ padding: 18 }}>Loading projects…</div>}
 
         {projects && q && (
           <div className="no-print card" style={{ padding: 18 }}>
-            {ranked.length === 0 ? (
-              <p style={{ margin: 0 }}>No project mentions “{q}” in its title, topics, client or description. Try a broader or different word.</p>
+            {candidates.length === 0 ? (
+              <p style={{ margin: 0 }}>No project mentions “{q}” in its title, topics, client or description. Try a broader word, or <b>Draft with AI</b>, which matches by meaning.</p>
             ) : (
               <>
                 <p style={{ margin: "0 0 10px" }}>
-                  {ranked.length} project{ranked.length === 1 ? "" : "s"} match “{q}”. Pick up to {PICKS} for the page ({ids.length} picked).
-                  {ranked.length > SHOWN && ` Showing the best ${SHOWN}.`}
+                  {draft ? `AI picked ${draft.picks.length}; ` : ""}{ranked.length} project{ranked.length === 1 ? "" : "s"} mention “{q}”. Pick up to {PICKS} for the page ({ids.length} picked).
+                  {candidates.length > SHOWN && ` Showing the best ${SHOWN}.`}
                 </p>
-                {ranked.slice(0, SHOWN).map(({ project: p }) => {
+                {candidates.slice(0, SHOWN).map((p) => {
                   const on = ids.includes(p.id);
                   return (
                     <label key={p.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 0", borderTop: "1px solid var(--line-2)", cursor: "pointer" }}>
@@ -135,6 +175,7 @@ function OnePager() {
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <strong>{p.title}</strong>
                         <span style={{ color: "var(--ink-3)", fontSize: 12.5 }}> · {termSpan(p) || "no term"}{p.blurb ? "" : " · no description"}</span>
+                        {why.has(p.id) && <span style={{ display: "block", fontSize: 12.5, color: "var(--teal-deep)" }}>AI: {why.get(p.id)}</span>}
                       </span>
                       {p.visibility !== "public" && <span className="badge b-amber" title="Not on the public gallery">not public</span>}
                       <Link href={`/admin/projects/${encodeURIComponent(p.id)}`} target="_blank" style={{ fontSize: 12.5, color: "var(--teal-deep)" }}>open ↗</Link>
@@ -159,6 +200,8 @@ function OnePager() {
                   {p.title}
                   {p.visibility !== "public" && " · not on the public gallery, so its link only opens for BU sign-ins"}
                 </span>
+                <textarea rows={2} value={clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "")} onChange={(e) => setClientEdits({ ...clientEdits, [p.id]: e.target.value })}
+                  placeholder="About the client (optional)" />
                 <textarea rows={3} value={edits[p.id] ?? excerpt(p.blurb)} onChange={(e) => setEdits({ ...edits, [p.id]: e.target.value })}
                   placeholder="This project has no description yet. Write two sentences about it here." />
               </label>
@@ -188,7 +231,7 @@ function OnePager() {
             {chosen.map((p, i) => {
               const img = p.images?.find(Boolean);
               const path = `/projects/${encodeURIComponent(p.id)}`;
-              const about = p.clientDesc ? excerpt(p.clientDesc, 220) : "";
+              const about = clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "");
               return (
                 <section key={p.id} className="op-proj">
                   {img && <img src={img} alt="" />}
