@@ -321,6 +321,10 @@ export default function ManageProjectsPage() {
   );
   const lockedTitle = (p: Project) =>
     `Owned by ${orgLabel(p.ownerOrg ?? "spark")} — ask one of their admins to change it.`;
+  // The server's own `error` (e.g. the 403 naming the owning team), or "" when the
+  // request never got a response or the body isn't JSON.
+  const serverError = async (res: Response | null): Promise<string> =>
+    (res && ((await res.json().catch(() => null)) as { error?: string } | null)?.error) || "";
 
   // Gallery opt-in/out. Under the opt-in model this is the action that actually
   // matters day to day: Ziba/Lydia put a project on the gallery just before a pitch.
@@ -340,9 +344,10 @@ export default function ManageProjectsPage() {
       body: JSON.stringify({ visibility: next }),
     }).catch(() => null);
     if (!res || !res.ok) {
+      const err = await serverError(res);
       const msg = res && res.status === 422
         ? `Can't publish "${p.title}": missing ${publishBlockers(p).join(", ")}.`
-        : `Couldn't update "${p.title}".`;
+        : `Couldn't update "${p.title}"${err ? `: ${err}` : "."}`;
       notify("err", msg);
       setBusy(null);
       return;
@@ -381,7 +386,8 @@ export default function ManageProjectsPage() {
       body: JSON.stringify({ featured: next }),
     }).catch(() => null);
     if (!res || !res.ok) {
-      notify("err", `Couldn't update "${p.title}".`);
+      const err = await serverError(res);
+      notify("err", `Couldn't update "${p.title}"${err ? `: ${err}` : "."}`);
       setBusy(null);
       return;
     }
@@ -500,7 +506,8 @@ export default function ManageProjectsPage() {
     setBusy(p.id);
     const res = await fetch(`/api/projects/${p.id}`, { method: "DELETE" }).catch(() => null);
     if (!res || !res.ok) {
-      notify("err", `Couldn't remove "${p.title}".`);
+      const err = await serverError(res);
+      notify("err", `Couldn't remove "${p.title}"${err ? `: ${err}` : "."}`);
       setBusy(null);
       return;
     }
@@ -565,6 +572,8 @@ export default function ManageProjectsPage() {
     !!tpmFilter ||
     !!termFilter ||
     !!disciplineFilter ||
+    !!statusFilter ||
+    !!visFilter ||
     tab !== "all" ||
     gapIncludes.size > 0 ||
     gapExcludes.size > 0;
@@ -658,6 +667,8 @@ export default function ManageProjectsPage() {
     tpmFilter,
     termFilter,
     disciplineFilter,
+    statusFilter,
+    visFilter,
     gapIncludes,
     gapExcludes,
     gapMode,
@@ -1375,6 +1386,8 @@ export default function ManageProjectsPage() {
               const selected = selectedIds.has(p.id);
               const menuOpen = openMenuId === p.id;
               const rowBusy = busy === p.id;
+              // Another team's row: mutating controls stay visible but dead, with the reason on hover.
+              const lockStyle = mine(p) ? undefined : { opacity: 0.45, cursor: "not-allowed" as const };
               return (
                 <div
                   key={p.id}
@@ -1538,10 +1551,10 @@ export default function ManageProjectsPage() {
                     <button
                       className="rec-tool"
                       onClick={() => toggleFeatured(p)}
-                      disabled={rowBusy}
-                      title={p.featured ? "Unfeature" : "Feature on gallery"}
+                      disabled={rowBusy || !mine(p)}
+                      title={!mine(p) ? lockedTitle(p) : p.featured ? "Unfeature" : "Feature on gallery"}
                       aria-label={p.featured ? "Unfeature" : "Feature"}
-                      style={{ color: p.featured ? "var(--teal-deep)" : undefined }}
+                      style={{ color: p.featured ? "var(--teal-deep)" : undefined, ...lockStyle }}
                     >
                       <span style={{ fontSize: 16, lineHeight: 1 }}>{p.featured ? "★" : "☆"}</span>
                     </button>
@@ -1558,9 +1571,10 @@ export default function ManageProjectsPage() {
                     <button
                       className="rec-tool"
                       onClick={() => onToggleClick(p)}
-                      disabled={rowBusy}
-                      title={toggleLabel}
+                      disabled={rowBusy || !mine(p)}
+                      title={mine(p) ? toggleLabel : lockedTitle(p)}
                       aria-label={toggleLabel}
+                      style={lockStyle}
                     >
                       {!onGallery ? (
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -1607,6 +1621,9 @@ export default function ManageProjectsPage() {
                           </button>
                           <button
                             className="mi-item"
+                            disabled={!mine(p)}
+                            title={mine(p) ? undefined : lockedTitle(p)}
+                            style={lockStyle}
                             onClick={() => {
                               setOpenMenuId(null);
                               onToggleClick(p);
@@ -1628,6 +1645,9 @@ export default function ManageProjectsPage() {
                           <div className="mi-sep" />
                           <button
                             className="mi-item danger"
+                            disabled={!mine(p)}
+                            title={mine(p) ? undefined : lockedTitle(p)}
+                            style={lockStyle}
                             onClick={() => {
                               setOpenMenuId(null);
                               setRemoveTarget(p);

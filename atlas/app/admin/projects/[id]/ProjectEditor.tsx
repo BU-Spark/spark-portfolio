@@ -24,6 +24,7 @@ import {
 import ImageSlot from "@/components/ImageSlot";
 import PdBlurbFetch from "@/components/PdBlurbFetch";
 import RequestUpload from "@/components/RequestUpload";
+import { incompleteRuns } from "./incompleteRuns";
 import type { Project, Run, Contributor, ProjectContact } from "@/lib/types";
 import { normalizeName } from "@/lib/gdocs";
 import { semesterRank } from "@/lib/semester";
@@ -421,6 +422,9 @@ export default function ProjectEditor({
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Set by a save blocked on a half-filled run; from then on, every such run is
+  // outlined until it is completed or removed.
+  const [flagRuns, setFlagRuns] = useState(false);
   // Pristine snapshots used for the dirty indicators.
   const baseFormRef = useRef<string | null>(null);
   const baseContribRef = useRef<string | null>(null);
@@ -623,7 +627,8 @@ export default function ProjectEditor({
   const formDirty =
     !!form && baseFormRef.current !== null && JSON.stringify(form) !== baseFormRef.current;
   const isDirty = formDirty || contribDirty;
-  const { guardedPush } = useUnsavedGuard(isDirty);
+  // Read-only can't be edited, so there is nothing to guard.
+  const { guardedPush } = useUnsavedGuard(isDirty && !readOnly);
 
   const set = useCallback(
     <K extends keyof EditState>(k: K, v: EditState[K]) =>
@@ -689,6 +694,11 @@ export default function ProjectEditor({
     return dups;
   }, [form?.runs]);
 
+  const badRuns = useMemo(
+    () => new Set(flagRuns && form ? incompleteRuns(form.runs) : []),
+    [flagRuns, form]
+  );
+
   // The latest run (highest semesterRank) — its PD doc is the blurb's source, and
   // its team is what the project-level views surface. -1 when there are no runs.
   const latestRunIdx = useMemo(() => {
@@ -708,8 +718,8 @@ export default function ProjectEditor({
     return best;
   }, [form?.runs]);
 
-  const save = useCallback(async (leave: boolean) => {
-    if (!form || busy) return;
+  const save = useCallback(async () => {
+    if (!form || busy || !isDirty) return;
     // Disabled buttons aren't the only way in: the mod+s hotkey below bypasses them
     // entirely. The server 403s either way, so this is about not firing a request
     // whose only possible outcome is a confusing error toast.
@@ -733,6 +743,19 @@ export default function ProjectEditor({
     }
     if (dupRunKeys.size) {
       notify("err", "Two runs share the same term + course. Remove the duplicate.");
+      return;
+    }
+    // The filter below keeps only runs with both term and course. A run holding
+    // anything else (a PD link, a team) without them would vanish on save, so
+    // block and name it instead. Only fully empty runs are dropped.
+    const partial = incompleteRuns(form.runs);
+    if (partial.length) {
+      setFlagRuns(true);
+      const which = partial.map((i) => i + 1).join(", ");
+      notify(
+        "err",
+        `${partial.length > 1 ? `Runs ${which} need` : `Run ${which} needs`} both a term and a course, or remove ${partial.length > 1 ? "them" : "it"}. Nothing was saved.`
+      );
       return;
     }
     const runs = form.runs
@@ -820,8 +843,9 @@ export default function ProjectEditor({
     const data = await res.json().catch(() => ({}));
     // Snapshot the saved state so the dirty indicator clears and the guard relaxes.
     baseFormRef.current = JSON.stringify(form);
-    // Contributors have their own endpoint; the bar saves them too so pending rows
-    // are not dropped on the redirect below. Still busy here, so a second click or
+    setFlagRuns(false);
+    // Contributors have their own endpoint; the bar saves them too so one Save
+    // covers everything on the page. Still busy here, so a second click or
     // ⌘S can't fire a second PATCH while this PUT is in flight.
     if (contribDirty && !(await saveContribs())) {
       setBusy(false);
@@ -836,21 +860,28 @@ export default function ProjectEditor({
     } else {
       notify("ok", "Changes saved.");
     }
-    // ⌘S is a checkpoint and keeps you on the form; only the button leaves.
-    // Don't redirect instantly — let the toast register, then return to admin.
-    // Leaving stays busy so a second click can't queue a second PATCH + redirect.
-    if (leave) setTimeout(() => router.push("/admin"), 1200);
-    else {
-      setBusy(false);
-      // Re-render the server Overview so the "as saved" preview matches. Client
-      // state (the form) survives a refresh.
-      router.refresh();
-    }
-  }, [form, busy, readOnly, dupRunKeys, id, notify, router, contribDirty, saveContribs]);
+    // Saving keeps you on the project (button and ⌘S alike).
+    setBusy(false);
+    // Re-render the server Overview so the "as saved" preview matches. Client
+    // state (the form) survives a refresh.
+    router.refresh();
+  }, [form, busy, isDirty, readOnly, dupRunKeys, id, notify, router, contribDirty, saveContribs]);
 
   useHotkey("mod+s", () => {
-    void save(false);
+    void save();
   });
+
+  // Shared by the header and bottom Save buttons so they never disagree.
+  const saveDisabled = busy || readOnly || !isDirty;
+  const saveTitle = readOnly
+    ? `Owned by ${orgLabel(form?.ownerOrg ?? "spark")} — ask one of their admins to edit it.`
+    : !isDirty
+      ? "No unsaved changes"
+      : undefined;
+  const saveStyle = {
+    cursor: saveDisabled ? "not-allowed" : "pointer",
+    opacity: saveDisabled ? 0.5 : 1,
+  } as const;
 
   const doDelete = async () => {
     setConfirmDelete(false);
@@ -867,7 +898,7 @@ export default function ProjectEditor({
       baseFormRef.current = form ? JSON.stringify(form) : null;
       baseContribRef.current = JSON.stringify(contribs);
       notify("ok", "Project deleted.");
-      setTimeout(() => router.push("/admin"), 800);
+      setTimeout(() => router.push("/admin/projects"), 800);
     } catch {
       notify("err", "Could not delete project.");
       setDeleting(false);
@@ -949,18 +980,11 @@ export default function ProjectEditor({
           </span>
         )}
         <button
-          onClick={() => void save(true)}
-          disabled={busy || readOnly}
+          onClick={() => void save()}
+          disabled={saveDisabled}
           className="btn btn-teal"
-          title={
-            readOnly
-              ? `Owned by ${orgLabel(form.ownerOrg)} — ask one of their admins to edit it.`
-              : undefined
-          }
-          style={{
-            cursor: busy || readOnly ? "not-allowed" : "pointer",
-            opacity: busy || readOnly ? 0.5 : 1,
-          }}
+          title={saveTitle}
+          style={saveStyle}
         >
           {busy ? "Saving…" : "Save changes"}
         </button>
@@ -993,6 +1017,10 @@ export default function ProjectEditor({
             runs, and whether it&apos;s published. The Overview above shows the last
             saved version.
           </p>
+
+          {/* Read-only disables every control in one place (inputs, selects and
+              buttons alike); the save bar sits outside so Cancel still works. */}
+          <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
           {/* ── DETAILS (public) ── */}
           <SecLabel id="details" title="Details" />
@@ -1460,7 +1488,8 @@ export default function ProjectEditor({
           {/* ── IMAGES ── */}
           <SecLabel id="media" title="Media" />
           <div style={S.field}>
-            <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr", gap: 8 }}>
+            {/* A disabled fieldset doesn't stop file drops, so block pointer events too. */}
+            <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr 1fr", gap: 8, pointerEvents: readOnly ? "none" : undefined }}>
               <ImageSlot
                 value={form.images[0]}
                 onChange={setImage(0)}
@@ -1497,7 +1526,7 @@ export default function ProjectEditor({
               Drop several images on the cover slot to fill the empty ones in order, or one onto each slot. The first is the cover; up to four show in the detail view.
             </div>
           </div>
-          <RequestUpload projectId={id} />
+          {!readOnly && <RequestUpload projectId={id} />}
 
           {/* ── SEMESTER RUNS ── */}
           <SecLabel id="semesters" title={`Semesters & team (${form.runs.length} runs)`} />
@@ -1505,11 +1534,12 @@ export default function ProjectEditor({
             {form.runs.map((run, i) => {
               const known = disciplineFromCourse(run.course);
               const isDup = dupRunKeys.has(i);
+              const isBad = badRuns.has(i);
               return (
                 <div
                   key={i}
                   style={{
-                    border: `1px solid ${isDup ? "var(--rose)" : "var(--line)"}`,
+                    border: `1px solid ${isDup || isBad ? "var(--rose)" : "var(--line)"}`,
                     borderRadius: 14,
                     background: "var(--panel-2)",
                     padding: "16px 18px",
@@ -1528,6 +1558,11 @@ export default function ProjectEditor({
                     {isDup && (
                       <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--rose)" }}>
                         duplicate term + course
+                      </span>
+                    )}
+                    {isBad && (
+                      <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--rose)" }}>
+                        needs a term and a course
                       </span>
                     )}
                     {form.runs.length > 1 && (
@@ -1991,19 +2026,22 @@ export default function ProjectEditor({
             <div style={S.hint}>Permanently removes this project and all its runs. Cannot be undone.</div>
           </div>
 
+          </fieldset>
+
           {/* Save bar. */}
           <div style={{ display: "flex", alignItems: "center", gap: 14, marginTop: 26, flexWrap: "wrap" }}>
             <button
-              onClick={() => void save(true)}
-              disabled={busy || readOnly}
+              onClick={() => void save()}
+              disabled={saveDisabled}
               className="btn btn-teal"
-              style={{ cursor: busy ? "not-allowed" : "pointer", opacity: busy ? 0.7 : 1 }}
+              title={saveTitle}
+              style={saveStyle}
             >
               {busy ? "Saving…" : "Save changes"}
             </button>
             <button
               type="button"
-              onClick={() => guardedPush("/admin")}
+              onClick={() => guardedPush("/admin/projects")}
               className="btn btn-ghost"
             >
               Cancel
