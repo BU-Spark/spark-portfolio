@@ -69,7 +69,7 @@ export default async function CloseoutStart({
             <li><strong>3–5 screenshots</strong>: the interface, data visualisations, analysis or Figma wireframes.</li>
             <li>Your <strong>team</strong>: names, GitHub usernames and BU emails.</li>
             <li>Your <strong>client contacts</strong>: name, email and role.</li>
-            <li>New to Atlas? Projects are named <strong>Client: Project</strong>, e.g. <em>[GOSPEL]: Christian Supremacy Tracker</em>. Enter the client and the project name separately and the form joins them.</li>
+            <li>New to Atlas? Projects are named <strong>Client: Project</strong>, e.g. <em>[GOSPEL]: Christian Supremacy Tracker</em>. Enter the client and the project name separately and the form joins them. The client is the <strong>organisation</strong> (e.g. BU Chemistry Department), not your contact person; contacts go in the client contacts section, which is never public.</li>
           </ul>
           <h3>Steps</h3>
           <ol>

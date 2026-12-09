@@ -392,7 +392,7 @@ export default function CloseoutClient({
             {(
               [
                 ["title", "Project name (without the client)", "e.g. Christian Supremacy Tracker", true, 200],
-                ["partner", "Client or partner", "e.g. [GOSPEL]", true, 200],
+                ["partner", "Client organisation (not your contact person)", "e.g. [GOSPEL], City of Boston, BU CFA", true, 200],
                 ["course", "Course", "e.g. DS519", true, 40],
               ] as const
             ).map(([k, lab, ph, req, max]) => (

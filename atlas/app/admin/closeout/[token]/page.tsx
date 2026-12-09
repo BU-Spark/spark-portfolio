@@ -49,7 +49,7 @@ interface Detail {
 // The fields the lead can edit here (LEAD_EDITABLE in lib/closeout). Title/partner/
 // course only matter for a project not in Atlas yet.
 const EDIT_TEXT: [string, string, "line" | "area" | "url"][] = [
-  ["title", "Project name (without the client; it is added as Client: Project)", "line"], ["partner", "Client or partner", "line"], ["course", "Course", "line"],
+  ["title", "Project name (without the client; it is added as Client: Project)", "line"], ["partner", "Client organisation (not the contact person)", "line"], ["course", "Course", "line"],
   ["blurb", "Description", "area"], ["repoUrl", "Repository", "url"], ["prodUrl", "Live site / demo", "url"],
   ["clientUrl", "Client website", "url"], ["clientDesc", "About the client (public)", "area"],
   ["presentationUrl", "Final presentation", "url"], ["reportUrl", "Final report", "url"], ["pdUrl", "Project description (PD)", "url"],

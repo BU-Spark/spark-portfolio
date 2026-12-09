@@ -19,6 +19,11 @@ describe("clientTitle", () => {
     expect(clientTitle("See Jane | Representation Database", "See Jane")).toBe("See Jane: Representation Database");
     expect(clientTitle("UmpScores App", "UmpScores")).toBe("UmpScores: UmpScores App");
   });
+  it("shortens BU names to BU and school codes", () => {
+    expect(clientTitle("1984 Generative Graphics", "Boston University College of Fine Arts")).toBe("BU CFA: 1984 Generative Graphics");
+    expect(clientTitle("Tracker", "Boston University School of Public Health")).toBe("BU SPH: Tracker");
+    expect(clientTitle("Survey Analysis", "Boston University Athletics")).toBe("BU Athletics: Survey Analysis");
+  });
   it("needs both parts", () => {
     expect(clientTitle("Tracker", "")).toBe("Tracker");
   });
