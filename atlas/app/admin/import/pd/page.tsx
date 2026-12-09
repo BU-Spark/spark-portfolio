@@ -10,6 +10,7 @@ import { useToast } from "@/components/admin/useToast";
 import { currentTerm } from "@/lib/semester";
 import type { PdFields, PdFinding, PdVerdict } from "@/lib/pd-check";
 import { docIdFromUrl, docName, exportDoc } from "@/lib/google-doc";
+import { prettyField, prettyValue } from "../format";
 
 const ACCENT = "#0fa392";
 const MAX_FILES = 25;
@@ -37,6 +38,8 @@ interface Result {
   match?: { kind: "existing" | "fuzzy" | "new" | "cross_org"; projectId?: string; projectTitle?: string };
   changes?: Change[];
   projectId?: string;
+  /** Set with outcome "error"; `fields` is then `{}`, so nothing else on it is read. */
+  error?: string;
 }
 
 // Verdict and severity tokens, from the design system's badge palette.
@@ -64,26 +67,6 @@ const summaryStyle: React.CSSProperties = {
   textTransform: "uppercase", color: "var(--sec)", padding: "10px 0", listStyle: "revert",
 };
 
-// Change rows: readable labels instead of the importer's field paths.
-const FIELD_LABEL: Record<string, string> = {
-  blurb: "Description", blurbTerm: "Description term", partner: "Partner", techNote: "Tech note",
-  tech: "Tech tags", repoUrl: "Repository", driveUrl: "Drive folder", pdUrl: "PD link",
-  pm: "PM", tpm: "TPM", eir: "EIR", seniorAdvisor: "Senior advisor", techAdvisor: "Tech advisor",
-  sparkProgramLead: "Program lead", course: "Course", discipline: "Discipline",
-};
-function prettyField(field: string): string {
-  const m = field.match(/^runs\[(.+?)\](?:\.(\w+))?$/);
-  if (m) return m[2] ? `${m[1]} · ${FIELD_LABEL[m[2]] ?? m[2]}` : `${m[1]} run`;
-  return FIELD_LABEL[field] ?? field;
-}
-function prettyValue(v: string): string {
-  const t = (v || "").replace(/\s+/g, " ").trim();
-  if (!t) return "";
-  if (/^https?:\/\/docs\.google\.com\/document\//.test(t)) return "Google Doc";
-  if (/^https?:\/\/drive\.google\.com\//.test(t)) return "Drive folder";
-  if (/^https?:\/\/github\.com\//.test(t)) return t.replace(/^https?:\/\/github\.com\//, "github.com/");
-  return t;
-}
 const clamp2: React.CSSProperties = {
   display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
 };
@@ -92,7 +75,7 @@ function matchText(r: Result): string {
   const m = r.match;
   if (r.outcome === "blocked") return "Not matched — fix the PD first.";
   if (r.outcome === "duplicate") return "Same title as another PD in this batch — skipped.";
-  if (r.outcome === "error") return "Import failed for this PD — the rest of the batch is unaffected. Try it again.";
+  if (r.outcome === "error") return r.error || "Import failed for this PD — the rest of the batch is unaffected. Try it again.";
   if (!m) return "";
   if (m.kind === "existing") return `Existing project “${m.projectTitle}” — adds/updates the run for this term.`;
   if (m.kind === "fuzzy") return `Close to existing project “${m.projectTitle}” — confirm below.`;
@@ -478,7 +461,9 @@ export default function ImportPdPage() {
                     </details>
                   )}
 
-                  {f && (
+                  {/* An errored PD comes back with `fields: {}` — rendering it crashed
+                      the whole page and lost every other card in the batch. */}
+                  {f && r.outcome !== "error" && (
                     <details style={{ marginTop: 4 }}>
                       <summary style={summaryStyle}>What Atlas will store</summary>
                       <dl style={{ display: "grid", gridTemplateColumns: "110px 1fr", gap: "8px 14px", fontSize: 13.5, margin: 0, color: "var(--ink)" }}>
@@ -488,10 +473,10 @@ export default function ImportPdPage() {
                         <dt style={label}>Description</dt><dd style={{ margin: 0, whiteSpace: "pre-line", lineHeight: 1.5 }}>{f.blurb || "—"}</dd>
                         <dt style={label}>Tech</dt>
                         <dd style={{ margin: 0, display: "flex", flexWrap: "wrap", gap: 5 }}>
-                          {f.tech.length ? f.tech.map((t) => <span key={t} className="chip">{t}</span>) : "—"}
+                          {f.tech?.length ? f.tech.map((t) => <span key={t} className="chip">{t}</span>) : "—"}
                         </dd>
                         <dt style={label}>Staff</dt>
-                        <dd style={{ margin: 0 }}>{Object.entries(f.roles).map(([k, c]) => `${ROLE_LABEL[k] ?? k}: ${c?.name}`).join(" · ") || "—"}</dd>
+                        <dd style={{ margin: 0 }}>{Object.entries(f.roles ?? {}).map(([k, c]) => `${ROLE_LABEL[k] ?? k}: ${c?.name}`).join(" · ") || "—"}</dd>
                         <dt style={label}>Links</dt>
                         <dd style={{ margin: 0 }}>{[f.pdUrl && "PD", f.repoUrl && `repo ${f.repoUrl}`, f.driveUrl && "Drive folder"].filter(Boolean).join(" · ") || "—"}</dd>
                       </dl>

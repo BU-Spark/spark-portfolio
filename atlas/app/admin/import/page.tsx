@@ -1,194 +1,17 @@
 "use client";
 // Admin — CSV import page. Upload a CSV exported from the Spark! PM tracker
-// Google Sheet, preview the parsed rows, then POST them to /api/admin/import-csv
-// (a thin server-side proxy that adds the import secret before forwarding to
-// /api/import). The CSV is parsed entirely in the browser — no third-party lib.
+// Google Sheet, preview the parsed rows, then POST them to /api/admin/import-csv:
+// first with ?dry=1 to show every field that would change (nothing written), then
+// for real. The CSV is parsed in the browser (./csv.ts) — no third-party lib.
 import { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import AddProjectsTabs from "@/components/admin/AddProjectsTabs";
 import { useToast } from "@/components/admin/useToast";
+import { COLUMN_ORDER, hasProjectColumn, mapHeaders, parseCSV, parseRows, type CsvRow, type FieldKey } from "./csv";
+import { prettyField, prettyValue } from "./format";
 
 const ACCENT = "#0fa392";
 const MAX_BYTES = 5 * 1024 * 1024; // ~5MB cap
-
-// ---------------------------------------------------------------------------
-// RFC 4180 CSV parser (no npm packages)
-// Returns string[][] — outer array = rows, inner array = fields.
-// Handles: quoted fields, commas inside quotes, newlines inside quotes,
-// "" as escaped quote, CRLF and LF endings, trailing newline.
-// ---------------------------------------------------------------------------
-function parseCSV(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  let i = 0;
-
-  while (i < text.length) {
-    const ch = text[i];
-
-    if (inQuotes) {
-      if (ch === '"') {
-        // Peek: two double-quotes = escaped literal quote
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 2;
-        } else {
-          // End of quoted field
-          inQuotes = false;
-          i++;
-        }
-      } else {
-        field += ch;
-        i++;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-        i++;
-      } else if (ch === ",") {
-        row.push(field);
-        field = "";
-        i++;
-      } else if (ch === "\r" || ch === "\n") {
-        // Handle CRLF as single line ending
-        if (ch === "\r" && text[i + 1] === "\n") i++;
-        row.push(field);
-        field = "";
-        rows.push(row);
-        row = [];
-        i++;
-      } else {
-        field += ch;
-        i++;
-      }
-    }
-  }
-
-  // Push the last field and row (no trailing newline case)
-  row.push(field);
-  // Don't push an empty trailing row
-  if (row.some((f) => f.trim() !== "")) {
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-// ---------------------------------------------------------------------------
-// Column header → IncomingRow field mapping (case-insensitive, strip spaces)
-// ---------------------------------------------------------------------------
-type FieldKey =
-  | "project"
-  | "client"
-  | "clientType"
-  | "discipline"
-  | "blurb"
-  | "repoUrl"
-  | "prodUrl"
-  | "pdUrl"
-  | "driveUrl"
-  | "programLead"
-  | "pm"
-  | "tpm"
-  | "seniorAdvisor"
-  | "techAdvisor"
-  | "eir"
-  | "course"
-  | "semester";
-
-const HEADER_MAP: Record<string, FieldKey> = {
-  "project title": "project",
-  title: "project",
-  semester: "semester",
-  term: "semester",
-  course: "course",
-  "course code": "course",
-  client: "client",
-  partner: "client",
-  "client / partner": "client",
-  "client type": "clientType",
-  clienttype: "clientType",
-  discipline: "discipline",
-  track: "discipline",
-  blurb: "blurb",
-  description: "blurb",
-  "project description": "blurb",
-  "repo url": "repoUrl",
-  github: "repoUrl",
-  "github url": "repoUrl",
-  "prod url": "prodUrl",
-  "live url": "prodUrl",
-  "demo url": "prodUrl",
-  "pd url": "pdUrl",
-  "portfolio doc": "pdUrl",
-  "drive url": "driveUrl",
-  drive: "driveUrl",
-  "google drive": "driveUrl",
-  "program lead": "programLead",
-  "spark! program lead": "programLead",
-  "spark program lead": "programLead",
-  pm: "pm",
-  "project manager": "pm",
-  tpm: "tpm",
-  "technical project manager": "tpm",
-  "senior advisor": "seniorAdvisor",
-  "senior spark! advisor": "seniorAdvisor",
-  "tech advisor": "techAdvisor",
-  "spark! tech advisor": "techAdvisor",
-  eir: "eir",
-  "entrepreneur in residence": "eir",
-};
-
-// Stable, logical column order for the preview table. Keys not listed here
-// fall to the end (preserving discovery order).
-const COLUMN_ORDER: FieldKey[] = [
-  "project",
-  "semester",
-  "course",
-  "client",
-  "clientType",
-  "discipline",
-  "blurb",
-  "repoUrl",
-  "prodUrl",
-  "pdUrl",
-  "driveUrl",
-  "programLead",
-  "pm",
-  "tpm",
-  "seniorAdvisor",
-  "techAdvisor",
-  "eir",
-];
-
-type IncomingRow = Partial<Record<FieldKey, string>>;
-
-function mapHeaders(headers: string[]): (FieldKey | null)[] {
-  return headers.map((h) => {
-    const key = h.trim().toLowerCase().replace(/\s+/g, " ");
-    return HEADER_MAP[key] ?? null;
-  });
-}
-
-function parseRows(raw: string[][]): IncomingRow[] {
-  if (raw.length < 2) return [];
-  const [headerRow, ...dataRows] = raw;
-  const fieldKeys = mapHeaders(headerRow);
-
-  return dataRows
-    .map((row) => {
-      const obj: IncomingRow = {};
-      row.forEach((cell, i) => {
-        const key = fieldKeys[i];
-        if (key && cell.trim() !== "") {
-          obj[key] = cell.trim();
-        }
-      });
-      return obj;
-    })
-    .filter((r) => Object.keys(r).length > 0);
-}
 
 // ---------------------------------------------------------------------------
 // Types for API response
@@ -214,6 +37,10 @@ interface ImportResult {
   noBlurb?: string[];
   /** PD values the sync refused to write (see ImportResult.held in lib/import.ts). */
   held?: { project: string; field: string; why: string }[];
+  /** True on the ?dry=1 preview: nothing was written. */
+  dry?: boolean;
+  /** Dry run only: every field the import would overwrite, with its current value. */
+  changes?: { project: string; tracker: string; field: string; from: string; to: string }[];
   error?: string;
 }
 
@@ -260,11 +87,13 @@ export default function ImportCSVPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toastEl, notify } = useToast();
   const [fileName, setFileName] = useState<string | null>(null);
-  const [parsedRows, setParsedRows] = useState<IncomingRow[]>([]);
+  const [parsedRows, setParsedRows] = useState<CsvRow[]>([]);
+  // No column the importer can read a project name from: every row would be dropped.
+  const [noProjectColumn, setNoProjectColumn] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [columnCount, setColumnCount] = useState(0);
   const [unknownHeaders, setUnknownHeaders] = useState<string[]>([]);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<"" | "check" | "import">("");
   const [result, setResult] = useState<ImportResult | null>(null);
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -277,6 +106,7 @@ export default function ImportCSVPage() {
     setParseError(null);
     setColumnCount(0);
     setUnknownHeaders([]);
+    setNoProjectColumn(false);
     setResult(null);
     setNetworkError(null);
     setShowAll(false);
@@ -331,6 +161,7 @@ export default function ImportCSVPage() {
           .filter((c) => c.h !== "" && c.key === null)
           .map((c) => c.h);
         setUnknownHeaders(unknown);
+        setNoProjectColumn(!hasProjectColumn(mapped));
         const rows = parseRows(raw);
         setParsedRows(rows);
       } catch (err) {
@@ -363,14 +194,18 @@ export default function ImportCSVPage() {
     if (file) handleFile(file);
   };
 
+  // Two steps: the first click previews (?dry=1, nothing written) and lists every
+  // field that would change — the import overwrites staffing from the tracker, so a
+  // hand-corrected PM is otherwise reverted unseen. Only the second click writes.
+  const dry = !result?.dry;
   const handleImport = async () => {
-    if (!parsedRows.length || importing) return;
-    setImporting(true);
+    if (!parsedRows.length || importing || noProjectColumn) return;
+    setImporting(dry ? "check" : "import");
     setResult(null);
     setNetworkError(null);
 
     try {
-      const res = await fetch("/api/admin/import-csv", {
+      const res = await fetch(`/api/admin/import-csv${dry ? "?dry=1" : ""}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rows: parsedRows }),
@@ -387,13 +222,13 @@ export default function ImportCSVPage() {
         const msg =
           data?.error || `Import failed (HTTP ${res.status} ${res.statusText}).`;
         setNetworkError(msg);
-        notify("err", "Import failed");
+        notify("err", dry ? "Preview failed" : "Import failed");
         return;
       }
       setResult(data);
       if (data?.error) {
-        notify("err", "Import failed");
-      } else {
+        notify("err", dry ? "Preview failed" : "Import failed");
+      } else if (!dry) {
         notify("ok", `Imported · ${data?.updated ?? 0} updated`);
       }
     } catch (err) {
@@ -403,7 +238,7 @@ export default function ImportCSVPage() {
       setNetworkError(msg);
       notify("err", "Network error");
     } finally {
-      setImporting(false);
+      setImporting("");
     }
   };
 
@@ -418,18 +253,26 @@ export default function ImportCSVPage() {
     return [...ordered, ...rest];
   }, [parsedRows]);
 
+  // Dry-run changes grouped by project, in first-seen order.
+  const changeGroups = useMemo(() => {
+    const m = new Map<string, NonNullable<ImportResult["changes"]>>();
+    for (const c of result?.changes ?? []) m.set(c.project, [...(m.get(c.project) ?? []), c]);
+    return [...m];
+  }, [result]);
+
   const PREVIEW_CAP = 5;
   const previewRows = showAll ? parsedRows : parsedRows.slice(0, PREVIEW_CAP);
   const hiddenCount = parsedRows.length - previewRows.length;
 
+  const rowsLabel = `${parsedRows.length} row${parsedRows.length === 1 ? "" : "s"}`;
   const importBtn = (
     <button
       className="btn btn-dark"
       onClick={handleImport}
-      disabled={importing}
+      disabled={!!importing || noProjectColumn}
       style={{
-        cursor: importing ? "not-allowed" : "pointer",
-        opacity: importing ? 0.7 : 1,
+        cursor: !!importing || noProjectColumn ? "not-allowed" : "pointer",
+        opacity: !!importing || noProjectColumn ? 0.5 : 1,
         display: "flex",
         alignItems: "center",
         gap: 8,
@@ -448,10 +291,12 @@ export default function ImportCSVPage() {
               animation: "spin 0.7s linear infinite",
             }}
           />
-          Importing…
+          {importing === "check" ? "Checking…" : "Importing…"}
         </>
+      ) : dry ? (
+        `Preview changes for ${rowsLabel}`
       ) : (
-        `Import ${parsedRows.length} row${parsedRows.length === 1 ? "" : "s"}`
+        `Import ${rowsLabel}`
       )}
     </button>
   );
@@ -464,7 +309,8 @@ export default function ImportCSVPage() {
         <AddProjectsTabs current="/admin/import" />
         <p className="subcopy">
           Upload a CSV exported from the Spark! PM tracker Google Sheet. Columns are matched
-          case-insensitively — unrecognized columns are ignored. Rows that don&apos;t match
+          case-insensitively — unrecognized columns are ignored. You see every change
+          before anything is written. Rows that don&apos;t match
           an existing project are queued in the{" "}
           <Link href="/admin/inbox" style={{ color: ACCENT }}>
             import inbox
@@ -551,6 +397,14 @@ export default function ImportCSVPage() {
 
         {/* ── Parse error ── */}
         {parseError && <div style={errBoxStyle}>{parseError}</div>}
+
+        {/* ── No project column: nothing could be imported ── */}
+        {noProjectColumn && parsedRows.length > 0 && !parseError && (
+          <div style={errBoxStyle} role="alert">
+            No column holds the project name, so no row can be imported. Name one column
+            &ldquo;Project&rdquo; (or include the &ldquo;PD Links&rdquo; column from the tracker) and upload again.
+          </div>
+        )}
 
         {/* ── Unrecognized column headers ── */}
         {unknownHeaders.length > 0 && !parseError && (
@@ -762,8 +616,14 @@ export default function ImportCSVPage() {
                     marginBottom: 10,
                   }}
                 >
-                  Import complete
+                  {result.dry ? "Preview — nothing has been written yet" : "Import complete"}
                 </div>
+                {result.dry && (
+                  <div style={{ fontSize: 13.5, color: "var(--sec)", marginBottom: 12, lineHeight: 1.5 }}>
+                    Check the changes below, especially staff names: the tracker&apos;s value replaces
+                    one corrected by hand. Then press <strong>Import {rowsLabel}</strong>.
+                  </div>
+                )}
                 <div
                   style={{
                     display: "grid",
@@ -773,8 +633,17 @@ export default function ImportCSVPage() {
                 >
                   {[
                     { label: "Received", value: result.received ?? 0 },
-                    { label: "Updated", value: result.updated ?? 0 },
-                    { label: "New in inbox", value: result.inboxedNew ?? result.inboxed ?? 0 },
+                    // A dry run cannot tell a new inbox row from a re-seen one
+                    // (lib/import.ts counts every one as inserted), so it shows the total.
+                    ...(result.dry
+                      ? [
+                          { label: "Will update", value: result.updated ?? 0 },
+                          { label: "Go to inbox", value: result.inboxed ?? 0 },
+                        ]
+                      : [
+                          { label: "Updated", value: result.updated ?? 0 },
+                          { label: "New in inbox", value: result.inboxedNew ?? result.inboxed ?? 0 },
+                        ]),
                     { label: "Skipped", value: result.skippedCount ?? 0 },
                   ].map(({ label, value }) => (
                     <div
@@ -813,6 +682,43 @@ export default function ImportCSVPage() {
                   ))}
                 </div>
 
+                {result.dry && (
+                  <div style={{ marginTop: 16 }}>
+                    <div style={nameListLabelStyle}>
+                      What changes on existing projects · {changeGroups.length}
+                    </div>
+                    {changeGroups.length === 0 ? (
+                      <div style={{ fontSize: 13, color: "var(--sec)" }}>
+                        No existing project changes.
+                      </div>
+                    ) : (
+                      <div style={{ display: "grid", gap: 10 }}>
+                        {changeGroups.map(([id, cs]) => (
+                          <div key={id} style={{ border: "1px solid var(--line, #e2e5e3)", borderRadius: 8, overflow: "hidden", background: "var(--card-bg, #fff)" }}>
+                            <div style={{ padding: "8px 12px", fontSize: 13.5, borderBottom: "1px solid var(--rowsep)" }}>
+                              <Link href={`/admin/projects/${id}`} className="inlink" target="_blank">
+                                {cs[0].tracker}
+                              </Link>
+                            </div>
+                            {cs.map((c, i) => {
+                              const from = prettyValue(c.from), to = prettyValue(c.to);
+                              return (
+                                <div key={i} style={{ display: "grid", gridTemplateColumns: "minmax(120px, 170px) 1fr", gap: 14, padding: "7px 12px", fontSize: 13 }}>
+                                  <span style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--faint)" }}>{prettyField(c.field)}</span>
+                                  <span style={{ minWidth: 0, overflowWrap: "anywhere" }} title={c.to}>
+                                    {to || <span style={{ color: "var(--faint)" }}>cleared</span>}
+                                    {from && <span style={{ color: "var(--faint)" }}> · was: {from}</span>}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Unmatched project names. Split by whether they were actually
                     queued: the old label said "(queued in inbox)" for the whole
                     list, including the email addresses and one-character cells
@@ -823,8 +729,8 @@ export default function ImportCSVPage() {
                     <div style={nameListLabelStyle}>
                       Unmatched project names
                       {result.notInboxed && result.notInboxed.length > 0
-                        ? ` (${result.skipped.length - result.notInboxed.length} queued in inbox, ${result.notInboxed.length} ignored as noise)`
-                        : " (queued in inbox)"}
+                        ? ` (${result.skipped.length - result.notInboxed.length} ${result.dry ? "will be " : ""}queued in inbox, ${result.notInboxed.length} ignored as noise)`
+                        : ` (${result.dry ? "will be " : ""}queued in inbox)`}
                     </div>
                     <div
                       style={{
@@ -850,7 +756,7 @@ export default function ImportCSVPage() {
                         </>
                       )}
                     </div>
-                    <div style={{ marginTop: 8 }}>
+                    {!result.dry && <div style={{ marginTop: 8 }}>
                       <Link
                         href="/admin/inbox"
                         style={{
@@ -862,7 +768,7 @@ export default function ImportCSVPage() {
                       >
                         Open the import inbox →
                       </Link>
-                    </div>
+                    </div>}
                   </div>
                 )}
 
@@ -953,7 +859,7 @@ export default function ImportCSVPage() {
                   </div>
                 )}
 
-                {(result.inboxed ?? 0) > 0 && (
+                {!result.dry && (result.inboxed ?? 0) > 0 && (
                   <div style={{ marginTop: 14 }}>
                     <Link
                       href="/admin/inbox"

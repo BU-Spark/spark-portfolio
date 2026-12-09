@@ -36,5 +36,8 @@ export async function POST(req: Request) {
   // client-supplied org would reopen exactly the hole this route used to be.
   // Rows naming another team's project come back in `crossOrg` rather than being
   // silently skipped or turned into duplicate inbox entries.
-  return Response.json(await runImport(rows, g.actor.org));
+  // ?dry=1 returns `changes` and writes nothing; the page previews with it before
+  // the real import, because the sync overwrites hand-corrected staffing.
+  const dry = new URL(req.url).searchParams.get("dry") === "1";
+  return Response.json(await runImport(rows, g.actor.org, dry));
 }
