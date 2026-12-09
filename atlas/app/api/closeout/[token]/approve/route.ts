@@ -12,7 +12,7 @@ import { requireProject } from "@/lib/actor";
 import { approveCloseout, getPeopleMap, type CloseoutTarget } from "@/lib/db";
 import { answeredClientQuestions, hasBlockers } from "@/lib/closeout";
 import { newProjectRun, pmNameFor } from "@/lib/closeout-start";
-import { clientTitle } from "@/lib/project-title";
+import { clientName, clientTitle } from "@/lib/project-title";
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -45,7 +45,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const directory = (await getPeopleMap()).values();
     const run = newProjectRun(draft, c.request.term ?? "", pmNameFor(draft, pmEmail, directory));
     if (body.as === "new") {
-      target = { kind: "create", title: clientTitle(draft.title, draft.partner), partner: draft.partner, run };
+      target = { kind: "create", title: clientTitle(draft.title, draft.partner), partner: clientName(draft.partner), run };
     } else if (body.as === "attach" && typeof body.attachTo === "string" && body.attachTo) {
       // The approver must be able to edit the project too; approveCloseout also
       // requires it to belong to the request's team.
