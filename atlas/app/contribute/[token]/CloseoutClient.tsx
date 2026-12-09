@@ -7,6 +7,7 @@
 // so the browser never decides what is allowed. Screenshots reuse the token
 // upload endpoint and <ImageSlot>, exactly like the screenshot-only page.
 import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
+import Link from "next/link";
 import ImageSlot from "@/components/ImageSlot";
 import { keyToUrl } from "@/lib/imageClient";
 import { clientTitle } from "@/lib/project-title";
@@ -212,7 +213,9 @@ export default function CloseoutClient({
         body: JSON.stringify({ draft }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 410) setGone(true);
+      // A 410 mid-edit keeps the form mounted (the banner explains); unmounting it
+      // would throw away everything typed since the last save.
+      setGone(res.status === 410);
       if (Array.isArray(data.problems)) setProblems(data.problems);
       return { ok: res.ok, error: data.error as string | undefined, status: res.status };
     },
@@ -277,6 +280,7 @@ export default function CloseoutClient({
   const refetchImages = useCallback(async () => {
     const res = await fetch(endpoint);
     if (res.status === 410 || res.status === 404) return setGone(true);
+    setGone(false);
     const data = await res.json().catch(() => null);
     if (data?.images) setImages(data.images as string[]);
   }, [endpoint]);
@@ -305,19 +309,7 @@ export default function CloseoutClient({
   const expires = new Date(expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
   // ── Terminal-ish states ───────────────────────────────────────────────────
-  if (gone) {
-    return (
-      <>
-        <div className="page-eyebrow">Semester close-out</div>
-        <h1 className="page" style={{ fontSize: 24 }}>This link is no longer active</h1>
-        <p className="subcopy">
-          It may have expired, or a teammate already submitted it. Questions? Email{" "}
-          <a href={`mailto:${replyTo}`}>{replyTo}</a>.
-        </p>
-      </>
-    );
-  }
-
+  // (An expired or invalid link on first load is handled by page.tsx.)
   if (submitted) {
     return (
       <>
@@ -514,6 +506,22 @@ export default function CloseoutClient({
                 </button>
               );
             })}
+            {/* A topic dropped from the list since it was saved blocks submit, so it
+                must stay visible and removable here. */}
+            {draft.topics
+              .filter((t) => !topicVocabulary.includes(t))
+              .map((t) => (
+                <button
+                  key={`stale-${t}`}
+                  type="button"
+                  className="co-topic"
+                  aria-pressed
+                  aria-label={`Remove ${t}, no longer listed`}
+                  onClick={() => set("topics", draft.topics.filter((x) => x !== t))}
+                >
+                  {t} (no longer listed) ×
+                </button>
+              ))}
           </div>
           <Issues list={at("topics")} />
         </div>
@@ -807,6 +815,15 @@ export default function CloseoutClient({
       </Card>
 
       <div className="co-foot">
+        {gone && (
+          <div role="alert" style={{ flexBasis: "100%", fontSize: 13.5, lineHeight: 1.5, color: "var(--ink)", background: "var(--amber-bg)", border: "1px solid var(--amber-line)", borderRadius: 8, padding: "10px 12px" }}>
+            <strong>This wrap-up link is no longer open, so your latest changes were not saved.</strong>{" "}
+            It may have expired, or a teammate already submitted it. Your edits are still in the form below: copy
+            anything you need, then <button type="button" className="co-pdhint-btn" style={{ display: "inline", padding: 0, font: "inherit" }} onClick={() => window.location.reload()}>reload this page</button>{" "}
+            to see where it stands, or start again at <Link href="/wrap-up">/wrap-up</Link>. Questions? Email{" "}
+            <a href={`mailto:${replyTo}`}>{replyTo}</a>.
+          </div>
+        )}
         <div className="status" aria-live="polite">
           {error ? (
             <span style={{ color: "var(--danger)" }}>{error}</span>
