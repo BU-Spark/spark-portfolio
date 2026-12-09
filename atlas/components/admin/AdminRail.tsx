@@ -87,6 +87,7 @@ export default function AdminRail() {
       { href: "/admin/people", label: "People", icon: "people" },
       { href: "/admin/import/pd", label: "Add projects", icon: "import", also: ["/admin/import", "/admin/new", "/admin/inbox"] },
       { href: "/admin/closeout", label: "Semester close-out", icon: "approvals", also: ["/admin/uploads", "/admin/bulk-uploads"] },
+      { href: "/admin/one-pager", label: "Topic one-pager", icon: "media" },
     ]},
     // Settings is for every admin now: non-supers see only its Admins tab.
     { title: "Admin", items: [
