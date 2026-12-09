@@ -12,7 +12,9 @@ export function clientTitle(title: string, partner: string): string {
   // Drop a client name the PM already typed in front, with or without its brackets
   // ("GOSPEL Christian…", "[GOSPEL] - …").
   const core = c.replace(/^\[\s*(.*?)\s*\]$/, "$1").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const lead = new RegExp(`^\\[?${core}\\]?(?=[\\s:–—-]|$)[\\s:–—-]*`, "i");
-  const rest = t.replace(lead, "").trim();
-  return `${c}: ${rest || t}`;
+  const lead = new RegExp(`^\\[?${core}\\]?(?=[\\s:|–—-]|$)[\\s:|–—-]*`, "i");
+  let rest = t.replace(lead, "").trim();
+  // "UmpScores App" → "UmpScores: UmpScores App", not "UmpScores: App".
+  if (rest !== t && rest.split(/\s+/).length < 2) rest = t;
+  return `${c}: ${rest}`;
 }

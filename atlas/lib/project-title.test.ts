@@ -7,13 +7,17 @@ describe("clientTitle", () => {
   });
   it("keeps the client's brackets and drops a prefix the PM already typed", () => {
     expect(clientTitle("GOSPEL Christian Supremacy Tracker", "[GOSPEL]")).toBe("[GOSPEL]: Christian Supremacy Tracker");
-    expect(clientTitle("[gospel] - Tracker", "GOSPEL")).toBe("GOSPEL: Tracker");
+    expect(clientTitle("[gospel] - Hate Tracker", "GOSPEL")).toBe("GOSPEL: Hate Tracker");
   });
   it("keeps a title that is already formatted", () => {
     expect(clientTitle("NOVO MOBILITY: Moto-Taxi Ecosystem", "NOVO MOBILITY")).toBe("NOVO MOBILITY: Moto-Taxi Ecosystem");
   });
   it("does not eat a word that only starts like the client", () => {
     expect(clientTitle("APLLication Tracker", "APLL")).toBe("APLL: APLLication Tracker");
+  });
+  it("treats | as a separator and keeps a lone leftover word with its name", () => {
+    expect(clientTitle("See Jane | Representation Database", "See Jane")).toBe("See Jane: Representation Database");
+    expect(clientTitle("UmpScores App", "UmpScores")).toBe("UmpScores: UmpScores App");
   });
   it("needs both parts", () => {
     expect(clientTitle("Tracker", "")).toBe("Tracker");
