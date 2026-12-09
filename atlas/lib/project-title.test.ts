@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientTitle } from "./project-title";
+import { clientTitle, resolveProjectPick } from "./project-title";
 
 describe("clientTitle", () => {
   it("joins client and project", () => {
@@ -26,5 +26,25 @@ describe("clientTitle", () => {
   });
   it("needs both parts", () => {
     expect(clientTitle("Tracker", "")).toBe("Tracker");
+  });
+});
+
+describe("resolveProjectPick", () => {
+  const ps = [
+    { id: "food-finder", title: "City of Boston: Food Finder" },
+    { id: "twin-a", title: "Twin" },
+    { id: "twin-b", title: "twin" },
+    { id: "phase", title: "Mapper (Phase 2)" },
+  ];
+  it("resolves an id, a datalist pick and a unique title", () => {
+    expect(resolveProjectPick("food-finder", ps)?.id).toBe("food-finder");
+    expect(resolveProjectPick("City of Boston: Food Finder (food-finder)", ps)?.id).toBe("food-finder");
+    expect(resolveProjectPick("  city of boston: food finder ", ps)?.id).toBe("food-finder");
+    expect(resolveProjectPick("Mapper (Phase 2)", ps)?.id).toBe("phase");
+  });
+  it("refuses free text, blanks and ambiguous titles", () => {
+    expect(resolveProjectPick("Food Finder", ps)).toBeNull();
+    expect(resolveProjectPick("", ps)).toBeNull();
+    expect(resolveProjectPick("TWIN", ps)).toBeNull();
   });
 });

@@ -71,6 +71,11 @@ export default async function ProjectPage({
     // Slug may belong to a record that was merged away — 308 to the survivor.
     const to = await getProjectRedirect(slug);
     if (to && to !== slug) redirect(`/projects/${to}`);
+    // A signed-out visitor can't tell a BU-only project from a missing one, and a
+    // 404 saying it "doesn't exist" sends them away. Send them to sign in and back
+    // here instead. Every missing slug gets this same response, so it reveals
+    // nothing about which BU-only projects exist.
+    if (!signedIn) redirect(`/login?callbackUrl=${encodeURIComponent(`/projects/${slug}`)}`);
     notFound();
   }
 

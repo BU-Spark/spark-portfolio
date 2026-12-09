@@ -15,7 +15,7 @@
 // inline, so it is centred in the viewport instead of wherever the page ends.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { missingFields } from "@/lib/suggest";
+import { missingFields, toHttpUrl } from "@/lib/suggest";
 import type { Project } from "@/lib/types";
 
 const ACCENT = "#0fa392";
@@ -52,6 +52,7 @@ export default function SuggestEdit({
   const [topics, setTopics] = useState<string[]>([]);
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
+  const [urlErrors, setUrlErrors] = useState<Field[]>([]);
   const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -116,15 +117,29 @@ export default function SuggestEdit({
   }, [open, state]);
 
   async function submit() {
-    setState("sending");
     setError(null);
     const body: Record<string, unknown> = { projectId: project.id };
+    const badUrls: Field[] = [];
     for (const f of offer) {
       if (f === "topics") continue;
       const v = (vals[f] ?? "").trim();
       if (!v) continue;
+      if (f.endsWith("Url")) {
+        // The API drops anything that isn't an http(s) URL, so check here with the
+        // same rule and say so, instead of "sent" with the link silently gone.
+        const u = toHttpUrl(v);
+        if (!u) badUrls.push(f);
+        body[f] = u;
+        continue;
+      }
       body[f] = f === "tech" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v;
     }
+    setUrlErrors(badUrls);
+    if (badUrls.length) {
+      document.getElementById(`sg-${badUrls[0]}`)?.focus();
+      return;
+    }
+    setState("sending");
     if (topics.length) body.topics = topics;
     const res = await fetch("/api/suggest", {
       method: "POST",
@@ -292,9 +307,18 @@ export default function SuggestEdit({
                       type={f.endsWith("Url") ? "url" : "text"}
                       placeholder={f.endsWith("Url") ? "https://…" : undefined}
                       value={vals[f] ?? ""}
-                      aria-describedby={HINT[f] ? `sg-${f}-hint` : undefined}
-                      onChange={(e) => set(f)(e.target.value)}
+                      aria-invalid={urlErrors.includes(f) || undefined}
+                      aria-describedby={urlErrors.includes(f) ? `sg-${f}-err` : HINT[f] ? `sg-${f}-hint` : undefined}
+                      onChange={(e) => {
+                        set(f)(e.target.value);
+                        if (urlErrors.includes(f)) setUrlErrors((p) => p.filter((x) => x !== f));
+                      }}
                     />
+                  )}
+                  {urlErrors.includes(f) && (
+                    <div id={`sg-${f}-err`} className="sg-field-err">
+                      That isn&rsquo;t a web address. Use a full link, like https://github.com/org/repo.
+                    </div>
                   )}
                   {HINT[f] && (
                     <div id={`sg-${f}-hint`} className="sg-hint">
@@ -372,6 +396,8 @@ const CSS = `
 .sg-field { margin-bottom: 20px; }
 .sg-label { display: block; margin-bottom: 7px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em;
   text-transform: uppercase; color: #7d8287; }
+.sg-field-err { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: #991b1b; }
+.sg-panel .fld[aria-invalid="true"] { border-color: #d9534f; }
 .sg-hint { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: #8a8f94; }
 .sg-panel .fld { transition: border-color .15s, box-shadow .15s; }
 .sg-panel .fld:focus { border-color: ${ACCENT}; box-shadow: 0 0 0 3px ${ACCENT}26; }

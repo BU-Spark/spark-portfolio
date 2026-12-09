@@ -36,6 +36,7 @@ export default function PersonProfilePage() {
 
   // Edit + merge state (editing relocated here from the directory).
   const [editing, setEditing] = useState(false);
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [aliases, setAliases] = useState("");
   const [notes, setNotes] = useState("");
@@ -50,6 +51,7 @@ export default function PersonProfilePage() {
       .then((d) => {
         if (d?.profile) {
           setP(d.profile);
+          setName(d.profile.name ?? "");
           setEmail(d.profile.email ?? "");
           setAliases((d.profile.aliases ?? []).join(", "));
           setNotes(d.profile.notes ?? "");
@@ -69,11 +71,12 @@ export default function PersonProfilePage() {
   const active = p ? activeAt(p.roles, now) : [];
 
   const resetFields = (cur: Profile) => {
+    setName(cur.name);
     setEmail(cur.email ?? "");
     setAliases(cur.aliases.join(", "));
     setNotes(cur.notes ?? "");
   };
-  const dirty = editing && !!p && (email !== (p.email ?? "") || aliases !== p.aliases.join(", ") || notes !== (p.notes ?? ""));
+  const dirty = editing && !!p && (name !== p.name || email !== (p.email ?? "") || aliases !== p.aliases.join(", ") || notes !== (p.notes ?? ""));
   const { guardedPush } = useUnsavedGuard(dirty);
   // Client-side <Link> navigation never fires beforeunload; confirm it here.
   const guardLink = (href: string) => (e: React.MouseEvent) => {
@@ -83,8 +86,9 @@ export default function PersonProfilePage() {
   };
 
   const save = async () => {
-    if (!p) return;
+    if (!p || !name.trim()) return;
     const fields = {
+      name: name.trim(),
       email: email.trim() || null, notes: notes.trim() || null,
       aliases: aliases.split(",").map((a) => a.trim()).filter(Boolean),
     };
@@ -236,10 +240,11 @@ export default function PersonProfilePage() {
                   <div className="eyebrow" style={{ marginBottom: 14 }}>Contact &amp; details</div>
                   {editing ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      <div><label className="lab" htmlFor="person-name">Name</label><input id="person-name" className="fld" value={name} onChange={(e) => setName(e.target.value)} required /></div>
                       <div><label className="lab">Email</label><input className="fld" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="email@bu.edu" /></div>
                       <div><label className="lab">Aliases (comma-separated)</label><input className="fld" value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="maya, m. patel" /></div>
                       <div><label className="lab">Internal note</label><textarea className="fld" value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} placeholder="Admin-only note" /></div>
-                      <button className="btn btn-teal" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>
+                      <button className="btn btn-teal" onClick={save} disabled={saving || !name.trim()}>{saving ? "Saving…" : "Save changes"}</button>
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
