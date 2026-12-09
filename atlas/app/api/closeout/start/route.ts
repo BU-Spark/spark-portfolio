@@ -9,7 +9,8 @@
 //       → that project's close-out for the term (reused exactly as "Send links" does)
 //   - anything else → a close-out with NO project; the program lead creates the
 //       project on approval, or attaches it to an existing one
-// Repeat starts for the same account + project + term reuse the live request.
+// Repeat starts for the same account + project + term reuse the live request, and
+// an expired, unsubmitted one is revived for 14 days so its draft is not lost.
 import {
   getProjectsForList,
   getAliasMap,
@@ -19,6 +20,7 @@ import {
   listOpenSelfStarted,
   createSelfStartedCloseout,
   countRecentSelfStarts,
+  query,
 } from "@/lib/db";
 import { actor } from "@/lib/actor";
 import { isAdminActor } from "@/lib/authz";
@@ -26,7 +28,7 @@ import { checkRateLimit, clientIp } from "@/lib/ratelimit";
 import { sessionEmail, closeoutOrg } from "@/lib/closeout-server";
 import { buildIndex } from "@/lib/import-match";
 import { cleanStartInput, decideStart, onFileEmails, sameProposed, startTerm, START_LIMITS } from "@/lib/closeout-start";
-import { termsEqual } from "@/lib/semester";
+import { canonicalTerm, termsEqual } from "@/lib/semester";
 
 // New rows one account may create per day, whatever Upstash says (it ships dormant).
 const DAILY_STARTS = 10;
@@ -37,6 +39,28 @@ function base(req: Request): string {
 }
 const back = (req: Request, path: string) => Response.redirect(`${base(req)}${path}`, 303);
 const fail = (req: Request, code: string) => back(req, `/wrap-up?e=${code}`);
+
+// Starting again after a link expired used to mint a fresh, empty request and strand
+// the saved draft. These two give the expired one back instead, for another 14 days.
+// ponytail: raw SQL here, not lib/db.ts, to keep this fix to the start route.
+async function revive(token: string): Promise<void> {
+  await query(
+    `UPDATE upload_requests SET expires_at = now() + interval '14 days'
+      WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at <= now()`,
+    [token]
+  );
+}
+
+/** This PM's expired, still-open project-less close-outs for the term, newest first. */
+function listExpiredSelfStarted(email: string, term: string, org: string) {
+  return query<{ token: string; title: string | null }>(
+    `SELECT token, proposed->>'title' AS title FROM upload_requests
+      WHERE kind = 'closeout' AND project_id IS NULL AND started_by = $1 AND term = $2 AND org = $3
+        AND status = 'open' AND expires_at <= now()
+      ORDER BY created_at DESC LIMIT 50`,
+    [email, canonicalTerm(term) || term, org]
+  );
+}
 
 export async function POST(req: Request) {
   // Same-origin form posts only (the session cookie is SameSite=Lax already; this
@@ -88,10 +112,13 @@ export async function POST(req: Request) {
 
   if (decision.kind === "project") {
     // Reuse exactly as "Send links" does: a submitted or signed-off close-out is
-    // the one (its page says so); an open one is reused until it expires.
-    const reuse =
-      latest && (latest.status !== "open" || new Date(latest.expiresAt).getTime() > Date.now()) ? latest : null;
-    if (reuse) return back(req, `/contribute/${reuse.token}`);
+    // the one (its page says so), and so is an open one. An expired open one is
+    // revived rather than replaced, so its saved draft is kept: this PM is on file
+    // for the project, the same check that lets them reuse it while it is live.
+    if (latest) {
+      if (latest.status === "open" && new Date(latest.expiresAt).getTime() <= Date.now()) await revive(latest.token);
+      return back(req, `/contribute/${latest.token}`);
+    }
     if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
     const token = await createSelfStartedCloseout({ projectId: decision.project.id, org, term, startedBy: email, proposed: null });
     return back(req, `/contribute/${token}`);
@@ -99,6 +126,11 @@ export async function POST(req: Request) {
 
   const mine = (await listOpenSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
   if (mine) return back(req, `/contribute/${mine.token}`);
+  const expired = (await listExpiredSelfStarted(email, term, org)).find((r) => sameProposed(r.title ?? "", input.name));
+  if (expired) {
+    await revive(expired.token);
+    return back(req, `/contribute/${expired.token}`);
+  }
   if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
   const token = await createSelfStartedCloseout({
     projectId: null,

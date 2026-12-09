@@ -4,9 +4,16 @@
 //
 // Close-out links send their form here too: validated server-side, refused with
 // the problems list on any blocker, otherwise stored + submitted in one write.
-import { submitUploadRequest, getUploadRequest, submitCloseout } from "@/lib/db";
+import { submitUploadRequest, getUploadRequest, submitCloseout, getProjectAdmin } from "@/lib/db";
 import { readCloseoutBody, sessionEmail } from "@/lib/closeout-server";
 import { hasBlockers } from "@/lib/closeout";
+import { emailConfigured, sendWrapUpNotice } from "@/lib/email";
+
+function baseUrl(req: Request): string {
+  const explicit = process.env.NEXT_PUBLIC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  return new URL(req.url).origin;
+}
 
 export async function POST(
   req: Request,
@@ -29,7 +36,24 @@ export async function POST(
     if (!(await submitCloseout(token, r.draft, r.draft.programLead, await sessionEmail()))) {
       return Response.json({ error: "This link has expired or was already submitted." }, { status: 410 });
     }
-    return Response.json({ ok: true, problems: r.problems });
+    // Tell the chosen lead it is waiting (best-effort; the submit has already landed).
+    // ponytail: a PM who loops submit → reopen → submit emails the lead each time;
+    // add a per-token cooldown if that ever happens.
+    let leadEmailed = false;
+    if (r.draft.programLead && emailConfigured()) {
+      const projectTitle = (row.projectId && (await getProjectAdmin(row.projectId))?.title) || r.draft.title || "a project";
+      leadEmailed = (
+        await sendWrapUpNotice({
+          kind: "submitted",
+          to: r.draft.programLead,
+          url: `${baseUrl(req)}/admin/closeout/${encodeURIComponent(token)}`,
+          projectTitle,
+          term: row.term,
+        })
+      ).sent;
+    }
+    // Only a yes/no: the lead's address is not for a token-only caller.
+    return Response.json({ ok: true, problems: r.problems, leadEmailed });
   }
 
   const ok = await submitUploadRequest(token);

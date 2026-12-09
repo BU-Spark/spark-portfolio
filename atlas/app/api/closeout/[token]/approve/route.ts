@@ -13,6 +13,8 @@ import { approveCloseout, getPeopleMap, type CloseoutTarget } from "@/lib/db";
 import { answeredClientQuestions, hasBlockers } from "@/lib/closeout";
 import { newProjectRun, pmNameFor } from "@/lib/closeout-start";
 import { clientName, clientTitle } from "@/lib/project-title";
+import { emailConfigured, sendWrapUpNotice } from "@/lib/email";
+import { BU_VISIBLE, type Visibility } from "@/lib/data";
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -87,5 +89,29 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   );
   if (!r.ok) return Response.json({ error: r.error }, { status: 400 });
   revalidateTag("projects", { expire: 0 });
-  return Response.json({ ok: true, projectId: r.projectId });
+
+  // Tell the PM it is done. Best-effort: approval already committed, and a send
+  // that fails or never happens only changes what the response reports.
+  const to = c.request.submittedBy ?? c.request.emailedTo ?? c.request.recipient;
+  let emailed = false;
+  if (to && emailConfigured()) {
+    emailed = (
+      await sendWrapUpNotice({
+        kind: "approved",
+        to,
+        url: `${baseUrl(req)}/projects/${encodeURIComponent(r.projectId)}`,
+        projectTitle: c.project?.title || (target.kind === "create" ? target.title : draft.title) || "your project",
+        term: c.request.term,
+        // Only an existing project's visibility is known here; a created one is hidden.
+        visible: !!c.project && BU_VISIBLE.includes(c.project.visibility as Visibility),
+      })
+    ).sent;
+  }
+  return Response.json({ ok: true, projectId: r.projectId, emailed, to: emailed ? to : null });
+}
+
+function baseUrl(req: Request): string {
+  const explicit = process.env.NEXT_PUBLIC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  return new URL(req.url).origin;
 }

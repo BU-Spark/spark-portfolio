@@ -39,6 +39,7 @@ export type Invite = {
   term?: string | null;
   note?: string | null; // a sign-off "send back" note, shown in the email
   reminder?: boolean; // close-out only: the "link expires soon" nudge, same link
+  sentBack?: boolean; // screenshots only: an admin sent them back (the note is optional there)
 };
 
 function closeoutReminderEmail({ to, url, projectTitle, term }: Invite, expires: string) {
@@ -114,6 +115,7 @@ function inviteEmail(invite: Invite) {
   if (invite.kind === "closeout") {
     return invite.reminder ? closeoutReminderEmail(invite, expires) : closeoutEmail(invite, expires);
   }
+  if (invite.sentBack) return screenshotsSentBackEmail(invite, expires);
   return {
     from: FROM,
     replyTo: REPLY_TO,
@@ -133,6 +135,85 @@ function inviteEmail(invite: Invite) {
              expires on ${expires}. You can forward it to a teammate. No login required.</p>
         </div>`,
   };
+}
+
+function screenshotsSentBackEmail({ to, url, projectTitle, note }: Invite, expires: string) {
+  return {
+    from: FROM,
+    replyTo: REPLY_TO,
+    to,
+    subject: `Changes requested: screenshots for "${projectTitle}" — BU Spark!`,
+    html: `
+        <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
+          <p>Hi,</p>
+          <p>BU Spark! looked at the screenshots you sent for
+             <strong>${escapeHtml(projectTitle)}</strong> and sent them back for changes${note ? ":" : "."}</p>
+          ${
+            note
+              ? `<blockquote style="margin:0 0 14px;padding:10px 14px;background:#fdf3dd;border-left:3px solid #9a6a00;color:#5a4300">
+                   ${escapeHtml(note)}</blockquote>`
+              : ""
+          }
+          <p>Your screenshots are still there. Change them on the same link and send them again.</p>
+          <p><a href="${url}" style="display:inline-block;background:#0fa392;color:#fff;
+             text-decoration:none;padding:11px 20px;border-radius:7px;font-weight:600">
+             Update the screenshots →</a></p>
+          <p style="color:#6a6f74;font-size:13px">Or paste this link into your browser:<br>
+             <a href="${url}">${url}</a></p>
+          <p style="color:#9a9a9a;font-size:12.5px">This link expires on ${expires}. No login required.</p>
+        </div>`,
+  };
+}
+
+/** A wrap-up hand-off: "waiting for you" to the program lead, "approved" to the PM. */
+export type WrapUpNotice = {
+  kind: "submitted" | "approved";
+  to: string;
+  url: string;
+  projectTitle: string;
+  term?: string | null;
+  /** approved only: signed-in BU users can already open the project page. */
+  visible?: boolean;
+};
+
+function wrapUpNoticeEmail({ kind, to, url, projectTitle, term, visible }: WrapUpNotice) {
+  const name = `<strong>${escapeHtml(projectTitle)}</strong>${term ? ` (${escapeHtml(term)})` : ""}`;
+  const submitted = kind === "submitted";
+  return {
+    from: FROM,
+    replyTo: REPLY_TO,
+    to,
+    subject: submitted
+      ? `Wrap-up waiting for your sign-off: "${projectTitle}" — BU Spark!`
+      : `Your wrap-up for "${projectTitle}" was approved — BU Spark!`,
+    html: `
+        <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
+          <p>Hi,</p>
+          ${
+            submitted
+              ? `<p>The semester wrap-up for ${name} was sent to you for sign-off.
+                 Check it, then approve it or send it back with a note.</p>`
+              : `<p>Your program lead approved the semester wrap-up for ${name}.
+                 Thank you, there is nothing more you need to do.</p>`
+          }
+          <p><a href="${url}" style="display:inline-block;background:#0fa392;color:#fff;
+             text-decoration:none;padding:11px 20px;border-radius:7px;font-weight:600">
+             ${submitted ? "Review the wrap-up →" : "See the project page →"}</a></p>
+          <p style="color:#6a6f74;font-size:13px">Or paste this link into your browser:<br>
+             <a href="${url}">${url}</a></p>
+          ${
+            !submitted && !visible
+              ? `<p style="color:#9a9a9a;font-size:12.5px">The page opens once BU Spark! adds the
+                 project to the BU Spark! project gallery.</p>`
+              : ""
+          }
+        </div>`,
+  };
+}
+
+/** Best-effort, never throws: { sent: false } when email is off or the send fails. */
+export async function sendWrapUpNotice(n: WrapUpNotice): Promise<{ sent: boolean; error?: string }> {
+  return (await sendBatches([wrapUpNoticeEmail(n)]))[0];
 }
 
 /**
@@ -161,17 +242,23 @@ const BATCH = 100;
 export async function sendUploadInvites(
   invites: Invite[]
 ): Promise<{ sent: boolean; error?: string }[]> {
+  return sendBatches(invites.map(inviteEmail));
+}
+
+type Message = { from: string; replyTo: string; to: string; subject: string; html: string };
+
+async function sendBatches(messages: Message[]): Promise<{ sent: boolean; error?: string }[]> {
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) return invites.map(() => ({ sent: false }));
+  if (!apiKey) return messages.map(() => ({ sent: false }));
   const resend = new Resend(apiKey);
   const out: { sent: boolean; error?: string }[] = [];
-  for (let i = 0; i < invites.length; i += BATCH) {
-    const chunk = invites.slice(i, i + BATCH);
+  for (let i = 0; i < messages.length; i += BATCH) {
+    const chunk = messages.slice(i, i + BATCH);
     let error: string | undefined;
     try {
       // Resend returns an OBJECT error ({ name, message, statusCode }); String()
       // of it is "[object Object]", which hid the real reason once already.
-      const r = await resend.batch.send(chunk.map(inviteEmail));
+      const r = await resend.batch.send(chunk);
       if (r.error) error = errorText(r.error);
     } catch (e) {
       error = e instanceof Error ? e.message : "send failed";

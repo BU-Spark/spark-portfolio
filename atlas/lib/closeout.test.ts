@@ -100,6 +100,16 @@ describe("validateCloseout", () => {
     expect(fields(validateCloseout(draft(), { ...ctx, programLeads: [] }))).toContain("programLead");
     expect(fields(validateCloseout(draft({ programLead: "x@y.edu" }), { ...ctx, programLeads: undefined }))).not.toContain("programLead");
   });
+  it("never tells a PM to reply to an email they may not have (they started from /wrap-up)", () => {
+    const ps = [
+      ...validateCloseout(draft(), { ...ctx, programLeads: [] }),
+      ...validateCloseout(draft(), { ...ctx, runs: [{ term: "Fall 2026", course: "", discipline: "", students: [] }] }),
+    ];
+    const msgs = ps.filter((p) => p.field === "programLead" || p.field === "project").map((p) => p.message);
+    expect(msgs.length).toBe(2);
+    for (const m of msgs) expect(m).toMatch(/Email buspark@bu\.edu with the project name/);
+    expect(ps.some((p) => /reply to the email/i.test(p.message))).toBe(false);
+  });
 });
 
 describe("canApprove", () => {
