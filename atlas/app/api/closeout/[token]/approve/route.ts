@@ -9,7 +9,7 @@
 import { revalidateTag } from "next/cache";
 import { loadCloseout } from "@/lib/closeout-review";
 import { requireProject } from "@/lib/actor";
-import { approveCloseout, getPeopleMap, type CloseoutTarget } from "@/lib/db";
+import { approveCloseout, getPeopleMap, getProjectAdmin, type CloseoutTarget } from "@/lib/db";
 import { answeredClientQuestions, hasBlockers } from "@/lib/closeout";
 import { newProjectRun, pmNameFor } from "@/lib/closeout-start";
 import { clientName, clientTitle } from "@/lib/project-title";
@@ -95,15 +95,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   const to = c.request.submittedBy ?? c.request.emailedTo ?? c.request.recipient;
   let emailed = false;
   if (to && emailConfigured()) {
+    // The project as it stands now: created, attached to, or the one it always had.
+    const p = await getProjectAdmin(r.projectId).catch(() => null);
     emailed = (
       await sendWrapUpNotice({
         kind: "approved",
         to,
         url: `${baseUrl(req)}/projects/${encodeURIComponent(r.projectId)}`,
-        projectTitle: c.project?.title || (target.kind === "create" ? target.title : draft.title) || "your project",
+        projectTitle: p?.title || (target.kind === "create" ? target.title : draft.title) || "your project",
         term: c.request.term,
-        // Only an existing project's visibility is known here; a created one is hidden.
-        visible: !!c.project && BU_VISIBLE.includes(c.project.visibility as Visibility),
+        visible: !!p && BU_VISIBLE.includes(p.visibility as Visibility),
       })
     ).sent;
   }

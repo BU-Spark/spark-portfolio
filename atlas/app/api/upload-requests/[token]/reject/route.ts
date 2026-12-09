@@ -35,12 +35,13 @@ export async function POST(
   if (!ok) return Response.json({ error: "Request not found or not awaiting review." }, { status: 400 });
 
   const url = `${baseUrl(req)}/contribute/${token}`;
-  const r = await getUploadRequest(token); // reject can extend the expiry
+  // The link is already reopened: a failed lookup only means no email, never a 500.
+  const r = await getUploadRequest(token).catch(() => null); // reject can extend the expiry
   const to = r?.emailedTo ?? r?.recipient ?? null;
   if (!r || !to || !emailConfigured()) {
     return Response.json({ ok: true, emailed: false, url, reason: to ? "email is not configured" : "no PM email on file" });
   }
-  const projectTitle = (r.projectId && (await getProjectAdmin(r.projectId))?.title) || "your project";
+  const projectTitle = (r.projectId && (await getProjectAdmin(r.projectId).catch(() => null))?.title) || "your project";
   const sends = await sendUploadInvites([{ to, url, projectTitle, expiresAt: r.expiresAt, note, sentBack: true }]);
   const [row] = await recordSends([{ id: r.projectId ?? token, title: projectTitle, to, token }], sends, markUploadRequestEmailed);
   return Response.json({ ok: true, emailed: row.sent, to, url, reason: row.reason });

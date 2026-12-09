@@ -4,7 +4,7 @@
 //
 // Close-out links send their form here too: validated server-side, refused with
 // the problems list on any blocker, otherwise stored + submitted in one write.
-import { submitUploadRequest, getUploadRequest, submitCloseout, getProjectAdmin } from "@/lib/db";
+import { submitUploadRequest, getUploadRequest, submitCloseout, getProjectAdmin, claimLeadNotice } from "@/lib/db";
 import { readCloseoutBody, sessionEmail } from "@/lib/closeout-server";
 import { hasBlockers } from "@/lib/closeout";
 import { emailConfigured, sendWrapUpNotice } from "@/lib/email";
@@ -37,11 +37,10 @@ export async function POST(
       return Response.json({ error: "This link has expired or was already submitted." }, { status: 410 });
     }
     // Tell the chosen lead it is waiting (best-effort; the submit has already landed).
-    // ponytail: a PM who loops submit → reopen → submit emails the lead each time;
-    // add a per-token cooldown if that ever happens.
+    // claimLeadNotice stops a reopen → resubmit loop from emailing the lead each time.
     let leadEmailed = false;
-    if (r.draft.programLead && emailConfigured()) {
-      const projectTitle = (row.projectId && (await getProjectAdmin(row.projectId))?.title) || r.draft.title || "a project";
+    if (r.draft.programLead && emailConfigured() && (await claimLeadNotice(token).catch(() => false))) {
+      const projectTitle = (row.projectId && (await getProjectAdmin(row.projectId).catch(() => null))?.title) || r.draft.title || "a project";
       leadEmailed = (
         await sendWrapUpNotice({
           kind: "submitted",

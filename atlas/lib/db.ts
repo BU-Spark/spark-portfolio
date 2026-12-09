@@ -2552,6 +2552,9 @@ async function ensureUploadRequestsTable(): Promise<void> {
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS proposed jsonb`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS started_by text`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS submitted_by text`);
+  // Lead "waiting for you" email — mirrors db/migrations/013_closeout_lead_notice.sql.
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_notified_at timestamptz`);
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_notified_to text`);
   await query(
     `DO $$ BEGIN
        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'upload_requests_project_or_org_chk') THEN
@@ -3023,6 +3026,36 @@ export async function listOpenSelfStarted(email: string, term: string, org: stri
   return rows.map(rowToUploadRequest);
 }
 
+/** This PM's expired, still-open project-less close-outs for a term, newest first. */
+export async function listExpiredSelfStarted(email: string, term: string, org: string): Promise<UploadRequest[]> {
+  await ensureUploadRequestsTable();
+  const rows = await query<UploadReqRow>(
+    `SELECT ${UPLOAD_REQ_COLS} FROM upload_requests
+      WHERE kind = 'closeout' AND project_id IS NULL AND started_by = $1 AND term = $2 AND org = $3
+        AND status = 'open' AND expires_at <= now()
+      ORDER BY created_at DESC LIMIT 50`,
+    [email, canonicalTerm(term) || term, org]
+  );
+  return rows.map(rowToUploadRequest);
+}
+
+/**
+ * Starting again after a link expired used to mint a fresh, empty request and strand
+ * the saved draft. This gives the expired one another 14 days instead — only when
+ * this account started it, so nobody can extend a link that was emailed to someone
+ * else. False when the row is not an expired, open close-out this email started.
+ */
+export async function reviveSelfStarted(token: string, email: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests SET expires_at = now() + interval '14 days'
+      WHERE token = $1 AND started_by = $2 AND kind = 'closeout' AND status = 'open' AND expires_at <= now()
+      RETURNING token`,
+    [token, email]
+  );
+  return rows.length > 0;
+}
+
 /** Close-outs started by this account in the last day — a DB-side cap that holds even
  *  when the Upstash limiter is not configured (it ships dormant). */
 export async function countRecentSelfStarts(email: string): Promise<number> {
@@ -3149,6 +3182,27 @@ export async function submitCloseout(
       WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at > now()
       RETURNING token`,
     [token, JSON.stringify(draft), programLead, submittedBy]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Claim the "waiting for you" email to the program lead for a submitted close-out.
+ * A PM can reopen and resubmit on their own, as often as they like, and the lead's
+ * first email already points at the latest version. So it goes again only when the
+ * lead changed, or the lead sent it back since the last one.
+ * ponytail: a PM alternating two leads still emails each time; add a time window if seen.
+ */
+export async function claimLeadNotice(token: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests
+        SET lead_notified_at = now(), lead_notified_to = program_lead
+      WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'
+        AND (lead_notified_at IS NULL OR lead_notified_to IS DISTINCT FROM program_lead
+             OR reviewed_at > lead_notified_at)
+      RETURNING token`,
+    [token]
   );
   return rows.length > 0;
 }
