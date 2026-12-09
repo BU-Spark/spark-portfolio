@@ -563,6 +563,14 @@ select.fld { cursor: pointer; }
 .lrow { display: flex; align-items: center; gap: 14px; padding: 14px 22px; border-top: 1px solid var(--rowsep); cursor: pointer; transition: background .12s; }
 .lrow:first-child { border-top: none; }
 .lrow:hover { background: #f7f9f8; }
+/* Whole-row click target: the title link's ::after covers the row; the row's own
+   buttons sit above it so they still get their clicks. No nested interactive HTML. */
+.lrow { position: relative; }
+.lrow a.stretch { color: inherit; text-decoration: none; }
+.lrow a.stretch::after { content: ""; position: absolute; inset: 0; }
+.lrow a.stretch:focus-visible { outline: none; }
+.lrow:has(a.stretch:focus-visible) { box-shadow: inset 0 0 0 2px var(--teal-deep); }
+.lrow .btn, .lrow button, .lrow .tlink { position: relative; z-index: 1; }
 .lrow .meta { font-family: var(--mono); font-size: 12px; color: var(--sec); margin-top: 4px; }
 .lrow .ttl { font-family: var(--display); font-weight: 600; font-size: 14.5px; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rowact { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
