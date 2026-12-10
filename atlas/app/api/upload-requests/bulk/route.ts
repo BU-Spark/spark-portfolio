@@ -52,7 +52,8 @@ export async function GET(req: Request) {
   // Screenshot links always have a project (010's CHECK); the guard is for the type.
   for (const r of open) if (r.projectId && !openByProject.has(r.projectId)) openByProject.set(r.projectId, r);
   // A PM who already delivered is waiting on us, not the other way round.
-  const awaitingReview = new Set(submitted.map((r) => r.projectId));
+  const submittedByProject = new Map<string, (typeof submitted)[number]>();
+  for (const r of submitted) if (r.projectId && !submittedByProject.has(r.projectId)) submittedByProject.set(r.projectId, r);
   const base = baseUrl(req);
 
   const candidates = projects
@@ -63,8 +64,13 @@ export async function GET(req: Request) {
     .filter((p) => !(p.images && p.images.length)) // needs screenshots
     .map((p) => {
       const pm = (p.pm || "").trim();
-      const pmEmail = pm ? peopleMap.get(normalizeName(pm))?.email ?? null : null;
+      const person = pm ? peopleMap.get(normalizeName(pm)) : undefined;
+      const pmEmail = person?.email ?? null;
       const request = openByProject.get(p.id);
+      const waiting = submittedByProject.get(p.id);
+      // The one request the Wrap-ups board shows a state for: the submitted one
+      // (waiting on review) wins over a live link.
+      const shown = waiting ?? request;
       return {
         id: p.id,
         title: p.title,
@@ -73,8 +79,20 @@ export async function GET(req: Request) {
         openUrl: request ? `${base}/contribute/${request.token}` : null,
         emailedAt: request?.emailedAt ?? null,
         emailedTo: request?.emailedTo ?? null,
-        awaitingReview: awaitingReview.has(p.id),
+        awaitingReview: !!waiting,
         semester: latestTerm(p.runs),
+        terms: (p.runs ?? []).map((r) => r.term).filter(Boolean),
+        pmPersonId: person ? String(person.id) : null,
+        request: shown
+          ? {
+              token: shown.token,
+              status: shown.status,
+              reviewNote: shown.reviewNote,
+              expiresAt: shown.expiresAt,
+              emailedAt: shown.emailedAt ?? null,
+              emailedTo: shown.emailedTo ?? null,
+            }
+          : null,
       };
     });
 

@@ -1,14 +1,18 @@
-// Admin: end-of-semester close-out outreach.
-//   GET  ?term=Fall 2026 → the org's projects with a run that term, each with its
-//        PM, the PM's email (people directory, aliases included) and close-out status
-//   POST { term, projectIds } → create (or reuse) a close-out link per project and
-//        email its PM. Projects with no PM email come back as rows with a reason and
-//        the link to copy — never silently skipped.
+// Admin: the Wrap-ups board.
+//   GET  ?term=Fall 2026 → one row per wrap-up the actor's team can act on: every
+//        project with that semester (its PM, the PM's email from People, the latest
+//        request), plus PM-started ones for projects not in that semester or not in
+//        Atlas yet. Also the program-lead list for the lead select.
+//   POST { term, projectIds, remind? } → create (or reuse) a wrap-up link per
+//        project and email its PM. `remind` sends the reminder wording to wherever
+//        the last email went. A live link emailed in the last 24 hours is skipped.
+//        Rows that were not emailed come back with a reason and the link to copy.
 // Org-scoped like the uploads routes: a worklist shows only what you can act on.
 import { requireAdmin, requireProjects } from "@/lib/actor";
 import {
   getProjectsForList,
   getPeopleMap,
+  getProgramLeads,
   listCloseoutRequests,
   createCloseoutRequest,
   markUploadRequestEmailed,
@@ -16,7 +20,8 @@ import {
 import { sendUploadInvites, recordSends, emailConfigured, type Invite } from "@/lib/email";
 import { normalizeName } from "@/lib/gdocs";
 import { canonicalTerm, termsEqual } from "@/lib/semester";
-import { EMAIL_RE } from "@/lib/closeout";
+import { EMAIL_RE, coerceDraft } from "@/lib/closeout";
+import { remindAgainAt, type BoardRow } from "@/lib/wrapups";
 import type { Project, UploadRequest } from "@/lib/types";
 
 function baseUrl(req: Request): string {
@@ -44,8 +49,6 @@ async function load(term: string, actor: { org: string; isSuper: boolean; id: nu
   ]);
   // Newest first, so the first one seen per project is its current request.
   const latest = new Map<string, UploadRequest>();
-  // Project-less (PM-started, new project) requests have no row here; they are
-  // listed separately as `selfStarted`.
   for (const r of requests) if (r.projectId && !latest.has(r.projectId)) latest.set(r.projectId, r);
   const rows = projects
     .filter((p) => actor.isSuper || (p.ownerOrg ?? "spark") === actor.org)
@@ -53,10 +56,37 @@ async function load(term: string, actor: { org: string; isSuper: boolean; id: nu
       const run = p.runs.find((r) => termsEqual(r.term, term));
       if (!run) return [];
       const pm = (run.pm || "").trim() || null;
-      const email = pm ? peopleMap.get(normalizeName(pm))?.email ?? null : null;
-      return [{ project: p, pm, pmEmail: email && EMAIL_RE.test(email) ? email : null, request: latest.get(p.id) }];
+      const person = pm ? peopleMap.get(normalizeName(pm)) : undefined;
+      const email = person?.email ?? null;
+      return [{
+        project: p,
+        pm,
+        pmPersonId: person ? String(person.id) : null,
+        pmEmail: email && EMAIL_RE.test(email) ? email : null,
+        request: latest.get(p.id),
+      }];
     });
-  return { rows, requests };
+  return { rows, requests, latest };
+}
+
+function boardRequest(r: UploadRequest | undefined): BoardRow["request"] {
+  if (!r) return null;
+  return {
+    token: r.token,
+    status: r.status,
+    reviewNote: r.reviewNote,
+    expiresAt: r.expiresAt,
+    emailedAt: r.emailedAt ?? null,
+    emailedTo: r.emailedTo ?? null,
+    startedBy: r.startedBy ?? null,
+    programLead: r.programLead ?? null,
+  };
+}
+
+// The lead the row's select shows: the submitted one, else the PM's choice so far.
+function leadOf(r: UploadRequest | undefined): string {
+  if (!r) return "";
+  return (r.programLead || coerceDraft(r.draft).programLead || "").toLowerCase();
 }
 
 export async function GET(req: Request) {
@@ -65,43 +95,56 @@ export async function GET(req: Request) {
   const term = canonicalTerm(new URL(req.url).searchParams.get("term"));
   if (!term) return Response.json({ error: "Pick a semester" }, { status: 400 });
   const base = baseUrl(req);
-  const loaded = await load(term, g.actor);
-  const rows = loaded.rows.map(({ project, pm, pmEmail, request }) => ({
-    id: project.id,
+  const [loaded, leads] = await Promise.all([load(term, g.actor), getProgramLeads().catch(() => [])]);
+  const urlOf = (r: UploadRequest | undefined) => (r ? `${base}/contribute/${r.token}` : null);
+
+  const rows: BoardRow[] = loaded.rows.map(({ project, pm, pmEmail, pmPersonId, request }) => ({
+    key: project.id,
+    projectId: project.id,
+    inTerm: true,
     title: project.title,
     pm,
     pmEmail,
-    status: statusOf(request),
-    token: request?.token ?? null,
-    url: request ? `${base}/contribute/${request.token}` : null,
-    emailedAt: request?.emailedAt ?? null,
-    emailedTo: request?.emailedTo ?? null,
-    submittedAt: request?.submittedAt ?? null,
-    reviewNote: request?.reviewNote ?? null,
+    pmPersonId,
+    url: urlOf(request),
+    lead: leadOf(request),
+    request: boardRequest(request),
   }));
-  rows.sort((a, b) => a.title.localeCompare(b.title));
-  // Started by a PM on /closeout (org-scoped by listCloseoutRequests), including
-  // ones for projects not in Atlas yet (projectId null — no row in `rows`).
-  const selfStarted = loaded.requests
-    .filter((r) => r.startedBy)
-    .map((r) => ({
-      token: r.token,
-      title: r.projectTitle ?? r.proposed?.title ?? "Untitled project",
-      newProject: !r.projectId,
+  // PM-started wrap-ups the rows above don't cover: a project not in Atlas yet
+  // (one row per request) or one without this semester (its latest request).
+  const covered = new Set(rows.map((r) => r.key));
+  for (const r of loaded.requests) {
+    if (!r.startedBy) continue;
+    const key = r.projectId ?? r.token;
+    if (covered.has(key)) continue;
+    covered.add(key);
+    rows.push({
+      key,
       projectId: r.projectId,
-      startedBy: r.startedBy,
-      status: statusOf(r) === "not sent" ? "started" : statusOf(r),
-      createdAt: r.createdAt,
-      url: `${base}/contribute/${r.token}`,
-    }));
-  return Response.json({ term, rows, selfStarted, startUrl: `${base}/wrap-up`, emailConfigured: emailConfigured() });
+      inTerm: false,
+      title: r.projectTitle ?? r.proposed?.title ?? "Untitled project",
+      pm: r.startedBy,
+      pmEmail: EMAIL_RE.test(r.startedBy) ? r.startedBy : null,
+      pmPersonId: null,
+      url: urlOf(r),
+      lead: leadOf(r),
+      request: boardRequest(r),
+    });
+  }
+  return Response.json({
+    term,
+    rows,
+    leads,
+    startUrl: `${base}/wrap-up`,
+    emailConfigured: emailConfigured(),
+  });
 }
 
 export async function POST(req: Request) {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
 
-  let body: { term?: unknown; projectIds?: unknown };
+  let body: { term?: unknown; projectIds?: unknown; remind?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -113,6 +156,7 @@ export async function POST(req: Request) {
   if (!ids.length) return Response.json({ error: "No projects selected" }, { status: 400 });
   // Real mail to external people: an accidental huge payload fails loudly.
   if (ids.length > 200) return Response.json({ error: "Too many projects in one request" }, { status: 413 });
+  const remind = body.remind === true;
 
   // Emailing a PM in a project's name — the actor must own every project.
   const pg = await requireProjects(ids);
@@ -121,6 +165,7 @@ export async function POST(req: Request) {
   const rows = new Map((await load(term, g.actor)).rows.map((r) => [r.project.id, r]));
   const base = baseUrl(req);
   const configured = emailConfigured();
+  const now = Date.now();
 
   type Result = { id: string; title: string; to?: string; url?: string; sent: boolean; reason?: string; recordFailed?: boolean };
   const results: Result[] = [];
@@ -129,13 +174,13 @@ export async function POST(req: Request) {
   for (const id of ids) {
     const row = rows.get(id);
     if (!row) {
-      results.push({ id, title: id, sent: false, reason: `no ${term} run on this project` });
+      results.push({ id, title: id, sent: false, reason: `no ${term} semester on this project` });
       continue;
     }
     const { project, pmEmail, request } = row;
     const status = statusOf(request);
     if (status === "submitted") {
-      results.push({ id, title: project.title, sent: false, reason: "already submitted — waiting on sign-off" });
+      results.push({ id, title: project.title, sent: false, reason: "already with the program lead" });
       continue;
     }
     if (status === "approved") {
@@ -144,23 +189,31 @@ export async function POST(req: Request) {
     }
     // Resend reuses the live link (and its draft); an expired one gets a fresh link.
     const live = request && status !== "expired" ? request : null;
+    if (live && remindAgainAt(live.emailedAt, now) !== null) {
+      results.push({ id, title: project.title, url: `${base}/contribute/${live.token}`, sent: false, reason: "emailed in the last 24 hours" });
+      continue;
+    }
     const { token, expiresAt } = live ?? (await createCloseoutRequest(id, pmEmail, term));
     const url = `${base}/contribute/${token}`;
-    if (!pmEmail) {
-      results.push({ id, title: project.title, url, sent: false, reason: "no PM email on file — copy the link or add the PM's email in People" });
+    // A reminder follows the last email (or the PM who started it); a first send
+    // goes to the PM on file.
+    const candidate = remind && live ? live.emailedTo || live.startedBy || pmEmail : pmEmail;
+    const to = candidate && EMAIL_RE.test(candidate) ? candidate : null;
+    if (!to) {
+      results.push({ id, title: project.title, url, sent: false, reason: "no PM email" });
       continue;
     }
     if (!configured) {
-      results.push({ id, title: project.title, url, to: pmEmail, sent: false, reason: "email is not configured — copy the link" });
+      results.push({ id, title: project.title, url, to, sent: false, reason: "email isn't set up here" });
       continue;
     }
     queued.push({
       id,
       title: project.title,
-      to: pmEmail,
+      to,
       token,
       url,
-      invite: { to: pmEmail, url, projectTitle: project.title, expiresAt, kind: "closeout", term },
+      invite: { to, url, projectTitle: project.title, expiresAt, kind: "closeout", term, reminder: remind && !!live },
     });
   }
 
