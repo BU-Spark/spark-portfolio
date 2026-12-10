@@ -9,6 +9,8 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import LoginClient from "./LoginClient";
+import DevLogin from "./DevLogin";
+import { devLoginEnabled } from "@/lib/auth-providers";
 
 export const metadata: Metadata = {
   title: "Sign in · BU Spark! Project Gallery",
@@ -22,6 +24,8 @@ export default function LoginPage() {
     // Next refuses to build the route.
     <Suspense fallback={null}>
       <LoginClient />
+      {/* Local verification only: never true in a production build. */}
+      {devLoginEnabled() && <DevLogin />}
     </Suspense>
   );
 }

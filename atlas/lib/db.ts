@@ -3632,6 +3632,7 @@ export async function listOpenApprovals(scope: {
         WHERE c.status = 'approved' AND c.publish_dismissed_at IS NULL
           AND p.visibility IN ('hidden', 'internal')
           AND coalesce(btrim(p.blurb), '') <> ''
+          AND coalesce(btrim(p.partner), '') <> ''
           AND EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r
                        WHERE coalesce(btrim(r->>'term'), '') <> ''
                          AND coalesce(btrim(r->>'course'), '') <> '')
@@ -3671,7 +3672,8 @@ export async function listOpenApprovals(scope: {
        -- "click publish" and "go find a description" are different jobs. Mirrors
        -- publishBlockers() in lib/project.ts — keep the two in step.
        SELECT 'draft', p.id, p.title,
-              CASE WHEN coalesce(btrim(p.blurb), '') <> '' AND EXISTS (
+              CASE WHEN coalesce(btrim(p.blurb), '') <> ''
+                     AND coalesce(btrim(p.partner), '') <> '' AND EXISTS (
                      SELECT 1 FROM jsonb_array_elements(p.runs) r
                       WHERE coalesce(btrim(r->>'term'), '') <> ''
                         AND coalesce(btrim(r->>'course'), '') <> '')
@@ -3680,6 +3682,8 @@ export async function listOpenApprovals(scope: {
                         || concat_ws(' and ',
                              nullif(CASE WHEN coalesce(btrim(p.blurb), '') = ''
                                          THEN 'a description' END, ''),
+                             nullif(CASE WHEN coalesce(btrim(p.partner), '') = ''
+                                         THEN 'a client organisation' END, ''),
                              nullif(CASE WHEN NOT EXISTS (
                                       SELECT 1 FROM jsonb_array_elements(p.runs) r
                                        WHERE coalesce(btrim(r->>'term'), '') <> ''
