@@ -12,9 +12,11 @@ import { plural, teamRows, withLead, type AdminUserLite, type Lead, type TeamRow
 interface TeamData { admins: AdminUserLite[]; leads: Lead[]; assigned: Record<string, number> }
 type Result = { title: string; body?: string; link?: string; tone?: "success" | "neutral" | "error" };
 
-const GRID = "minmax(0,1.6fr) minmax(0,1.1fr) 90px 110px minmax(0,1.3fr)";
+// One grid for the table, rows are subgrids of it (as in closeout/parts.tsx), so each
+// column is as wide as its widest cell. Below minWidth the wrapper scrolls instead.
+const COLS = "minmax(160px,1fr) auto auto auto fit-content(320px)";
 const rowStyle = {
-  display: "grid", gridTemplateColumns: GRID, gap: 12, alignItems: "center",
+  display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center",
   padding: "10px 16px", borderBottom: "1px solid var(--line-soft)",
 } as const;
 const srOnly = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
@@ -154,70 +156,74 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
       )}
 
       <LoadState status={failed ? "error" : !data ? "loading" : "ready"} what="the team" onRetry={load}>
-        <div role="table" aria-label="Admins" style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflowX: "auto" }}>
-          <div role="row" style={{ ...rowStyle, ...monoLabel, borderBottom: "1px solid var(--line)" }}>
-            <span role="columnheader">Name</span><span role="columnheader">Email</span><span role="columnheader">Team</span>
-            <span role="columnheader">Program lead</span><span role="columnheader"><span style={srOnly}>Actions</span></span>
-          </div>
-          {rows.map((r) => (
-            <div role="row" key={r.key} style={{ ...rowStyle, background: r.cannotSignIn ? "var(--amber-fill)" : undefined }}>
-              <span role="cell" style={{ minWidth: 0 }}>
-                <span style={{ fontWeight: 600 }}>{r.name}</span>
-                {r.isMe && <span style={{ color: "var(--ink-3)" }}> (you)</span>}
-                {r.isSuper && <span style={{ marginLeft: 6 }}><Tag>Super</Tag></span>}
-                {r.cannotSignIn && (
-                  <span style={{ display: "block", fontSize: 13, color: "var(--amber-ink)" }}>
-                    ⚠ Program lead who can&rsquo;t sign in:{" "}
-                    {r.cannotSignIn === "not_bu" ? "no BU Google account matches this email." : "they aren't an admin yet, so they can't sign off."}{" "}
-                    {r.assigned ? `${plural(r.assigned, "wrap-up")} ${r.assigned === 1 ? "is" : "are"} assigned to them.` : "No wrap-ups are assigned to them."}
+        <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden" }}>
+          <div style={{ overflowX: "auto" }}>
+            <div role="table" aria-label="Admins" style={{ display: "grid", gridTemplateColumns: COLS, minWidth: 640 }}>
+              <div role="row" style={{ ...rowStyle, ...monoLabel, borderBottom: "1px solid var(--line)" }}>
+                <span role="columnheader">Name</span><span role="columnheader">Email</span><span role="columnheader">Team</span>
+                <span role="columnheader">Program lead</span><span role="columnheader"><span style={srOnly}>Actions</span></span>
+              </div>
+              {rows.map((r) => (
+                <div role="row" key={r.key} style={{ ...rowStyle, background: r.cannotSignIn ? "var(--amber-fill)" : undefined }}>
+                  <span role="cell" style={{ minWidth: 0 }}>
+                    <span style={{ fontWeight: 600 }}>{r.name}</span>
+                    {r.isMe && <span style={{ color: "var(--ink-3)" }}> (you)</span>}
+                    {r.isSuper && <span style={{ marginLeft: 6 }}><Tag>Super</Tag></span>}
+                    {r.cannotSignIn && (
+                      <span style={{ display: "block", fontSize: 13, color: "var(--amber-ink)" }}>
+                        ⚠ Program lead who can&rsquo;t sign in:{" "}
+                        {r.cannotSignIn === "not_bu" ? "no BU Google account matches this email." : "they aren't an admin yet, so they can't sign off."}{" "}
+                        {r.assigned ? `${plural(r.assigned, "wrap-up")} ${r.assigned === 1 ? "is" : "are"} assigned to them.` : "No wrap-ups are assigned to them."}
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-              <span role="cell" style={{ color: "var(--ink-2)", overflowWrap: "anywhere" }}>{r.email}</span>
-              <span role="cell">{r.isSuper ? "All teams" : r.org ? orgLabel(r.org) : "—"}</span>
-              <span role="cell">
-                <input
-                  type="checkbox" style={check} checked={r.isLead || leadForm?.email === r.email}
-                  disabled={!isSuper || busy}
-                  aria-label={`${r.name} is a program lead`}
-                  onChange={(e) => {
-                    setResult(null);
-                    if (e.target.checked) setLeadForm({ email: r.email, name: r.name, adding: true });
-                    else if (!r.isLead) setLeadForm(null);
-                    else if (r.assigned) { setDialogError(""); setUnlead(r); }
-                    else stopLead(r);
-                  }}
-                />
-              </span>
-              <span role="cell" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
-                {leadForm?.email === r.email ? (
-                  <form onSubmit={submitLead} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                    <label htmlFor={`ln-${r.key}`} style={srOnly}>Name PMs will see</label>
-                    <input id={`ln-${r.key}`} className="fld" autoFocus value={leadForm.name} placeholder="Name PMs will see"
-                      onChange={(e) => setLeadForm({ ...leadForm, name: e.target.value })} style={{ width: 150 }} />
-                    <button type="submit" className="btn btn-primary" disabled={busy || !leadForm.name.trim()}>Save</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => setLeadForm(null)}>Cancel</button>
-                  </form>
-                ) : (
-                  <>
-                    {otherTeam(r) && <><LockIcon /> Another team</>}
-                    {isSuper && r.isLead && (
-                      <button type="button" className="tlink" onClick={() => setLeadForm({ email: r.email, name: r.name, adding: false })}>Edit name</button>
+                  <span role="cell" style={{ color: "var(--ink-2)", whiteSpace: "nowrap" }}>{r.email}</span>
+                  <span role="cell" style={{ whiteSpace: "nowrap" }}>{r.isSuper ? "All teams" : r.org ? orgLabel(r.org) : "—"}</span>
+                  <span role="cell">
+                    <input
+                      type="checkbox" style={check} checked={r.isLead || leadForm?.email === r.email}
+                      disabled={!isSuper || busy}
+                      aria-label={`${r.name} is a program lead`}
+                      onChange={(e) => {
+                        setResult(null);
+                        if (e.target.checked) setLeadForm({ email: r.email, name: r.name, adding: true });
+                        else if (!r.isLead) setLeadForm(null);
+                        else if (r.assigned) { setDialogError(""); setUnlead(r); }
+                        else stopLead(r);
+                      }}
+                    />
+                  </span>
+                  <span role="cell" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
+                    {leadForm?.email === r.email ? (
+                      <form onSubmit={submitLead} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <label htmlFor={`ln-${r.key}`} style={srOnly}>Name PMs will see</label>
+                        <input id={`ln-${r.key}`} className="fld" autoFocus value={leadForm.name} placeholder="Name PMs will see"
+                          onChange={(e) => setLeadForm({ ...leadForm, name: e.target.value })} style={{ width: 150 }} />
+                        <button type="submit" className="btn btn-primary" disabled={busy || !leadForm.name.trim()}>Save</button>
+                        <button type="button" className="btn btn-secondary" onClick={() => setLeadForm(null)}>Cancel</button>
+                      </form>
+                    ) : (
+                      <>
+                        {otherTeam(r) && <><LockIcon /> Another team</>}
+                        {isSuper && r.isLead && (
+                          <button type="button" className="tlink" onClick={() => setLeadForm({ email: r.email, name: r.name, adding: false })}>Edit name</button>
+                        )}
+                        {isSuper && r.cannotSignIn === "not_admin" && (
+                          <button type="button" className="tlink" onClick={() => { setEmail(r.email); document.getElementById("st-em")?.focus(); }}>Add as admin</button>
+                        )}
+                        {isSuper && r.adminId !== null && !r.isMe && (
+                          <button type="button" className="btn btn-secondary" style={{ color: "var(--danger)" }} onClick={() => { setDialogError(""); setDel(r); }}>
+                            Delete (permanent)…
+                          </button>
+                        )}
+                      </>
                     )}
-                    {isSuper && r.cannotSignIn === "not_admin" && (
-                      <button type="button" className="tlink" onClick={() => { setEmail(r.email); document.getElementById("st-em")?.focus(); }}>Add as admin</button>
-                    )}
-                    {isSuper && r.adminId !== null && !r.isMe && (
-                      <button type="button" className="btn btn-secondary" style={{ color: "var(--danger)" }} onClick={() => { setDialogError(""); setDel(r); }}>
-                        Delete (permanent)…
-                      </button>
-                    )}
-                  </>
-                )}
-              </span>
+                  </span>
+                </div>
+              ))}
             </div>
-          ))}
-          <form onSubmit={add} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", padding: "14px 16px", background: "var(--page)", borderRadius: "0 0 8px 8px" }}>
+          </div>
+          <form onSubmit={add} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", padding: "14px 16px", background: "var(--page)" }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1, minWidth: 220, maxWidth: 320 }}>
               <label htmlFor="st-em" style={{ fontWeight: 500 }}>Add an admin by BU email</label>
               <input id="st-em" type="email" className="fld" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@bu.edu" />
