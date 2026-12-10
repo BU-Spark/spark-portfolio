@@ -31,10 +31,18 @@ const terms = (p: Project) => [...new Set(p.runs.map((r) => r.term).filter(Boole
 const shots = (p: Project) => (p.images ?? []).filter(Boolean) as string[];
 
 const radio: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: 0, flex: "none" };
-const rowStyle: CSSProperties = {
-  display: "grid", gridTemplateColumns: "150px minmax(0,1fr) minmax(0,1fr)", gap: 12,
-  padding: "10px 16px", borderBottom: "1px solid var(--line-soft)",
-};
+const rowStyle: CSSProperties = { display: "grid", gap: 12, padding: "10px 16px", borderBottom: "1px solid var(--line-soft)" };
+// Columns live in CSS so a narrow dialog (phone) can put the field name above the
+// two values instead of leaving each value a sliver beside a 150px label.
+const ROW_CSS = `
+.mp-table{container-type:inline-size}
+.mp-row{grid-template-columns:150px minmax(0,1fr) minmax(0,1fr)}
+.mp-both{grid-column:2/-1}
+@container (max-width:520px){
+  .mp-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);row-gap:6px}
+  .mp-row>:first-child,.mp-both{grid-column:1/-1}
+  .mp-fieldhead{display:none}
+}`;
 const clamp: CSSProperties = { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" };
 
 /** Plain dialog frame: Esc closes, focus starts inside and stays there. */
@@ -229,9 +237,10 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
         {survivorCard("B")}
       </fieldset>
 
-      <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflowX: "auto" }}>
-        <div style={{ ...rowStyle, borderBottom: "1px solid var(--line)", font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" }}>
-          <span>Field</span>
+      <div className="mp-table" style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflowX: "auto" }}>
+        <style>{ROW_CSS}</style>
+        <div className="mp-row" style={{ ...rowStyle, borderBottom: "1px solid var(--line)", font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" }}>
+          <span className="mp-fieldhead">Field</span>
           <span style={{ overflowWrap: "anywhere" }}>{a.title}</span>
           <span style={{ overflowWrap: "anywhere" }}>{b.title}</span>
         </div>
@@ -239,14 +248,14 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
           const va = txt(a[f]), vb = txt(b[f]);
           if (va === vb) {
             return (
-              <div key={f} style={rowStyle}>
+              <div key={f} className="mp-row" style={rowStyle}>
                 <span style={{ fontWeight: 500 }}>{label}</span>
-                <span style={{ gridColumn: "2 / -1", ...clamp }}><strong style={{ fontWeight: 600 }}>Same on both:</strong> {va}</span>
+                <span className="mp-both" style={clamp}><strong style={{ fontWeight: 600 }}>Same on both:</strong> {va}</span>
               </div>
             );
           }
           return (
-            <div key={f} role="radiogroup" aria-label={label} style={rowStyle}>
+            <div key={f} role="radiogroup" aria-label={label} className="mp-row" style={rowStyle}>
               <span style={{ fontWeight: 500 }}>{label}</span>
               {(["A", "B"] as Side[]).map((side) => {
                 const v = side === "A" ? va : vb;
@@ -280,17 +289,17 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
             </div>
           );
         })}
-        <div style={rowStyle}>
+        <div className="mp-row" style={rowStyle}>
           <span style={{ fontWeight: 500 }}>Semesters</span>
-          <span style={{ gridColumn: "2 / -1" }}>
+          <span className="mp-both">
             <strong style={{ fontWeight: 600 }}>Both kept:</strong> {allTerms.join(", ") || "none on either"}
             {shared.length > 0 &&
               ` (the two ${shared.join(", ")} cards are combined; where both have a value, the survivor's wins)`}
           </span>
         </div>
-        <div style={rowStyle}>
+        <div className="mp-row" style={rowStyle}>
           <span style={{ fontWeight: 500 }}>Screenshots</span>
-          <span style={{ gridColumn: "2 / -1" }}>
+          <span className="mp-both">
             {na + nb === 0 ? "None on either" : (
               <>
                 <strong style={{ fontWeight: 600 }}>Both kept:</strong> {na} + {nb}
@@ -299,9 +308,9 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
             )}
           </span>
         </div>
-        <div style={{ ...rowStyle, borderBottom: 0 }}>
+        <div className="mp-row" style={{ ...rowStyle, borderBottom: 0 }}>
           <span style={{ fontWeight: 500 }}>Who can see it</span>
-          <span style={{ gridColumn: "2 / -1", display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="mp-both" style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             <strong style={{ fontWeight: 600 }}>Stays</strong> <VisibilityLabel value={visOf(surv)} />
             <span style={{ color: "var(--ink-3)" }}>as on the surviving project</span>
           </span>

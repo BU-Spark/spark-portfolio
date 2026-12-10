@@ -38,6 +38,8 @@ export const PAGE_CSS = `
 }
 @media (max-width:600px){
   .pp-g2,.pp-g3,.pp-people{grid-template-columns:minmax(0,1fr)}
+  .pp-colhead{display:none}
+  .pp-people>button{margin-bottom:10px}
 }
 `;
 
