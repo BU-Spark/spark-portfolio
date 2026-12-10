@@ -317,7 +317,9 @@ export default function ReviewClient({ token }: { token: string }) {
       const id = `rv-e-${field}`;
       const vocab = d.topicVocabulary;
       return (
-        <div key={field} style={{ display: "grid", gridTemplateColumns: "180px minmax(0,1fr) auto", gap: 16, padding: "16px 0", borderBottom: rule, alignItems: "start" }}>
+        <div key={field} className="rv-edit" style={{ display: "grid", gap: 16, padding: "16px 0", borderBottom: rule, alignItems: "start" }}>
+          {/* Phones (a PM opens this from an email) stack label, input and buttons. */}
+          <style>{".rv-edit { grid-template-columns: 180px minmax(0,1fr) auto; } @media (max-width: 640px) { .rv-edit { grid-template-columns: minmax(0,1fr); } }"}</style>
           <label htmlFor={field === "topics" ? undefined : id} style={{ fontWeight: 600 }}>{lab}</label>
           <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
             {field === "topics" ? (

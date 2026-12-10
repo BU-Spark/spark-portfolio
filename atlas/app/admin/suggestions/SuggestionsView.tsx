@@ -46,7 +46,15 @@ const chip: CSSProperties = {
 };
 const add: CSSProperties = { background: "var(--teal-tint-2)", borderColor: "var(--teal-tint-2)" };
 const del: CSSProperties = { background: "var(--red-fill)", borderColor: "var(--red-fill)", textDecoration: "line-through" };
-const row: CSSProperties = { display: "grid", gridTemplateColumns: "24px 150px minmax(0,1fr) minmax(0,1fr)", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" };
+// Columns live in ROW_CSS (class sg-row) so phones can stack Now / Will be under the label.
+const row: CSSProperties = { display: "grid", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" };
+const ROW_CSS = `
+.sg-row { grid-template-columns: 24px 150px minmax(0,1fr) minmax(0,1fr); }
+.sg-row.sg-note { grid-template-columns: 24px 150px minmax(0,1fr); }
+@media (max-width: 700px) {
+  .sg-row, .sg-row.sg-note { grid-template-columns: 24px minmax(0,1fr); }
+  .sg-row > :nth-child(n+3) { grid-column: 2; }
+}`;
 const box: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: "3px 0 0", flex: "none" };
 
 function Chips({ values, style }: { values: string[]; style?: CSSProperties }) {
@@ -197,6 +205,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
 
   return (
     <>
+      <style>{ROW_CSS}</style>
       <h1 style={{ margin: "10px 0 6px", font: "600 var(--fs-title-detail)/1.1 var(--display)", letterSpacing: "-.02em", overflowWrap: "anywhere" }}>{title}</h1>
       <p style={{ margin: "0 0 24px", color: "var(--ink-2)" }}>
         Suggested by {who} {ago(s.createdAt)} · <Link href={`/admin/projects/${encodeURIComponent(s.projectId)}`} className="link">Open the project</Link>
@@ -215,7 +224,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
         const on = picked.includes(f);
         const now = s.current?.[f];
         return (
-          <div key={f} style={{ ...row, background: on ? undefined : "var(--page)" }}>
+          <div key={f} className="sg-row" style={{ ...row, background: on ? undefined : "var(--page)" }}>
             <input
               type="checkbox" style={box} checked={on} disabled={!!result || busy}
               aria-label={fill ? `Fill ${LABEL[f]}` : `Overwrite ${LABEL[f]}`}
@@ -243,7 +252,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
         );
       })}
       {s.payload.contributorsNote !== undefined && (
-        <div style={{ ...row, gridTemplateColumns: "24px 150px minmax(0,1fr)" }}>
+        <div className="sg-row sg-note" style={row}>
           <span />
           <span style={{ fontWeight: 600 }}>Who worked on this <span style={{ display: "block", marginTop: 4 }}><AdminOnly /></span></span>
           <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>
@@ -253,7 +262,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
         </div>
       )}
       {s.payload.note !== undefined && (
-        <div style={{ ...row, gridTemplateColumns: "24px 150px minmax(0,1fr)", borderBottom: 0, paddingBottom: 28 }}>
+        <div className="sg-row sg-note" style={{ ...row, borderBottom: 0, paddingBottom: 28 }}>
           <span />
           <span style={{ fontWeight: 600 }}>Note</span>
           <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>
