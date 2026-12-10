@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Project, Run } from "@/lib/types";
 import {
   BLANK_RUN, buildPayload, changedLabels, latestRunIndex, pickNextMissing, remapContribTerm,
-  runProblems, saveProblem, toEditState, toStoredKey, type EditState,
+  runProblems, saveBarError, saveProblem, toEditState, toStoredKey, type EditState,
 } from "./form";
 
 const run = (p: Partial<Run> = {}): Run => ({ ...BLANK_RUN, ...p });
@@ -144,5 +144,31 @@ describe("pickNextMissing", () => {
   });
   it("still finds the next one after the current project was fixed", () => {
     expect(pickNextMissing(ps, "b", "repo")).toEqual({ position: 0, total: 2, next: { id: "c", title: "C: Three" } });
+  });
+});
+
+describe("saveBarError", () => {
+  const bad = () => {
+    const f = form();
+    f.runs = [...f.runs, run({ pdUrl: "https://example.com/brief" })];
+    return f;
+  };
+  const live = { dirty: true, attempted: true, requestError: null };
+
+  it("points a blocked save at the bad card, and clears once that card is deleted", () => {
+    const f = bad();
+    expect(saveBarError(f, live)).toEqual({ message: "1 semester card needs fixing", anchor: "run-1-term" });
+    f.runs = f.runs.slice(0, 1);
+    expect(saveBarError(f, live)).toBeNull();
+  });
+
+  it("shows nothing before a save attempt or once no edits are left", () => {
+    expect(saveBarError(bad(), { ...live, attempted: false })).toBeNull();
+    expect(saveBarError(bad(), { ...live, dirty: false })).toBeNull();
+    expect(saveBarError(form(), { ...live, dirty: false, requestError: "the connection dropped" })).toBeNull();
+  });
+
+  it("keeps a failed request's message, with no jump link", () => {
+    expect(saveBarError(form(), { ...live, requestError: "the connection dropped" })).toEqual({ message: "the connection dropped", anchor: null });
   });
 });

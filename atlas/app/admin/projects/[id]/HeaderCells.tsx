@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import type { Visibility } from "@/lib/data";
 import { VISIBILITY_MEANING, VISIBILITY_VERB, ageLabel, visibilityMoves, visibilityNeedsConfirm } from "@/lib/labels";
 import { MISSING_FIELDS, type MissingField } from "@/lib/missing-info";
-import { MissingChips, ResultCard, StatePill, VisibilityLabel, monoLabel } from "@/components/ui";
+import { MissingChips, ResultCard, StatePill, VisibilityLabel, monoLabel, returnFocus } from "@/components/ui";
 import RequestUpload from "@/components/RequestUpload";
 import { ago } from "./bits";
 import type { WrapUpView } from "./wrapups";
@@ -46,8 +46,12 @@ export function HeaderCells({
   const [error, setError] = useState<string | null>(null);
   const headId = useId();
   const confirmRef = useRef<HTMLDivElement>(null);
+  // The verb button that opened the confirmation; Esc/Cancel puts focus back on it.
+  const opener = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (confirming) confirmRef.current?.querySelector<HTMLElement>("button")?.focus();
+    if (!confirming) return;
+    confirmRef.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => returnFocus(opener.current);
   }, [confirming]);
 
   const draftBlocked = visibility === "hidden" && blockers.length > 0;
@@ -93,7 +97,7 @@ export function HeaderCells({
                   aria-expanded={visibilityNeedsConfirm(to) ? confirming === to : undefined}
                   style={confirming === to ? { borderColor: "var(--ink)" } : undefined}
                   disabled={busy || !!lockedReason || (visibility === "hidden" && draftBlocked)}
-                  onClick={() => (visibilityNeedsConfirm(to) ? (setError(null), setConfirming(to)) : move(to))}
+                  onClick={(e) => (visibilityNeedsConfirm(to) ? (opener.current = e.currentTarget, setError(null), setConfirming(to)) : move(to))}
                 >
                   {VISIBILITY_VERB[to]}
                 </button>

@@ -64,7 +64,7 @@ function Settings() {
         })}
       </div>
       <div id="panel-team" role="tabpanel" aria-labelledby="tab-team" hidden={tab !== "team"} style={{ maxWidth: 1120 }}>
-        <AdminsPanel />
+        <AdminsPanel active={tab === "team"} />
       </div>
       <div id="panel-settings" role="tabpanel" aria-labelledby={`tab-${tab}`} hidden={tab === "team"}>
         <SettingsForm tab={tab === "team" ? "lists" : tab} />

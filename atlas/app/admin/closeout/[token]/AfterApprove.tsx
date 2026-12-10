@@ -6,11 +6,11 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { ConfirmDialog, LoadState, ResultCard, VisibilityLabel, monoLabel } from "@/components/ui";
-import { VISIBILITY_LABEL, ageLabel } from "@/lib/labels";
+import { ageLabel } from "@/lib/labels";
 import { requiredToLeaveDraft } from "@/lib/missing-info";
 import { keyToUrl } from "@/lib/imageClient";
 import { semesterRank } from "@/lib/semester";
-import { savedSentence, seePlan, type SeeChoice } from "@/lib/review";
+import { approvedVisibilityLine, savedSentence, seePlan, type SeeChoice } from "@/lib/review";
 import type { Visibility } from "@/lib/data";
 import type { Project } from "@/lib/types";
 
@@ -116,9 +116,7 @@ export function AfterApprove({
         <div style={{ marginBottom: 36 }}>
           <ResultCard tone={outcome.emailed ? "success" : "neutral"} title={outcome.emailed ? `Signed off. ${pm} was emailed.` : "Signed off. Nobody was emailed."}>
             {savedSentence(outcome.counts.fields, outcome.counts.contributors, outcome.counts.shots)}{" "}
-            {outcome.created
-              ? "The project was created as a Draft: only admins can see it."
-              : p ? `It is still ${VISIBILITY_LABEL[vis]}: nothing went public.` : "Its visibility did not change."}{" "}
+            {approvedVisibilityLine(outcome.created, p ? vis : null, !!done && done.choice !== "later")}{" "}
             <button type="button" className="tlink" aria-expanded={showChanges} onClick={onToggleChanges}>
               {showChanges ? "Hide what changed" : "See what changed"}
             </button>

@@ -30,7 +30,7 @@ import { deleteObject } from "./s3";
 import { ensureRunForTerm } from "./import-match";
 import { applyRunDeliverables, httpUrl, mergeRunLists, projectRun } from "./runs";
 import { connectOnceMore, isReadOnly } from "./retry";
-import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName } from "./gdocs";
+import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName, personAliases } from "./gdocs";
 import { semesterRank, termsEqual, canonicalTerm } from "./semester";
 import { ORGS, canEdit, canMerge, type Actor } from "./authz";
 import { normalizeAliases, MAX_ALIASES } from "./project";
@@ -1784,6 +1784,11 @@ async function ensurePeopleTable(): Promise<void> {
   peopleEnsured = true;
 }
 
+// people.aliases holds names as written ("Arti Ramanathan"); older rows hold
+// lowercased name_keys. Matching compares against the lowercased form, which for
+// a tidied alias equals normalizeName(alias).
+const PERSON_ALIAS_KEYS = "ARRAY(SELECT lower(a) FROM unnest(aliases) a)";
+
 interface PersonRow {
   id: string; // bigserial — node-postgres returns as string
   name: string;
@@ -1806,7 +1811,7 @@ export async function upsertPersonStub(name: string, email?: string | null): Pro
   await query(
     `INSERT INTO people (name_key, name)
      SELECT $1, $2
-     WHERE NOT EXISTS (SELECT 1 FROM people WHERE name_key = $1 OR $1 = ANY(aliases))`,
+     WHERE NOT EXISTS (SELECT 1 FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}))`,
     [key, clean]
   );
   // Backfill an authoritative email (e.g. from the PD contact table) ONLY when
@@ -1816,7 +1821,7 @@ export async function upsertPersonStub(name: string, email?: string | null): Pro
   if (mail && /\S+@\S+\.\S+/.test(mail)) {
     await query(
       `UPDATE people SET email = $2, updated_at = now()
-       WHERE (name_key = $1 OR $1 = ANY(aliases)) AND (email IS NULL OR email = '')`,
+       WHERE (name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS})) AND (email IS NULL OR email = '')`,
       [key, mail]
     );
   }
@@ -1841,17 +1846,12 @@ export async function addPerson(input: {
   if (!key) return { error: "A name is required." };
   const email = (input.email ?? null) && (input.email || "").trim() ? (input.email as string).trim() : null;
   const notes = (input.notes ?? null) && (input.notes || "").trim() ? (input.notes as string).trim() : null;
-  const aliases = (input.aliases ?? [])
-    .map((a) => normalizeName(a))
-    .filter(Boolean)
-    // never let an alias duplicate the canonical key
-    .filter((a) => a !== key);
-  // Dedupe aliases while preserving order.
-  const uniqAliases = Array.from(new Set(aliases));
+  // As written, deduped by key, never duplicating the canonical key.
+  const uniqAliases = personAliases(input.aliases ?? [], [key]);
   const rows = await query<{ id: string }>(
     `INSERT INTO people (name_key, name, email, notes, aliases)
      SELECT $1, $2, $3, $4, $5::text[]
-     WHERE NOT EXISTS (SELECT 1 FROM people WHERE name_key = $1 OR $1 = ANY(aliases))
+     WHERE NOT EXISTS (SELECT 1 FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}))
      RETURNING id`,
     [key, clean, email, notes, uniqAliases]
   );
@@ -1869,7 +1869,7 @@ export async function getPeopleAliasMap(): Promise<Record<string, string>> {
   );
   const map: Record<string, string> = {};
   for (const p of rows) map[p.name_key] = p.name;
-  for (const p of rows) for (const a of p.aliases ?? []) map[a] = p.name;
+  for (const p of rows) for (const a of p.aliases ?? []) map[normalizeName(a)] = p.name;
   return map;
 }
 
@@ -1884,7 +1884,7 @@ export async function getPeopleMap(): Promise<
   for (const p of people) {
     const entry = { id: p.id, name: p.name, email: p.email };
     m.set(normalizeName(p.name), entry);
-    for (const a of p.aliases ?? []) m.set(a, entry);
+    for (const a of p.aliases ?? []) m.set(normalizeName(a), entry);
   }
   return m;
 }
@@ -1925,7 +1925,7 @@ export async function listPeople(): Promise<Person[]> {
     }
   }
   return people.map((p) => {
-    const keys = [normalizeName(p.name), ...(p.aliases ?? [])];
+    const keys = [...new Set([p.name, ...(p.aliases ?? [])].map(normalizeName))];
     const roles = new Set<string>();
     let count = 0;
     for (const k of keys) {
@@ -1947,7 +1947,7 @@ export async function listPeople(): Promise<Person[]> {
   });
 }
 
-// Admin-only edit of a directory entry. aliases are normalized to name_keys.
+// Admin-only edit of a directory entry. aliases are kept as written (tidied, deduped by key).
 export async function updatePerson(
   id: number,
   patch: { name?: string; email?: string | null; notes?: string | null; aliases?: string[] }
@@ -1966,7 +1966,7 @@ export async function updatePerson(
   if (patch.email !== undefined) add("email", patch.email);
   if (patch.notes !== undefined) add("notes", patch.notes);
   if (patch.aliases !== undefined)
-    add("aliases", patch.aliases.map((a) => normalizeName(a)).filter(Boolean));
+    add("aliases", personAliases(patch.aliases));
   if (!sets.length) return;
   sets.push(`updated_at = now()`);
   vals.push(id);
@@ -1982,8 +1982,8 @@ export async function deletePerson(id: number): Promise<void> {
   await query(`DELETE FROM people WHERE id = $1`, [id]);
 }
 
-// Merge the source person into the target: the source's name_key + aliases
-// become aliases of the target, then the source row is deleted. This survives
+// Merge the source person into the target: the source's name (as written),
+// name_key + aliases become aliases of the target, then the source row is deleted. This survives
 // re-sync because upsertPersonStub skips any name_key already held as an alias.
 // Admin-curated email/notes on the target are preserved; the source's only fill
 // gaps (never overwrite). Returns false if either id is missing or they match.
@@ -1999,15 +1999,13 @@ export async function mergePeople(sourceId: number, targetId: number): Promise<b
   const target = rows.find((r) => String(r.id) === String(targetId));
   if (!source || !target) return false;
 
-  // Dedupe union of target aliases ∪ source.name_key ∪ source aliases,
-  // excluding the target's own name_key (a person is never their own alias).
-  const aliases = Array.from(
-    new Set([
-      ...(target.aliases ?? []),
-      source.name_key,
-      ...(source.aliases ?? []),
-    ])
-  ).filter((a) => a && a !== target.name_key);
+  // Union of target aliases, the source's name as written, source.name_key (kept
+  // when a rename left it different from the name) and source aliases, deduped by
+  // key, excluding the target's own name_key (a person is never their own alias).
+  const aliases = personAliases(
+    [...(target.aliases ?? []), source.name, source.name_key, ...(source.aliases ?? [])],
+    [target.name_key]
+  );
 
   const email = target.email ?? source.email;
   const notes = target.notes ?? source.notes;
@@ -2095,7 +2093,7 @@ export async function upsertPersonRole(
   await upsertPersonStub(clean, email);
   const key = normalizeName(clean);
   const rows = await query<{ id: string }>(
-    `SELECT id FROM people WHERE name_key = $1 OR $1 = ANY(aliases) LIMIT 1`,
+    `SELECT id FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}) LIMIT 1`,
     [key]
   );
   if (!rows.length) return;
@@ -2617,6 +2615,8 @@ interface UploadReqRow {
   started_by?: string | null;
   submitted_by?: string | null;
   lead_edited?: string[] | null;
+  lead_notified_at?: string | null;
+  lead_notified_to?: string | null;
 }
 
 function rowToUploadRequest(r: UploadReqRow): UploadRequest {
@@ -2643,6 +2643,8 @@ function rowToUploadRequest(r: UploadReqRow): UploadRequest {
     startedBy: r.started_by ?? null,
     submittedBy: r.submitted_by ?? null,
     leadEdited: r.lead_edited ?? [],
+    leadNotifiedAt: r.lead_notified_at ?? null,
+    leadNotifiedTo: r.lead_notified_to ?? null,
   };
 }
 
@@ -2670,7 +2672,7 @@ export async function markUploadRequestEmailed(token: string, to: string): Promi
 }
 
 const UPLOAD_REQ_COLS =
-  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by, lead_edited";
+  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by, lead_edited, lead_notified_at, lead_notified_to";
 
 export async function createUploadRequest(
   projectId: string,

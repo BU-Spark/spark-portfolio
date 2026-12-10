@@ -211,4 +211,7 @@ export interface UploadRequest {
   startedBy?: string | null; // session email that started it on /closeout
   submittedBy?: string | null; // session email at submit, when signed in
   leadEdited?: string[]; // draft keys the lead changed since the PM last submitted (014)
+  // Lead "waiting for you" notice (013): when and to whom it was claimed.
+  leadNotifiedAt?: string | null;
+  leadNotifiedTo?: string | null;
 }

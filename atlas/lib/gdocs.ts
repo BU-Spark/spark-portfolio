@@ -268,12 +268,34 @@ export function extractContacts(docText: string): PdContacts {
  * quotes, unescape doubled quotes, collapse whitespace, lowercase.
  */
 export function normalizeName(s: string): string {
+  return tidyName(s).toLowerCase();
+}
+
+/** normalizeName without the lowercasing: a name as written, tidied. */
+export function tidyName(s: string): string {
   return (s || "")
     .replace(/^"+|"+$/g, "")
     .replace(/""/g, '"')
     .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+    .trim();
+}
+
+/**
+ * A person's "Other names", kept as written (tidied) so the admin sees what was
+ * typed or merged, deduped by match key (first spelling wins) and dropping any
+ * whose key is in `ownKeys`. Matching lowercases them, so the key is unchanged.
+ */
+export function personAliases(names: string[], ownKeys: string[] = []): string[] {
+  const seen = new Set(ownKeys.map(normalizeName));
+  const out: string[] = [];
+  for (const n of names) {
+    const v = tidyName(n);
+    const k = v.toLowerCase();
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(v);
+  }
+  return out;
 }
 
 /**

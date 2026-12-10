@@ -20,12 +20,15 @@ const rowStyle = {
 const srOnly = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
 const check = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: 0 } as const;
 
-export default function AdminsPanel() {
+// `active` is false while another Settings tab is showing: the panel stays
+// mounted (unsaved forms survive) but its result card belongs to this tab only.
+export default function AdminsPanel({ active = true }: { active?: boolean }) {
   const actor = useActor();
   const isSuper = !!actor?.isSuper;
   const [data, setData] = useState<TeamData | null>(null);
   const [failed, setFailed] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  useEffect(() => { if (!active) setResult(null); }, [active]);
   const [busy, setBusy] = useState(false);
   // Inline "name PMs will see" form, for making someone a lead or renaming one.
   const [leadForm, setLeadForm] = useState<{ email: string; name: string; adding: boolean } | null>(null);
