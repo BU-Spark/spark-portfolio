@@ -2557,6 +2557,75 @@ export async function saveGallerySettings(s: GallerySettings): Promise<void> {
   );
 }
 
+// --- Vocabulary changes on projects (Settings → Lists) -------------------------
+export type VocabList = "disciplines" | "clientTypes" | "topics";
+/** `to` renames/replaces `from` on every project that uses it; null removes it. */
+export interface VocabChange { list: VocabList; from: string; to: string | null }
+
+// One UPDATE per list, touching only that field. $2 NULL means remove. Each is
+// idempotent (re-running finds nothing left to change), so a failed batch is
+// simply sent again.
+const VOCAB_SQL: Record<VocabList, string> = {
+  // Discipline lives on each semester (runs[].discipline); keep the array order.
+  // Removed → '' (what a run with no course discipline stores).
+  disciplines: `UPDATE projects p
+       SET runs = (SELECT jsonb_agg(CASE WHEN r->>'discipline' = $1
+                                         THEN jsonb_set(r, '{discipline}', to_jsonb(coalesce($2::text, ''))) ELSE r END
+                                    ORDER BY i)
+                     FROM jsonb_array_elements(p.runs) WITH ORDINALITY e(r, i))
+     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r WHERE r->>'discipline' = $1)
+     RETURNING p.id`,
+  // client_type is NOT NULL; '' is the existing "none".
+  clientTypes: `UPDATE projects SET client_type = coalesce($2::text, '') WHERE client_type = $1 RETURNING id`,
+  // A project that already has the new topic keeps one copy, in its first position.
+  topics: `UPDATE projects
+       SET topics = ARRAY(SELECT t FROM unnest(array_replace(topics, $1, $2::text)) WITH ORDINALITY u(t, i)
+                          WHERE t IS NOT NULL GROUP BY t ORDER BY min(i))
+     WHERE $1 = ANY(topics)
+     RETURNING id`,
+};
+
+/**
+ * Apply vocabulary renames/removals to every project, in one transaction. Runs
+ * after the lists are saved, so each `from` must be off its saved list and each
+ * `to` on it; anything else means someone changed the lists in between, and
+ * nothing is written. Returns how many projects each change touched, and in all.
+ */
+export async function applyVocabChanges(
+  changes: VocabChange[]
+): Promise<{ ok: true; counts: number[]; projects: number } | { ok: false; value: string }> {
+  await ensureSettingsTable();
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    // FOR UPDATE: a settings save that lands meanwhile waits for this to commit.
+    const { rows } = await client.query<{ data: Partial<GallerySettings> }>(
+      `SELECT data FROM settings WHERE key = 'gallery' FOR UPDATE`
+    );
+    const stored = rows[0]?.data ?? {};
+    const saved = (k: VocabList) => (stored[k]?.length ? stored[k]! : DEFAULT_GALLERY_SETTINGS[k] ?? []);
+    const stale = changes.find((c) => saved(c.list).includes(c.from) || (c.to !== null && !saved(c.list).includes(c.to)));
+    if (stale) {
+      await client.query("ROLLBACK");
+      return { ok: false, value: stale.from };
+    }
+    const ids = new Set<string>();
+    const counts: number[] = [];
+    for (const c of changes) {
+      const r = await client.query<{ id: string }>(VOCAB_SQL[c.list], [c.from, c.to]);
+      counts.push(r.rows.length);
+      for (const x of r.rows) ids.add(x.id);
+    }
+    await client.query("COMMIT");
+    return { ok: true, counts, projects: ids.size };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await release();
+  }
+}
+
 // --- Upload requests (delegated screenshot uploads via magic link) -----------
 // An admin mints a token scoped to one project and sends the link to a PM. The
 // token IS the capability — no login. Uploaded keys accumulate in `images`
