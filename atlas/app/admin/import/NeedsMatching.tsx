@@ -260,10 +260,11 @@ export function NotAProject({
               {busy === "all" ? "Moving…" : `Undo all ${rows.length}: needs matching again`}
             </button>
           )}
-          <div style={card}>
+          {/* One grid, subgrid rows (as closeout/parts.tsx): the date and button line up down the list. */}
+          <div style={{ ...card, display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto" }}>
             {rows.map((r, i) => (
               <div key={r.id} style={{
-                display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,200px) auto", gap: 12, alignItems: "center",
+                display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center",
                 padding: "10px 16px", borderTop: i ? "1px solid var(--line-soft)" : undefined,
               }}>
                 <span style={{ ...mono13, overflowWrap: "anywhere" }}>“{r.rawName}”</span>

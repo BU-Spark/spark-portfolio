@@ -288,10 +288,14 @@ function OnePager() {
               <h1 style={{ margin: "0 0 8px", font: "600 34px/1.05 var(--display)", letterSpacing: "-.02em" }}>{q} at BU Spark!</h1>
               <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--ink-2)", maxWidth: 560 }}>{introText}</p>
 
-              <div style={{ borderTop: "2px solid var(--ink)", borderBottom: "1px solid var(--line)", marginBottom: 18 }}>
+              {/* One grid, subgrid rows (as closeout/parts.tsx): each column fits its widest cell. */}
+              <div style={{
+                display: "grid", gridTemplateColumns: "24px minmax(220px,1.4fr) fit-content(220px) auto minmax(0,1.2fr)",
+                borderTop: "2px solid var(--ink)", borderBottom: "1px solid var(--line)", marginBottom: 18,
+              }}>
                 {[null, ...chosen].map((p, i) => (
                   <div key={p?.id ?? "head"} style={{
-                    display: "grid", gridTemplateColumns: "24px 1.4fr 1.2fr 1fr 1.2fr", gap: 10, padding: "6px 0",
+                    display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 10, padding: "6px 0",
                     ...(p ? { borderTop: "1px solid var(--line-soft)" } : sheetMono),
                   }}>
                     {p ? (
@@ -356,7 +360,7 @@ function Candidates({ list, ids, why, onToggle }: {
             <input type="checkbox" style={{ ...box, marginTop: 3 }} checked={on} disabled={off} onChange={() => onToggle(p.id)} />
             <span style={{ minWidth: 0 }}>
               <span style={{ fontWeight: 600, color: off ? "var(--ink-2)" : undefined }}>{p.title}</span>
-              {!p.blurb && <> <Tag>no description</Tag></>}
+              {!p.blurb && <span style={{ display: "block", marginTop: 4 }}><Tag>no description</Tag></span>}
               {why.has(p.id) && <span style={{ display: "block", fontSize: 13, color: "var(--ink-2)" }}>Why: {why.get(p.id)}</span>}
               {p.id === firstBlocked && (
                 <span style={{ display: "block", fontSize: 13 }}>

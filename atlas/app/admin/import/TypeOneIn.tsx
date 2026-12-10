@@ -9,7 +9,7 @@ import type { Project } from "@/lib/types";
 import { disciplineFromCourse } from "@/lib/data";
 import { matchKey } from "@/lib/gdocs";
 import { FieldPill, VisibilityLabel, monoLabel } from "@/components/ui";
-import { card, help, tableHead } from "./bits";
+import { card, changeTable, help, subRow, tableHead } from "./bits";
 
 export interface TypedState { title: string; partner: string; term: string; course: string; pdUrl: string }
 export const typedEmpty = (term: string): TypedState => ({ title: "", partner: "", term, course: "", pdUrl: "" });
@@ -98,14 +98,13 @@ export function TypedPreview({ t, projects }: { t: TypedState; projects: Project
   const same = key ? projects.filter((p) => [p.title, ...(p.aliases ?? [])].some((n) => matchKey(n) === key)) : [];
   const missing = typedMissing(t);
   const title = t.partner.trim() ? `${t.partner.trim()}: ${t.title.trim()}` : t.title.trim() || "Untitled";
-  const grid = "90px minmax(0,1.3fr) 130px minmax(0,1fr) minmax(0,1fr)";
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-      <div role="table" aria-label="What will be created" style={{ ...card, overflowX: "auto" }}>
-        <div role="row" style={{ ...tableHead, display: "grid", gridTemplateColumns: grid, gap: 12, minWidth: 640 }}>
+      <div role="table" aria-label="What will be created" style={{ ...card, ...changeTable }}>
+        <div role="row" style={{ ...tableHead, ...subRow }}>
           {["Change", "Project", "Field", "Now", "Will be"].map((h) => <span key={h} role="columnheader">{h}</span>)}
         </div>
-        <div role="row" style={{ display: "grid", gridTemplateColumns: grid, gap: 12, minWidth: 640, padding: "8px 16px", alignItems: "center" }}>
+        <div role="row" style={{ ...subRow, padding: "8px 16px", alignItems: "center" }}>
           <span role="cell"><span style={{ ...monoLabel, fontSize: 10, background: "var(--line-soft)", color: "var(--ink-2)", padding: "2px 6px", borderRadius: 3 }}>Create</span></span>
           <strong role="cell" style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{title}</strong>
           <span role="cell">All fields</span>

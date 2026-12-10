@@ -12,6 +12,14 @@ export const alertLine: CSSProperties = {
 };
 export const note: CSSProperties = { margin: 0, padding: "10px 14px", background: "var(--line-soft)", borderRadius: 6 };
 export const tableHead: CSSProperties = { ...monoLabel, padding: "10px 16px", borderBottom: "1px solid var(--line)" };
+// Change / Project / Field / Now / Will be. One grid for the table, subgrid rows (as
+// closeout/parts.tsx), so the tag and field columns are only as wide as their cells.
+// The minimums keep Now and Will be readable; below them the table scrolls sideways.
+export const changeTable: CSSProperties = {
+  overflowX: "auto", display: "grid",
+  gridTemplateColumns: "auto minmax(220px,1.3fr) fit-content(140px) minmax(120px,1fr) minmax(120px,1fr)",
+};
+export const subRow: CSSProperties = { display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12 };
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 

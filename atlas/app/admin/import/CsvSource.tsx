@@ -12,7 +12,7 @@ import {
   type ColumnChoice, type CsvRow, type FieldKey,
 } from "./csv";
 import { prettyField, prettyValue } from "./format";
-import { NameList, alertLine, card, help, mono13, plural, tableHead } from "./bits";
+import { NameList, alertLine, card, changeTable, help, mono13, plural, subRow, tableHead } from "./bits";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -142,8 +142,12 @@ export function CsvPick({ s, set, disabled }: { s: CsvState; set: Dispatch<SetSt
               “Choose a field…” is not imported.
             </p>
           )}
-          <div role="table" aria-label="Columns in your file" style={{ ...card, marginTop: 8, overflowX: "auto" }}>
-            <div role="row" style={{ ...tableHead, display: "grid", gridTemplateColumns: "1fr 24px 1fr 1fr", gap: 12, minWidth: 560 }}>
+          {/* One grid, subgrid rows (as closeout/parts.tsx): each column fits its widest cell. */}
+          <div role="table" aria-label="Columns in your file" style={{
+            ...card, marginTop: 8, overflowX: "auto", display: "grid",
+            gridTemplateColumns: "fit-content(240px) 24px minmax(180px,1fr) minmax(0,1fr)",
+          }}>
+            <div role="row" style={{ ...tableHead, display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12 }}>
               <span role="columnheader">Column in your file</span><span />
               <span role="columnheader">Atlas field</span><span role="columnheader">First row</span>
             </div>
@@ -154,7 +158,7 @@ export function CsvPick({ s, set, disabled }: { s: CsvState; set: Dispatch<SetSt
               const first = s.raw[1]?.[i] ?? "";
               return (
                 <div key={i} role="row" style={{
-                  display: "grid", gridTemplateColumns: "1fr 24px 1fr 1fr", gap: 12, alignItems: "center", minWidth: 560,
+                  display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center",
                   padding: "8px 16px", borderTop: "1px solid var(--line-soft)",
                   background: isUnknown && !choice ? "var(--amber-fill)" : undefined,
                 }}>
@@ -243,7 +247,6 @@ export function CsvPreview({
   const crossNear = (p.crossOrg ?? []).filter((n) => skipped.has(n));
   const cell = { padding: "16px 20px" } as const;
   const big = { font: "600 32px var(--display)" } as const;
-  const grid = "90px minmax(0,1.3fr) 130px minmax(0,1fr) minmax(0,1fr)";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -286,15 +289,15 @@ export function CsvPreview({
           <p style={{ ...help, margin: "8px 0" }}>
             Check staff names especially: the tracker&apos;s value replaces one corrected by hand.
           </p>
-          <div role="table" aria-label="Every change" style={{ ...card, overflowX: "auto" }}>
-            <div role="row" style={{ ...tableHead, display: "grid", gridTemplateColumns: grid, gap: 12, minWidth: 720 }}>
+          <div role="table" aria-label="Every change" style={{ ...card, ...changeTable }}>
+            <div role="row" style={{ ...tableHead, ...subRow }}>
               {["Change", "Project", "Field", "Now", "Will be"].map((h) => <span key={h} role="columnheader">{h}</span>)}
             </div>
             {changes.map((c, i) => {
               const from = prettyValue(c.from), to = prettyValue(c.to);
               return (
                 <div key={i} role="row" style={{
-                  display: "grid", gridTemplateColumns: grid, gap: 12, minWidth: 720, padding: "8px 16px",
+                  ...subRow, padding: "8px 16px",
                   borderTop: "1px solid var(--line-soft)",
                 }}>
                   <span role="cell"><span style={{ ...monoLabel, fontSize: 10, background: "var(--line-soft)", color: "var(--ink-2)", padding: "2px 6px", borderRadius: 3 }}>Update</span></span>
