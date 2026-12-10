@@ -3,10 +3,10 @@
 // opening one. With an id: the suggestion review (per-field ticks, Accept selected,
 // Decline with a note and a confirmation). The result stays on the page.
 //
-// /api/suggestions writes every proposed field the project has EMPTY, and a field
-// that already has a value only when it is named in `overwrite`. So a blank field's
-// tick is shown ticked and fixed ("Fills an empty field"); only the overwrite ticks
-// are choices. Who worked on this and the note are read-only: never applied.
+// Every proposed field has a tick. Fields the project has empty start ticked, ones
+// it already has start unticked; /api/suggestions writes exactly the ticked ones
+// (`fields`) and emails the suggester either way. Who worked on this and the note
+// are read-only: never applied.
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { AdminOnly, Breadcrumb, ConfirmDialog, LoadState, PageTitle, QueueRow, ResultCard, SectionHeading } from "@/components/ui";
@@ -141,7 +141,9 @@ export default function SuggestionsView({ id }: { id?: number }) {
 function One({ s: initial }: { s: Suggestion | null }) {
   // Kept in state so the page stays put after it leaves the pending list.
   const [s] = useState(initial);
-  const [overwrite, setOverwrite] = useState<string[]>([]);
+  // Starts with the fields that fill a blank; the admin may tick or untick any.
+  const [picked, setPicked] = useState<string[]>(() =>
+    initial ? APPLIABLE.filter((f) => initial.payload[f] !== undefined && isEmpty(initial.current?.[f])) : []);
   const [asking, setAsking] = useState(false);
   const [declineNote, setDeclineNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -160,7 +162,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
 
   const fields = APPLIABLE.filter((f) => s.payload[f] !== undefined);
   const fills = fields.filter((f) => isEmpty(s.current?.[f]));
-  const selected = [...fills, ...overwrite];
+  const selected = fields.filter((f) => picked.includes(f));
   const title = s.projectTitle || s.projectId;
   const who = s.submittedBy;
 
@@ -171,7 +173,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
       const res = await fetch("/api/suggestions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: s.id, verdict, overwrite: verdict === "accepted" ? overwrite : [], note: verdict === "rejected" ? declineNote.trim() || undefined : undefined }),
+        body: JSON.stringify({ id: s.id, verdict, fields: verdict === "accepted" ? selected : [], note: verdict === "rejected" ? declineNote.trim() || undefined : undefined }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "That didn't work. Nothing was changed.");
@@ -210,14 +212,14 @@ function One({ s: initial }: { s: Suggestion | null }) {
       )}
       {fields.map((f) => {
         const fill = fills.includes(f);
-        const on = fill || overwrite.includes(f);
+        const on = picked.includes(f);
         const now = s.current?.[f];
         return (
           <div key={f} style={{ ...row, background: on ? undefined : "var(--page)" }}>
             <input
-              type="checkbox" style={box} checked={on} disabled={fill || !!result || busy}
-              aria-label={fill ? `${LABEL[f]} fills an empty field` : `Overwrite ${LABEL[f]}`}
-              onChange={() => setOverwrite((o) => (o.includes(f) ? o.filter((x) => x !== f) : [...o, f]))}
+              type="checkbox" style={box} checked={on} disabled={!!result || busy}
+              aria-label={fill ? `Fill ${LABEL[f]}` : `Overwrite ${LABEL[f]}`}
+              onChange={() => setPicked((o) => (o.includes(f) ? o.filter((x) => x !== f) : [...o, f]))}
             />
             <span>
               <span style={{ fontWeight: 600, display: "block" }}>{LABEL[f]}</span>
@@ -232,7 +234,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
             <span style={{ overflowWrap: "anywhere" }}>
               <Proposed field={f} now={now} next={s.payload[f]} />
               <span style={{ display: "block", marginTop: 6, fontSize: 13, color: "var(--ink-3)" }}>
-                {fill ? "Fills an empty field, so it is always written on Accept."
+                {fill ? (on ? "Fills an empty field." : "Left empty. Tick the box to fill it.")
                   : on ? "Will replace what the project has now."
                   : `Skipped because the project already has ${ALREADY[f]}. Tick the box to overwrite it.`}
               </span>
@@ -282,7 +284,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
             {busy && !asking ? "Saving…" : selected.length ? `Accept selected (${selected.length})` : "Accept, nothing to write"}
           </button>
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setErr(null); setAsking(true); }}>Decline</button>
-          <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Accepting changes the project but not who can see it.</span>
+          <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Either way, {who} is emailed. Accepting changes the project but not who can see it.</span>
           {err && !asking && <p role="alert" style={{ flexBasis: "100%", margin: 0, color: "var(--red-ink)" }}>{err}</p>}
         </div>
       )}

@@ -1,8 +1,8 @@
 // Admin: hand a submitted wrap-up to another program lead ("Change program lead" on
 // the review page). Any admin of the wrap-up's team (loadCloseout's org gate), not
 // only the current lead: a lead who is away or was named by mistake must not strand
-// it. The new lead must be on the Settings list. They are emailed the same
-// "waiting for your sign-off" notice a PM's submit sends, claimed first so a
+// it. The new lead must be on the Settings list. They are emailed "You're now the
+// program lead" (who made them lead, whose wrap-up waits), claimed first so a
 // double click emails once.
 import { loadCloseout } from "@/lib/closeout-review";
 import { claimLeadNotice } from "@/lib/db";
@@ -41,8 +41,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
   if (emailConfigured() && (await claimLeadNotice(token).catch(() => false))) {
     emailed = (
       await sendWrapUpNotice({
-        kind: "submitted",
+        kind: "lead",
         to: lead.email,
+        by: c.leads.find((l) => l.email === c.actor.email.toLowerCase())?.name ?? c.actor.email,
+        pm: c.request.submittedBy ?? c.request.emailedTo ?? c.request.recipient ?? null,
         url,
         projectTitle: c.project?.title || c.draft.title || "a project",
         term: c.request.term,

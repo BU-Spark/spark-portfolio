@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 const send = vi.fn();
 vi.mock("resend", () => ({ Resend: class { batch = { send }; } }));
 
-const { sendUploadInvites, recordSends, sendWrapUpNotice } = await import("./email");
+const { sendUploadInvites, recordSends, sendWrapUpNotice, sendSuggestionVerdict } = await import("./email");
 const invite = (i: number) => ({ to: `pm${i}@bu.edu`, url: `https://x/${i}`, projectTitle: `P${i}`, expiresAt: "2026-12-01" });
 
 describe("sendUploadInvites", () => {
@@ -111,6 +111,29 @@ describe("hand-off emails", () => {
     expect(hidden.subject).toMatch(/was approved/);
     expect(hidden.html).toContain("The page opens once");
     expect(shown.html).not.toContain("The page opens once");
+  });
+
+  it("lead notice names who made them lead and whose wrap-up waits", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    await sendWrapUpNotice({ kind: "lead", to: "l@bu.edu", url: "https://x/r", projectTitle: "P", by: "M <C>", pm: "pm@bu.edu" });
+    const m = send.mock.calls[0][0][0];
+    expect(m.subject).toMatch(/^You're now the program lead for "P"/);
+    expect(m.html).toContain("M &lt;C&gt; made you the program lead");
+    expect(m.html).toContain("from pm@bu.edu");
+  });
+
+  it("suggestion verdicts: accepted lists changes and keeps; declined quotes the note", async () => {
+    send.mockResolvedValue({ data: { data: [] }, error: null });
+    await sendSuggestionVerdict({ to: "f@bu.edu", projectTitle: "P", verdict: "accepted", changed: ["Tech", "Topics"], kept: ["Public summary"], url: "https://x/p" });
+    await sendSuggestionVerdict({ to: "f@bu.edu", projectTitle: "P", verdict: "rejected", note: "<no>", reviewer: "R" });
+    const [ok, no] = send.mock.calls.map((c) => c[0][0]);
+    expect(ok.subject).toMatch(/was accepted/);
+    expect(ok.html).toContain("<strong>Tech</strong> and <strong>Topics</strong>");
+    expect(ok.html).toContain("We kept <strong>Public summary</strong> as it was");
+    expect(ok.html).toContain('href="https://x/p"');
+    expect(no.subject).toMatch(/^About your correction/);
+    expect(no.html).toContain("&lt;no&gt;");
+    expect(no.html).not.toContain("See the project page");
   });
 
   it("wrap-up notices send nothing without a key", async () => {

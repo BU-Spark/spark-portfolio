@@ -102,7 +102,8 @@ export type SeeChoice = "public" | "bu" | "later";
 export interface SeePlan {
   /** PATCH the project to this visibility first (absent: leave it). */
   visibility?: Exclude<Visibility, "restricted">;
-  /** Ask once more before doing it (going public). */
+  /** Ask once more before doing it: anything that changes public visibility
+   *  (going public, or taking a public project out of the gallery). */
   confirm: boolean;
   /** Stamp "Not now" on the Decide-who-sees row, because the lead has decided. */
   dismiss: boolean;
@@ -119,7 +120,8 @@ export function seePlan(choice: SeeChoice, current: Visibility): SeePlan {
   if (choice === "public") {
     return current === "public" ? { confirm: false, dismiss: false } : { visibility: "public", confirm: true, dismiss: false };
   }
-  return current === "internal" ? { confirm: false, dismiss: true } : { visibility: "internal", confirm: false, dismiss: true };
+  if (current === "internal") return { confirm: false, dismiss: true };
+  return { visibility: "internal", confirm: current === "public", dismiss: true };
 }
 
 /** "sent 3 days ago" / "sent today" from lib/labels ageLabel output. */

@@ -165,32 +165,41 @@ function screenshotsSentBackEmail({ to, url, projectTitle, note }: Invite, expir
   };
 }
 
-/** A wrap-up hand-off: "waiting for you" to the program lead, "approved" to the PM. */
+/** A wrap-up hand-off: "waiting for you" to the program lead, "approved" to the PM,
+ *  "lead" to someone just made the program lead by Change program lead. */
 export type WrapUpNotice = {
-  kind: "submitted" | "approved";
+  kind: "submitted" | "approved" | "lead";
   to: string;
   url: string;
   projectTitle: string;
   term?: string | null;
   /** approved only: signed-in BU users can already open the project page. */
   visible?: boolean;
+  /** lead only: who made the change, and whose wrap-up is waiting. */
+  by?: string | null;
+  pm?: string | null;
 };
 
-function wrapUpNoticeEmail({ kind, to, url, projectTitle, term, visible }: WrapUpNotice) {
+function wrapUpNoticeEmail({ kind, to, url, projectTitle, term, visible, by, pm }: WrapUpNotice) {
   const name = `<strong>${escapeHtml(projectTitle)}</strong>${term ? ` (${escapeHtml(term)})` : ""}`;
-  const submitted = kind === "submitted";
+  const submitted = kind !== "approved";
   return {
     from: FROM,
     replyTo: REPLY_TO,
     to,
-    subject: submitted
+    subject: kind === "lead"
+      ? `You're now the program lead for "${projectTitle}" — BU Spark!`
+      : submitted
       ? `Wrap-up waiting for your sign-off: "${projectTitle}" — BU Spark!`
       : `Your wrap-up for "${projectTitle}" was approved — BU Spark!`,
     html: `
         <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
           <p>Hi,</p>
           ${
-            submitted
+            kind === "lead"
+              ? `<p>${by ? escapeHtml(by) : "A BU Spark! admin"} made you the program lead for ${name}.
+                 Its wrap-up${pm ? ` from ${escapeHtml(pm)}` : ""} is waiting for your sign-off.</p>`
+              : submitted
               ? `<p>The semester wrap-up for ${name} was sent to you for sign-off.
                  Check it, then approve it or send it back with a note.</p>`
               : `<p>Your program lead approved the semester wrap-up for ${name}.
@@ -209,6 +218,57 @@ function wrapUpNoticeEmail({ kind, to, url, projectTitle, term, visible }: WrapU
           }
         </div>`,
   };
+}
+
+/** To the person who suggested an edit: accepted (what changed, what was kept) or
+ *  declined (with the reviewer's note). `url` only when the public page opens. */
+export type SuggestionVerdict = {
+  to: string;
+  projectTitle: string;
+  verdict: "accepted" | "rejected";
+  changed?: string[];
+  kept?: string[];
+  note?: string | null;
+  reviewer?: string | null;
+  url?: string | null;
+};
+
+const andList = (xs: string[]) => {
+  const b = xs.map((x) => `<strong>${escapeHtml(x)}</strong>`);
+  return b.length < 2 ? b.join("") : `${b.slice(0, -1).join(", ")} and ${b[b.length - 1]}`;
+};
+
+function suggestionVerdictEmail({ to, projectTitle, verdict, changed = [], kept = [], note, reviewer, url }: SuggestionVerdict) {
+  const t = `<strong>${escapeHtml(projectTitle)}</strong>`;
+  const body = verdict === "accepted"
+    ? `<p>Thanks for the correction to ${t}.${changed.length ? ` We changed ${andList(changed)}.` : ""}${
+        kept.length ? ` We kept ${andList(kept)} as ${kept.length === 1 ? "it was" : "they were"}.` : ""}</p>`
+    : `<p>Thanks for taking the time. We didn't make this change to ${t}.</p>${
+        note
+          ? `<blockquote style="margin:0 0 12px;padding-left:12px;border-left:3px solid #d0d4d8">&ldquo;${escapeHtml(note)}&rdquo;${
+              reviewer ? ` (${escapeHtml(reviewer)})` : ""}</blockquote>`
+          : ""
+      }<p>Reply to this email if we have it wrong.</p>`;
+  return {
+    from: FROM,
+    replyTo: REPLY_TO,
+    to,
+    subject: verdict === "accepted"
+      ? `Your correction to "${projectTitle}" was accepted — BU Spark!`
+      : `About your correction to "${projectTitle}" — BU Spark!`,
+    html: `
+        <div style="font-family:system-ui,sans-serif;font-size:15px;color:#16191c;line-height:1.5">
+          <p>Hi,</p>
+          ${body}
+          ${url ? `<p><a href="${url}" style="display:inline-block;background:#0fa392;color:#fff;
+             text-decoration:none;padding:11px 20px;border-radius:7px;font-weight:600">See the project page →</a></p>` : ""}
+        </div>`,
+  };
+}
+
+/** Best-effort, never throws. */
+export async function sendSuggestionVerdict(n: SuggestionVerdict): Promise<{ sent: boolean; error?: string }> {
+  return (await sendBatches([suggestionVerdictEmail(n)]))[0];
 }
 
 /** Best-effort, never throws: { sent: false } when email is off or the send fails. */

@@ -143,7 +143,7 @@ export default function AdminDashboardPage() {
       </>),
     },
     {
-      key: "uploads", title: "Uploads", href: "/admin/uploads",
+      key: "uploads", title: "Uploads", href: "/admin/approvals",
       count: pendingUploads, descriptor: "Awaiting review", solidR: 143,
       from: "oklch(0.68 0.15 305)", to: "oklch(0.48 0.16 305)",
       icon: (<>

@@ -2,7 +2,7 @@
 // After Approve, on the same page: who was emailed, then "Who should see this
 // project?" with a public preview and three answers, none chosen for the lead,
 // then the next wrap-up waiting on them. Approving never changed visibility; this
-// is the separate, deliberate choice (going public confirms once more).
+// is the separate, deliberate choice (going public, or leaving public, confirms once more).
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { ConfirmDialog, LoadState, ResultCard, VisibilityLabel, monoLabel } from "@/components/ui";
@@ -103,7 +103,9 @@ export function AfterApprove({
     },
     {
       c: "bu", title: "BU-visible only", label: "internal", off: stuckInDraft,
-      body: vis === "internal" ? "Any signed-in BU person can see it. This is how it is now." : "Any signed-in BU person can see it.",
+      body: vis === "internal" ? "Any signed-in BU person can see it. This is how it is now."
+        : vis === "public" ? "Any signed-in BU person can see it. It leaves the public gallery; you will confirm once more."
+        : "Any signed-in BU person can see it.",
     },
     { c: "later", title: "Decide later", body: `Nothing changes. "Decide who sees ${p.title}" is added to your Needs you list.` },
   ] : [];
@@ -219,7 +221,23 @@ export function AfterApprove({
         )}
       </div>
 
-      {p && (
+      {p && choice === "bu" ? (
+        <ConfirmDialog
+          open={asking}
+          title={`Take ${p.title} out of the public gallery?`}
+          body={
+            <p style={{ margin: 0 }}>
+              It stops showing in the public gallery and its public page stops working for people who are not signed in.
+              Any signed-in BU person can still see it. Nobody is emailed.
+            </p>
+          }
+          confirmLabel="Make BU-visible only"
+          busy={busy}
+          error={err}
+          onConfirm={() => run("bu")}
+          onCancel={() => { setAsking(false); setErr(null); }}
+        />
+      ) : p && (
         <ConfirmDialog
           open={asking}
           title={`Add ${p.title} to the public gallery?`}

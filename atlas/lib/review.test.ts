@@ -64,7 +64,8 @@ describe("seePlan", () => {
   it("BU-visible only always clears the decide row", () => {
     expect(seePlan("bu", "internal")).toEqual({ confirm: false, dismiss: true });
     expect(seePlan("bu", "hidden")).toEqual({ visibility: "internal", confirm: false, dismiss: true });
-    expect(seePlan("bu", "public")).toEqual({ visibility: "internal", confirm: false, dismiss: true });
+    // Taking a public project out of the gallery changes public visibility: confirm.
+    expect(seePlan("bu", "public")).toEqual({ visibility: "internal", confirm: true, dismiss: true });
   });
   it("decide later changes nothing", () => {
     expect(seePlan("later", "hidden")).toEqual({ confirm: false, dismiss: false });
