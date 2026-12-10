@@ -18,7 +18,7 @@ import { SPARK_TERMS } from "@/lib/data";
 import { currentTerm } from "@/lib/semester";
 import { useActor } from "@/components/admin/ActorContext";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
-import { Breadcrumb, PageTitle, ResultCard } from "@/components/ui";
+import { Breadcrumb, PageTitle, PartialLoad, ResultCard } from "@/components/ui";
 import { answered, attachInboxIds, combineRows, csvLeftovers, inboxRow, submitLabel, tally, type Answer, type MatchRow } from "./plan";
 import { CSV_EMPTY, CsvPick, CsvPreview, csvDerived, sendCsv, type CsvState } from "./CsvSource";
 import { PdPick, PdPreview, pdEmpty, pdMatchRows, pdPlan, sendPd, type PdState } from "./PdSource";
@@ -98,9 +98,11 @@ export default function AddProjects({ initialSource, view }: { initialSource: So
         .catch(() => setDismissedStatus("error")),
     ]);
   }, []);
+  const [projectsFailed, setProjectsFailed] = useState(false);
   const loadProjects = useCallback(() => {
-    // Only feeds the "This is…" picker, titles and the duplicate check; the page works without it.
-    getJson<{ projects: Project[] }>("/api/projects").then((d) => setProjects(d.projects ?? [])).catch(() => {});
+    // Feeds the "This is…" picker, titles, the course list and the duplicate check.
+    setProjectsFailed(false);
+    getJson<{ projects: Project[] }>("/api/projects").then((d) => setProjects(d.projects ?? [])).catch(() => setProjectsFailed(true));
   }, []);
   useEffect(() => {
     loadInbox();
@@ -280,6 +282,10 @@ export default function AddProjects({ initialSource, view }: { initialSource: So
           </ResultCard>
         )}
       </div>
+
+      {projectsFailed && (
+        <PartialLoad what="the project list (used by “This is…”, the course list and the duplicate check)" onRetry={loadProjects} />
+      )}
 
       <p style={{ ...note, marginBottom: 24 }}>
         The tracker sync also adds projects on its own every night. Rows it can&apos;t match arrive in step 3, under Needs matching.

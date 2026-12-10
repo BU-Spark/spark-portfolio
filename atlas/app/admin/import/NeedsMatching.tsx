@@ -82,6 +82,20 @@ export function NeedsMatching({
           action: <button type="button" className="btn" onClick={() => setQ("")}>Clear the filter</button>,
         }} />
       )}
+      {shown.length > 1 && (
+        <div role="group" aria-label="Same answer for every row shown" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={help}>Same answer for all {shown.length}{q.trim() ? " shown" : ""}:</span>
+          <button type="button" className="btn" disabled={disabled} onClick={() => shown.forEach((r) => setAnswer(r.key, { kind: "create" }))}>
+            Create new projects
+          </button>
+          <button type="button" className="btn" disabled={disabled} onClick={() => shown.forEach((r) => setAnswer(r.key, { kind: "dismiss" }))}>
+            Not a project
+          </button>
+          <button type="button" className="tlink" disabled={disabled} onClick={() => shown.forEach((r) => setAnswer(r.key, undefined))}>
+            Clear answers
+          </button>
+        </div>
+      )}
       {shown.map((r) => (
         <MatchCard key={r.key} row={r} answer={answers[r.key]} setAnswer={(a) => setAnswer(r.key, a)}
           projects={projects} isSuper={isSuper} disabled={disabled} />
@@ -215,6 +229,17 @@ export function NotAProject({
     setMsg(err ? { ok: false, text: `“${r.rawName}” was not moved: ${err}` } : { ok: true, text: `“${r.rawName}” needs matching again. It is in step 3.` });
     if (!err) onChanged();
   };
+  const undoAll = async () => {
+    setBusy("all");
+    setMsg(null);
+    const errs = await Promise.all(rows.map((r) => post({ action: "restore", id: r.id })));
+    setBusy(null);
+    const failed = errs.filter(Boolean).length;
+    setMsg(failed
+      ? { ok: false, text: `${rows.length - failed} of ${rows.length} moved back; ${failed} were not: ${errs.find(Boolean)}` }
+      : { ok: true, text: `All ${rows.length} need matching again. They are in step 3.` });
+    onChanged();
+  };
   return (
     <details id="not-a-project" open={open} style={{ marginTop: 20 }}>
       <summary style={{ cursor: "pointer", color: "var(--teal-deep)", fontWeight: 500 }}>
@@ -230,6 +255,11 @@ export function NotAProject({
           onRetry={onRetry}
           empty={{ title: "Nothing is marked Not a project.", body: "Rows you mark Not a project in step 3 collect here, and can be undone." }}
         >
+          {rows.length > 1 && (
+            <button type="button" className="btn" style={{ marginBottom: 10 }} disabled={busy !== null} onClick={undoAll}>
+              {busy === "all" ? "Moving…" : `Undo all ${rows.length}: needs matching again`}
+            </button>
+          )}
           <div style={card}>
             {rows.map((r, i) => (
               <div key={r.id} style={{

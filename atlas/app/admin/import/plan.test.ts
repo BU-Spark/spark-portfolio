@@ -68,3 +68,22 @@ describe("submitLabel", () => {
     expect(submitLabel({ create: 0, update: 0, dismiss: 0 })).toBe("Nothing to add yet");
   });
 });
+
+describe("tally + pdPlan", () => {
+  it("counts a brief close to an existing project once", async () => {
+    const { pdEmpty, pdMatchRows, pdPlan } = await import("./PdSource");
+    const s = pdEmpty("Fall 2026");
+    const doc = (key: string) => ({ key, name: `${key}.txt`, text: "brief", source: "paste" as const, pdUrl: "" });
+    s.docs = [doc("a"), doc("b"), doc("c")];
+    const res = (key: string, match: { kind: "fuzzy" | "new" | "existing"; projectId?: string }) =>
+      ({ key, verdict: "ok", findings: [], fixList: "", fields: {}, outcome: "preview", match }) as never;
+    s.results = { a: res("a", { kind: "fuzzy", projectId: "p1" }), b: res("b", { kind: "new" }), c: res("c", { kind: "existing", projectId: "p2" }) };
+    const answers = { "pd:a": { kind: "create" as const } };
+    const t = tally(pdMatchRows(s), answers);
+    const plan = pdPlan(s, answers);
+    expect(plan.send.map((d) => [d.key, d.choice])).toEqual([["a", "new"], ["b", ""], ["c", ""]]);
+    // One fuzzy brief answered "Create" + one new + one existing: Add 2, update 1 (was "Add 3").
+    expect(submitLabel({ create: t.create + plan.create, update: t.update + plan.update, dismiss: t.dismiss }))
+      .toBe("Add 2 projects and update 1");
+  });
+});

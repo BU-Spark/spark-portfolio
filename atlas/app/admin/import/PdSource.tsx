@@ -75,9 +75,11 @@ export function pdPlan(s: PdState, answers: Record<string, Answer | undefined>) 
     const r = s.results[d.key];
     if (!r || r.outcome !== "preview" || !r.match || r.match.kind === "cross_org") continue;
     if (r.match.kind === "fuzzy") {
+      // Sent here but not counted: the brief is a step 3 row (pdMatchRows), so
+      // tally() already counts its answer.
       const a = answers[`pd:${d.key}`];
-      if (a?.kind === "create") { send.push({ ...d, choice: "new", projectId: "" }); create++; }
-      else if (a?.kind === "merge") { send.push({ ...d, choice: "same", projectId: r.match.projectId ?? "" }); update++; }
+      if (a?.kind === "create") send.push({ ...d, choice: "new", projectId: "" });
+      else if (a?.kind === "merge") send.push({ ...d, choice: "same", projectId: r.match.projectId ?? "" });
       continue;
     }
     send.push({ ...d, choice: "", projectId: "" });
