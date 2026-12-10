@@ -26,8 +26,10 @@
       // while the build itself succeeded — and why `wrangler deploy --dry-run` never
       // caught it: dry-run skips the OpenNext deploy path entirely.
       //
-      // The value is a PLACEHOLDER and is never connected to. The deploy path only
-      // constructs miniflare options to read bindings; no query runs. Deliberately
+      // The value is a PLACEHOLDER. The deploy path only constructs miniflare
+      // options to read bindings; no query runs. `next dev` does hand it to the app
+      // (getCloudflareContext goes through the same platform proxy), so lib/db.ts
+      // ignores the binding in dev and uses DATABASE_URL instead. Deliberately
       // not a real credential — this file is public, and a working connection string
       // here would be a live database password in git.
       //
