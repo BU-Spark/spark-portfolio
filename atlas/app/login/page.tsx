@@ -23,8 +23,8 @@ export default function LoginPage() {
     // useSearchParams (for callbackUrl and ?error=) needs a Suspense boundary or
     // Next refuses to build the route.
     <div className="atlas">
-      {/* No sign-in link in the header: this is the sign-in page. */}
-      <PublicHeader signInHref={null} />
+      {/* signin.html keeps the header's sign-in link here too, like every public page. */}
+      <PublicHeader />
       <Suspense fallback={null}>
         <LoginClient />
         {/* Local verification only: never true in a production build. */}

@@ -1,6 +1,28 @@
 import { describe, it, expect } from "vitest";
-import { coerceSuggestion, applicableFields, missingFields } from "./suggest";
+import { coerceSuggestion, applicableFields, missingFields, buildSuggestBody } from "./suggest";
 import type { Project } from "./types";
+
+describe("buildSuggestBody (the suggest dialog's send)", () => {
+  it("sends only filled fields, trims, and splits tech on commas", () => {
+    const r = buildSuggestBody("p1", { blurb: "  new text ", note: "", tech: "React, , Postgres " }, []);
+    expect(r).toEqual({ body: { projectId: "p1", blurb: "new text", tech: ["React", "Postgres"] }, badUrls: [], empty: false });
+  });
+
+  it("adds https:// to a bare URL and flags a non-http one", () => {
+    const r = buildSuggestBody("p1", { repoUrl: "github.com/x/y", prodUrl: "javascript:alert(1)" }, []);
+    expect(r.body.repoUrl).toBe("https://github.com/x/y");
+    expect(r.badUrls).toEqual(["prodUrl"]);
+  });
+
+  it("is empty when only whitespace was typed and no topics picked", () => {
+    expect(buildSuggestBody("p1", { blurb: "   " }, []).empty).toBe(true);
+    expect(buildSuggestBody("p1", {}, ["Education & Learning"])).toEqual({
+      body: { projectId: "p1", topics: ["Education & Learning"] },
+      badUrls: [],
+      empty: false,
+    });
+  });
+});
 
 const VOCAB = ["Housing & Urban Development", "Education & Learning"] as const;
 

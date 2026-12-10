@@ -13,7 +13,7 @@
 // not sent. Staff see which fields already have a value when they review it.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { toHttpUrl } from "@/lib/suggest";
+import { buildSuggestBody } from "@/lib/suggest";
 
 type TextField = "blurb" | "repoUrl" | "prodUrl" | "tech" | "clientDesc" | "contributorsNote" | "note";
 const URL_FIELDS: TextField[] = ["repoUrl", "prodUrl"];
@@ -89,28 +89,15 @@ export default function SuggestEdit({
     e.preventDefault();
     if (state === "sending") return;
     setError(null);
-    const body: Record<string, unknown> = { projectId };
-    const badUrls: TextField[] = [];
-    for (const [f, raw] of Object.entries(vals) as [TextField, string][]) {
-      const v = raw.trim();
-      if (!v) continue;
-      if (URL_FIELDS.includes(f)) {
-        // The API drops anything that isn't an http(s) URL, so check here with the
-        // same rule and say so, instead of "sent" with the link silently gone.
-        const u = toHttpUrl(v);
-        if (!u) badUrls.push(f);
-        body[f] = u;
-      } else {
-        body[f] = f === "tech" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v;
-      }
-    }
-    if (topics.length) body.topics = topics;
-    setUrlErrors(badUrls);
+    // The API drops anything that isn't an http(s) URL, so the form checks with the
+    // same rule and says so, instead of "sent" with the link silently gone.
+    const { body, badUrls, empty } = buildSuggestBody(projectId, vals, topics, URL_FIELDS);
+    setUrlErrors(badUrls as TextField[]);
     if (badUrls.length) {
       document.getElementById(`sg-${badUrls[0]}`)?.focus();
       return;
     }
-    if (Object.keys(body).length === 1) {
+    if (empty) {
       setError("Fill in at least one field, or write a note to staff.");
       return;
     }
@@ -239,8 +226,10 @@ export default function SuggestEdit({
         >
           <span aria-hidden="true">✓</span>
           <div>
-            <div style={{ fontWeight: 600 }}>Sent for review; you&rsquo;ll hear back.</div>
-            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff will email {email} when they accept or decline it.</div>
+            <div style={{ fontWeight: 600 }}>Sent for review.</div>
+            {/* ponytail: no accept/decline email exists yet (suggest.html promises one);
+                restore "staff will email {email}" once the decision email ships. */}
+            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff review every suggestion; nothing on this page changes until they accept it. Sent as {email}.</div>
             <button
               type="button"
               className="btn btn-secondary"
