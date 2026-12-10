@@ -57,7 +57,7 @@ describe("POST /api/closeout/[token]/approve — PM email", () => {
     expect((await approve()).to).toBe("e@bu.edu");
     loadCloseout.mockResolvedValue(closeout({ request: request({ recipient: "r@bu.edu" }) }));
     expect((await approve()).to).toBe("r@bu.edu");
-    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ kind: "approved", url: "https://atlas.test/projects/p9" });
+    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ kind: "approved", url: "https://atlas.test/contribute/T" });
   });
 
   it("sends nothing without an address or without email configured, and still approves", async () => {
@@ -76,17 +76,20 @@ describe("POST /api/closeout/[token]/approve — PM email", () => {
     expect(await approve()).toEqual({ ok: true, projectId: "p9", emailed: false, to: null });
   });
 
-  it("a new wrap-up attached to a BU-visible project says the page is open (reads the project after approval)", async () => {
+  it("a new wrap-up attached to a project names it as it stands after approval (reads the project after approval)", async () => {
     loadCloseout.mockResolvedValue(closeout({ project: null, request: request({ recipient: "r@bu.edu" }) }));
     db.getProjectAdmin.mockResolvedValue({ id: "p9", title: "Client: App", visibility: "internal" });
     await approve({ as: "attach", attachTo: "p9" });
     expect(db.getProjectAdmin).toHaveBeenCalledWith("p9");
-    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ visible: true, projectTitle: "Client: App" });
+    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ projectTitle: "Client: App" });
   });
 
-  it("a hidden project gets the 'opens once added to the gallery' wording", async () => {
-    loadCloseout.mockResolvedValue(closeout({ request: request({ recipient: "r@bu.edu" }) }));
+  it("signs the email with the lead's name, never an address", async () => {
+    loadCloseout.mockResolvedValue(closeout({ leadName: "M. Chen", request: request({ recipient: "r@bu.edu" }) }));
     await approve();
-    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ visible: false });
+    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ fromName: "M. Chen" });
+    loadCloseout.mockResolvedValue(closeout({ leadName: "lead@bu.edu", request: request({ recipient: "r@bu.edu" }) }));
+    await approve();
+    expect(email.sendWrapUpNotice.mock.calls[1][0].fromName).toBeNull();
   });
 });

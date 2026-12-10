@@ -1,308 +1,319 @@
 "use client";
-// Admin: merge two project records that are really the same project (e.g. recorded
-// separately across two semesters). Pick which record survives (keeps its URL/slug)
-// and, for any project-level field that conflicts, which value to keep. Everything
-// per-semester — runs/roles/PD, contributors, role timeline — combines automatically.
-import { useMemo, useState } from "react";
+// Merge dialog (design #merge): two records that are really one project. Pick the
+// survivor; where both have a value, pick which to keep, field by field.
+// Semesters and screenshots are combined, visibility stays as on the survivor, and
+// the other record's name is saved under Other names (mergeProjects in lib/db.ts).
+// Opened with only `a` (row menu "Merge with…"), it first asks which project to
+// merge with, from `candidates`.
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Project } from "@/lib/types";
-import { VISIBILITIES, VISIBILITY_SHORT, type Visibility } from "@/lib/data";
-
-const ACCENT = "#0fa392";
+import { semesterRank } from "@/lib/semester";
+import { SearchPicker, VisibilityLabel } from "@/components/ui";
+import { plural, semestersLabel, visOf } from "@/app/admin/projects/list-logic";
 
 type Side = "A" | "B";
-type TextField =
-  | "title" | "blurb" | "partner" | "clientType"
-  | "repoUrl" | "prodUrl" | "driveUrl" | "techNote";
+type TextField = "title" | "blurb" | "partner" | "clientType" | "repoUrl" | "prodUrl" | "driveUrl" | "techNote";
 
 const TEXT_FIELDS: [TextField, string][] = [
   ["title", "Title"],
-  ["blurb", "Blurb"],
-  ["partner", "Client / partner"],
+  ["blurb", "Public summary"],
+  ["partner", "Client organisation"],
   ["clientType", "Client type"],
-  ["repoUrl", "Repo URL"],
-  ["prodUrl", "Live / demo URL"],
+  ["repoUrl", "Repository"],
+  ["prodUrl", "Live site or demo"],
   ["driveUrl", "Drive folder"],
-  ["techNote", "Tech note (internal)"],
+  ["techNote", "Tech note"],
 ];
+const MONO_FIELDS: TextField[] = ["repoUrl", "prodUrl", "driveUrl"];
 
-const txt = (v: string | null | undefined) => (v && v.trim() ? v.trim() : "");
-// Compare visibility, never the legacy `published` boolean: it is true for
-// restricted, internal AND public, so it cannot see "this one is on the gallery".
-const vis = (p: Project): Visibility =>
-  (VISIBILITIES as readonly string[]).includes(p.visibility ?? "")
-    ? (p.visibility as Visibility)
-    : p.published ? "internal" : "hidden";
-// VISIBILITIES is ordered least → most visible.
-const visRank = (p: Project) => VISIBILITIES.indexOf(vis(p));
-const sameTermCourse = (r: { term: string; course: string }) =>
-  `${(r.term || "").trim().toLowerCase()}|${(r.course || "").trim().toLowerCase()}`;
+const txt = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : "");
+const terms = (p: Project) => [...new Set(p.runs.map((r) => r.term).filter(Boolean))];
+const shots = (p: Project) => (p.images ?? []).filter(Boolean) as string[];
+
+const radio: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: 0, flex: "none" };
+const rowStyle: CSSProperties = {
+  display: "grid", gridTemplateColumns: "150px minmax(0,1fr) minmax(0,1fr)", gap: 12,
+  padding: "10px 16px", borderBottom: "1px solid var(--line-soft)",
+};
+const clamp: CSSProperties = { display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden", overflowWrap: "anywhere" };
+
+/** Plain dialog frame: Esc closes, focus starts inside and stays there. */
+function Frame({ title, busy, onClose, children }: { title: ReactNode; busy: boolean; onClose: () => void; children: ReactNode }) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = busy ? () => {} : onClose;
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    panel.current?.querySelector<HTMLElement>("input:not([disabled]), button:not([disabled])")?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.preventDefault(); close.current(); return; }
+      if (e.key !== "Tab" || !panel.current) return;
+      const f = [...panel.current.querySelectorAll<HTMLElement>("button:not([disabled]), a[href], input:not([disabled])")];
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("keydown", onKey); before?.focus?.(); };
+  }, []);
+  return (
+    <div
+      onClick={() => close.current()}
+      style={{ position: "fixed", inset: 0, zIndex: 1000, display: "grid", placeItems: "center", padding: 24, background: "rgba(16,32,29,.45)", overflowY: "auto" }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%", maxWidth: 764, boxSizing: "border-box", background: "#fff", border: "1px solid var(--ink)",
+          borderRadius: 10, padding: 28, boxShadow: "var(--shadow-dialog)", color: "var(--ink)", font: "400 14px/1.45 var(--body)",
+        }}
+      >
+        <h2 id={id} style={{ margin: "0 0 4px", font: "600 26px var(--display)", overflowWrap: "anywhere" }}>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export default function MergeProjectsModal({
   a,
-  b,
+  b: initialB = null,
+  candidates = [],
   onClose,
   onMerged,
 }: {
   a: Project;
-  b: Project;
+  b?: Project | null;
+  /** Projects `a` may be merged with, when `b` is not given. */
+  candidates?: Project[];
   onClose: () => void;
-  onMerged: (survivorId: string) => void;
+  onMerged: (survivor: Project, absorbed: Project) => void;
 }) {
-  // Default survivor: the more visible one, else the one with more semesters, else A.
-  const initialSurvivor: Side = useMemo(() => {
-    if (visRank(a) !== visRank(b)) return visRank(a) > visRank(b) ? "A" : "B";
-    if ((a.runs?.length ?? 0) !== (b.runs?.length ?? 0))
-      return (a.runs?.length ?? 0) >= (b.runs?.length ?? 0) ? "A" : "B";
-    return "A";
-  }, [a, b]);
+  const [b, setB] = useState<Project | null>(initialB);
+  if (!b) {
+    return (
+      <Frame title={`Merge ${a.title} with…`} busy={false} onClose={onClose}>
+        <p style={{ margin: "0 0 16px", color: "var(--ink-2)" }}>
+          Pick the other record of the same project. Nothing changes until you confirm on the next step.
+        </p>
+        {candidates.length ? (
+          <SearchPicker
+            label="Project"
+            placeholder="Project or client organisation"
+            options={candidates.filter((c) => c.id !== a.id).map((c) => ({ id: c.id, label: c.title, meta: `· ${semestersLabel(c) || "no semester"}` }))}
+            onSelect={(o) => setB(candidates.find((c) => c.id === o.id) ?? null)}
+          />
+        ) : (
+          <p style={{ margin: 0, color: "var(--ink-2)" }}>There is no other project your team can edit to merge with.</p>
+        )}
+        <div style={{ marginTop: 20 }}>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+        </div>
+      </Frame>
+    );
+  }
+  return <MergeStep a={a} b={b} onClose={onClose} onMerged={onMerged} />;
+}
 
-  const [survivor, setSurvivor] = useState<Side>(initialSurvivor);
-  // Per-field overrides; absent → defaults to survivor's side (or the populated side).
-  const [overrides, setOverrides] = useState<Partial<Record<TextField | "visibility" | "featured", Side>>>({});
+function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClose: () => void; onMerged: (survivor: Project, absorbed: Project) => void }) {
+  // Default survivor: the more visible one, else the one with more semesters, else A.
+  const initial: Side = useMemo(() => {
+    const rank = (p: Project) => ["hidden", "restricted", "internal", "public"].indexOf(visOf(p));
+    if (rank(a) !== rank(b)) return rank(a) > rank(b) ? "A" : "B";
+    return terms(b).length > terms(a).length ? "B" : "A";
+  }, [a, b]);
+  const [survivor, setSurvivor] = useState<Side>(initial);
+  const [picks, setPicks] = useState<Partial<Record<TextField, Side>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const groupId = useId();
 
   const other: Side = survivor === "A" ? "B" : "A";
   const proj = (s: Side) => (s === "A" ? a : b);
+  const surv = proj(survivor);
+  const gone = proj(other);
 
-  // Which side's value to keep for a text field: explicit override, else survivor if
-  // it has a value, else the other (populated) side.
-  const pickText = (f: TextField): Side =>
-    overrides[f] ?? (txt(proj(survivor)[f] as string | null) ? survivor : txt(proj(other)[f] as string | null) ? other : survivor);
-  const pickSide = (f: "visibility" | "featured"): Side => overrides[f] ?? survivor;
+  // Which side's value is kept: the explicit pick, else the survivor's if it has
+  // one, else the side that does.
+  const pick = (f: TextField): Side =>
+    picks[f] ?? (txt(surv[f]) ? survivor : txt(gone[f]) ? other : survivor);
+  const shown = TEXT_FIELDS.filter(([f]) => txt(a[f]) || txt(b[f]));
 
-  // A text field needs a picker only when BOTH sides are populated and differ.
-  const textConflicts = TEXT_FIELDS.filter(([f]) => {
-    const va = txt(a[f] as string | null);
-    const vb = txt(b[f] as string | null);
-    return va && vb && va !== vb;
-  });
-  const boolConflicts = (["visibility", "featured"] as const).filter((f) =>
-    f === "visibility" ? vis(a) !== vis(b) : !!a[f] !== !!b[f]
-  );
-
-  // Auto-combine preview.
-  const semesters = useMemo(() => {
-    const seen = new Set<string>();
-    for (const r of [...(a.runs ?? []), ...(b.runs ?? [])]) seen.add(sameTermCourse(r));
-    return seen.size;
-  }, [a, b]);
-  const techCount = useMemo(() => {
-    const s = new Set<string>();
-    for (const t of [...(a.tech ?? []), ...(b.tech ?? [])]) if (t.trim()) s.add(t.trim().toLowerCase());
-    return s.size;
-  }, [a, b]);
-  const imageCount = Math.min(
-    4,
-    new Set([...((a.images as string[]) ?? []), ...((b.images as string[]) ?? [])].filter(Boolean)).size
-  );
-  const contribApprox = (a.contributorCount ?? 0) + (b.contributorCount ?? 0);
-
-  const flip = (next: Side) => {
-    setSurvivor(next);
-    setOverrides({}); // re-default all picks to the new survivor
-  };
+  const allTerms = [...new Set([...terms(a), ...terms(b)])].sort((x, y) => semesterRank(x) - semesterRank(y));
+  const shared = terms(a).filter((t) => terms(b).includes(t));
+  const na = shots(surv).length, nb = shots(gone).length;
+  const kept = Math.min(4, new Set([...shots(surv), ...shots(gone)]).size);
 
   const submit = async () => {
     setBusy(true);
     setError("");
-    const survivorProj = proj(survivor);
-    const valText = (f: TextField) => (proj(pickText(f))[f] as string | null) ?? null;
-    // undefined (not "") for these so an unexpectedly-empty pick falls back to the
-    // populated side in mergeProjects rather than wiping the field.
+    const val = (f: TextField) => (proj(pick(f))[f] as string | null | undefined) ?? null;
+    // undefined (not "") for the NOT NULL text fields, so an unexpectedly empty pick
+    // falls back to the populated side in mergeProjects rather than wiping it.
     const resolution = {
-      title: valText("title") ?? undefined,
-      blurb: valText("blurb") ?? undefined,
-      blurbFromAbsorbed: pickText("blurb") === other,
-      partner: valText("partner") ?? undefined,
-      clientType: valText("clientType") ?? undefined,
-      repoUrl: valText("repoUrl"),
-      prodUrl: valText("prodUrl"),
-      driveUrl: valText("driveUrl"),
-      techNote: valText("techNote"),
-      visibility: vis(proj(pickSide("visibility"))),
-      featured: !!proj(pickSide("featured")).featured,
+      title: val("title") ?? undefined,
+      blurb: val("blurb") ?? undefined,
+      blurbFromAbsorbed: pick("blurb") === other,
+      partner: val("partner") ?? undefined,
+      clientType: val("clientType") ?? undefined,
+      repoUrl: val("repoUrl"),
+      prodUrl: val("prodUrl"),
+      driveUrl: val("driveUrl"),
+      techNote: val("techNote"),
+      visibility: visOf(surv),
+      featured: !!surv.featured,
     };
     try {
       const res = await fetch("/api/projects/merge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          survivorId: survivorProj.id,
-          absorbedId: proj(other).id,
-          resolution,
-        }),
+        body: JSON.stringify({ survivorId: surv.id, absorbedId: gone.id, resolution }),
       });
       if (!res.ok) {
         const { error: e } = await res.json().catch(() => ({ error: "" }));
-        setError(e || "Merge failed.");
+        setError(`Not merged. ${e || "Try again."} Both projects are unchanged.`);
         setBusy(false);
         return;
       }
-      onMerged(survivorProj.id);
+      onMerged(surv, gone);
     } catch {
-      setError("Network error — merge not performed.");
+      setError("Not merged: the connection failed. Both projects are unchanged.");
       setBusy(false);
     }
   };
 
-  const SurvivorCard = ({ side }: { side: Side }) => {
+  const survivorCard = (side: Side) => {
     const p = proj(side);
     const on = survivor === side;
+    const n = terms(p).length;
     return (
-      <button
-        type="button"
-        onClick={() => flip(side)}
+      <label
+        key={side}
         style={{
-          flex: 1,
-          textAlign: "left",
-          border: `1.5px solid ${on ? ACCENT : "var(--field)"}`,
-          background: on ? "color-mix(in oklab, #0fa392 8%, #fff)" : "#fff",
-          borderRadius: 9,
-          padding: "12px 14px",
-          cursor: "pointer",
+          display: "grid", gridTemplateColumns: "20px minmax(0,1fr)", gap: 10, padding: "14px 16px",
+          border: `1px solid ${on ? "var(--ink)" : "var(--field)"}`, borderRadius: 8, cursor: busy ? "default" : "pointer",
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-          <span style={{ width: 14, height: 14, borderRadius: "50%", border: `2px solid ${on ? ACCENT : "#bbb"}`, background: on ? ACCENT : "#fff", flexShrink: 0 }} />
-          <span style={{ fontFamily: "var(--display)", fontWeight: 600, fontSize: 14, color: "var(--ink)" }}>
-            {txt(p.title) || "(untitled)"}
+        <input
+          type="radio"
+          name={`${groupId}-surv`}
+          checked={on}
+          disabled={busy}
+          onChange={() => { setSurvivor(side); setPicks({}); }}
+          style={{ ...radio, marginTop: 3 }}
+        />
+        <span style={{ minWidth: 0 }}>
+          <span style={{ display: "block", fontWeight: 600, overflowWrap: "anywhere" }}>{txt(p.title) || "Untitled project"}</span>
+          <span style={{ fontSize: 13, color: "var(--ink-2)", display: "inline-flex", gap: 4, alignItems: "center", flexWrap: "wrap" }}>
+            {on ? "Survives" : "Will be deleted"} · {plural(n, "semester")} · <VisibilityLabel value={visOf(p)} />
           </span>
-        </div>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--faint)", paddingLeft: 22 }}>
-          {p.id} · {(p.runs?.length ?? 0)} sem · {VISIBILITY_SHORT[vis(p)]}
-        </div>
-      </button>
+        </span>
+      </label>
     );
   };
 
   return (
-    <div className="modal__backdrop" onClick={onClose}>
-      <div
-        className="modal__panel"
-        style={{ maxWidth: 620, textAlign: "left" }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 style={{ fontFamily: "var(--display)", fontSize: 18, margin: "0 0 6px", color: "var(--ink)" }}>
-          Merge two projects
-        </h3>
-        <p style={{ fontSize: 13, color: "var(--sec)", margin: "0 0 18px", lineHeight: 1.5 }}>
-          Combines both records into one. The non-surviving record is{" "}
-          <b>deleted</b> — its name is kept as an alias so PD syncs still match.
-        </p>
+    <Frame title="Merge 2 projects" busy={busy} onClose={onClose}>
+      <p style={{ margin: "0 0 20px", color: "var(--ink-2)" }}>
+        Pick the project that survives. The other one is deleted (permanent); its semesters, screenshots and wrap-ups move across.
+      </p>
+      <fieldset style={{ margin: "0 0 20px", padding: 0, border: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
+        <legend style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>Surviving project</legend>
+        {survivorCard("A")}
+        {survivorCard("B")}
+      </fieldset>
 
-        {/* Survivor choice */}
-        <div className="lab" style={{ marginBottom: 8 }}>Keep this record (its URL survives)</div>
-        <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-          <SurvivorCard side="A" />
-          <SurvivorCard side="B" />
+      <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflowX: "auto" }}>
+        <div style={{ ...rowStyle, borderBottom: "1px solid var(--line)", font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" }}>
+          <span>Field</span>
+          <span style={{ overflowWrap: "anywhere" }}>{a.title}</span>
+          <span style={{ overflowWrap: "anywhere" }}>{b.title}</span>
         </div>
-
-        {/* Conflict pickers */}
-        {(textConflicts.length > 0 || boolConflicts.length > 0) && (
-          <>
-            <div className="lab" style={{ marginBottom: 8 }}>Resolve conflicting fields</div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 20 }}>
-              {textConflicts.map(([f, label]) => (
-                <div key={f}>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 11.5, color: "var(--sec)", marginBottom: 5 }}>{label}</div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {(["A", "B"] as Side[]).map((side) => {
-                      const val = txt(proj(side)[f] as string | null);
-                      const on = pickText(f) === side;
-                      return (
-                        <button
-                          key={side}
-                          type="button"
-                          onClick={() => setOverrides((o) => ({ ...o, [f]: side }))}
-                          title={val}
-                          style={{
-                            textAlign: "left",
-                            border: `1.5px solid ${on ? ACCENT : "var(--field)"}`,
-                            background: on ? "color-mix(in oklab, #0fa392 7%, #fff)" : "#fff",
-                            borderRadius: 7,
-                            padding: "8px 10px",
-                            cursor: "pointer",
-                            fontSize: 12.5,
-                            color: "var(--ink)",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: f === "blurb" || f === "techNote" ? "normal" : "nowrap",
-                            maxHeight: f === "blurb" || f === "techNote" ? 70 : undefined,
-                            lineHeight: 1.4,
-                          }}
-                        >
-                          {val}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-              {boolConflicts.map((f) => (
-                <div key={f}>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 11.5, color: "var(--sec)", marginBottom: 5 }}>
-                    {f === "visibility" ? "Visibility" : "Featured"}
-                  </div>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                    {(["A", "B"] as Side[]).map((side) => {
-                      const on = pickSide(f) === side;
-                      return (
-                        <button
-                          key={side}
-                          type="button"
-                          onClick={() => setOverrides((o) => ({ ...o, [f]: side }))}
-                          style={{
-                            border: `1.5px solid ${on ? ACCENT : "var(--field)"}`,
-                            background: on ? "color-mix(in oklab, #0fa392 7%, #fff)" : "#fff",
-                            borderRadius: 7, padding: "8px 10px", cursor: "pointer",
-                            fontSize: 12.5, color: "var(--ink)",
-                          }}
-                        >
-                          {proj(side).title?.slice(0, 18) || side}:{" "}
-                          {f === "visibility" ? VISIBILITY_SHORT[vis(proj(side))] : proj(side)[f] ? "yes" : "no"}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
+        {shown.map(([f, label]) => {
+          const va = txt(a[f]), vb = txt(b[f]);
+          if (va === vb) {
+            return (
+              <div key={f} style={rowStyle}>
+                <span style={{ fontWeight: 500 }}>{label}</span>
+                <span style={{ gridColumn: "2 / -1", ...clamp }}><strong style={{ fontWeight: 600 }}>Same on both:</strong> {va}</span>
+              </div>
+            );
+          }
+          return (
+            <div key={f} role="radiogroup" aria-label={label} style={rowStyle}>
+              <span style={{ fontWeight: 500 }}>{label}</span>
+              {(["A", "B"] as Side[]).map((side) => {
+                const v = side === "A" ? va : vb;
+                const on = pick(f) === side;
+                return (
+                  <label key={side} style={{ display: "flex", gap: 8, minWidth: 0, color: on ? "var(--ink)" : "var(--ink-3)", cursor: v && !busy ? "pointer" : "default" }}>
+                    <input
+                      type="radio"
+                      name={`${groupId}-${f}`}
+                      checked={on && !!v}
+                      disabled={!v || busy}
+                      onChange={() => setPicks((p) => ({ ...p, [f]: side }))}
+                      style={radio}
+                    />
+                    <span style={{ minWidth: 0, ...clamp }}>
+                      {!v ? "Empty" : (
+                        <>
+                          {on && <strong style={{ fontWeight: 600, color: "var(--ink)" }}>Kept. </strong>}
+                          <span style={MONO_FIELDS.includes(f) ? { font: "400 12px var(--mono)" } : undefined}>{v}</span>
+                        </>
+                      )}
+                    </span>
+                  </label>
+                );
+              })}
             </div>
-          </>
-        )}
-
-        {/* Auto-combine preview */}
-        <div
-          style={{
-            background: "#f6faf9", border: "1px solid #e3efed", borderRadius: 8,
-            padding: "11px 13px", marginBottom: 18, fontSize: 12.5, color: "var(--sec)", lineHeight: 1.6,
-          }}
-        >
-          <b style={{ color: "var(--ink)" }}>Combined automatically:</b> {semesters} semester
-          {semesters !== 1 ? "s" : ""} (each keeps its own team &amp; PD) · up to {contribApprox} contributor
-          {contribApprox !== 1 ? "s" : ""} · {techCount} tech tag{techCount !== 1 ? "s" : ""} · {imageCount} image
-          {imageCount !== 1 ? "s" : ""}.
+          );
+        })}
+        <div style={rowStyle}>
+          <span style={{ fontWeight: 500 }}>Semesters</span>
+          <span style={{ gridColumn: "2 / -1" }}>
+            <strong style={{ fontWeight: 600 }}>Both kept:</strong> {allTerms.join(", ") || "none on either"}
+            {shared.length > 0 &&
+              ` (the two ${shared.join(", ")} cards are combined; where both have a value, the survivor's wins)`}
+          </span>
         </div>
-
-        {error && (
-          <div style={{ color: "var(--danger)", fontSize: 13, marginBottom: 12 }}>{error}</div>
-        )}
-
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={submit}
-            disabled={busy}
-            style={{ background: ACCENT, color: "#fff", borderColor: "transparent", cursor: busy ? "not-allowed" : "pointer" }}
-          >
-            {busy ? "Merging…" : "Merge projects"}
-          </button>
+        <div style={rowStyle}>
+          <span style={{ fontWeight: 500 }}>Screenshots</span>
+          <span style={{ gridColumn: "2 / -1" }}>
+            {na + nb === 0 ? "None on either" : (
+              <>
+                <strong style={{ fontWeight: 600 }}>Both kept:</strong> {na} + {nb}
+                {na + nb > 4 ? `: the survivor's first, ${kept} kept (the limit)` : ` = ${kept}${kept === 4 ? " (the limit)" : ""}`}
+              </>
+            )}
+          </span>
+        </div>
+        <div style={{ ...rowStyle, borderBottom: 0 }}>
+          <span style={{ fontWeight: 500 }}>Who can see it</span>
+          <span style={{ gridColumn: "2 / -1", display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <strong style={{ fontWeight: 600 }}>Stays</strong> <VisibilityLabel value={visOf(surv)} />
+            <span style={{ color: "var(--ink-3)" }}>as on the surviving project</span>
+          </span>
         </div>
       </div>
-    </div>
+
+      <p style={{ margin: "16px 0 20px", padding: "10px 14px", background: "var(--line-soft)", borderRadius: 6 }}>
+        &ldquo;{gone.title}&rdquo; is saved under Other names, so future tracker imports with the old name keep matching this project.
+      </p>
+      {error && <p role="alert" style={{ margin: "0 0 16px", color: "var(--red-ink)" }}>{error}</p>}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-danger" onClick={submit} disabled={busy}>
+          {busy ? "Merging…" : "Merge and delete the other (permanent)"}
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
+        <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Nobody is emailed.</span>
+      </div>
+    </Frame>
   );
 }

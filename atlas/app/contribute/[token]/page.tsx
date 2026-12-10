@@ -1,8 +1,13 @@
-// Public magic-link page where a PM (or anyone they forward the link to) uploads
-// screenshots for one project — no login. Rendered from the ADMIN projection
-// server-side (the project may be an unpublished draft the public getProject
-// would hide), but only { title, blurb } is handed to the client — never the
-// admin-only students/teamId. The token in the URL is the capability.
+// /contribute/[token]: the link a PM (or anyone they forward it to) uses for one
+// wrap-up or one screenshot request. No sign-in needed: the token is the capability.
+// Rendered from the ADMIN projection server-side (the project may be a draft the
+// public read would hide), but only what the form needs reaches the client: never
+// the admin-only students or Team ID. A wrap-up's own team and client contacts are
+// the PM's to keep current, as before.
+//
+// States: not found, expired (with Start again), signed off (read-only), all set
+// (screenshots reviewed), the wrap-up form, the screenshot request.
+import Link from "next/link";
 import {
   getUploadRequest,
   getProjectAdmin,
@@ -10,250 +15,205 @@ import {
   getProgramLeads,
   listContributors,
 } from "@/lib/db";
+import { listMyWrapUps } from "@/lib/queries/wrap-up";
 import { REPLY_TO } from "@/lib/email";
 import { coerceDraft, validateCloseout, type CloseoutDraft } from "@/lib/closeout";
 import { termsEqual } from "@/lib/semester";
-import { normalizeName } from "@/lib/gdocs";
-import Link from "next/link";
+import { normalizeName, splitClientProject } from "@/lib/gdocs";
+import { clientTitle } from "@/lib/project-title";
+import { wrapUpState } from "@/lib/labels";
+import { nextForPm, pmAction, shortDate } from "@/lib/wrap-up-pm";
+import { StatePill } from "@/components/ui";
+import { Notice, PmHeader, PmPage, SignedIn } from "../../wrap-up/PmChrome";
+import { pmSession } from "../../wrap-up/session";
 import UploadClient from "./UploadClient";
 import CloseoutClient from "./CloseoutClient";
+import WrapUpSummary from "./WrapUpSummary";
 
 export const dynamic = "force-dynamic"; // never cache a per-token page
 
-function Shell({ children, label = "project screenshots" }: { children: React.ReactNode; label?: string }) {
-  return (
-    <div
-      className="co-shell"
-      style={{
-        minHeight: "100vh",
-        background: "#f4f5f4",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-      }}
-    >
-      <header
-        style={{
-          width: "100%",
-          maxWidth: 720,
-          padding: "26px 4px 0",
-          display: "flex",
-          alignItems: "baseline",
-          gap: 10,
-        }}
-      >
-        <span style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 19 }}>
-          BU Spark!
-        </span>
-        <span
-          style={{
-            fontFamily: "var(--mono)",
-            fontSize: 12,
-            color: "#8a8a8a",
-            letterSpacing: "0.04em",
-          }}
-        >
-          / {label}
-        </span>
-      </header>
-      <main
-        className="co-main"
-        style={{
-          width: "100%",
-          maxWidth: 720,
-          margin: "20px 0 80px",
-          background: "#fff",
-          border: "1px solid #e6e6e6",
-          borderRadius: 14,
-        }}
-      >
-        {children}
-      </main>
-    </div>
-  );
-}
-
-const WRAPUP = "semester wrap-up";
-const StartAgain = () => (
-  <Link href="/wrap-up" style={{ color: "#0fa392" }}>/wrap-up</Link>
+const Questions = () => (
+  <p style={{ margin: 0, color: "var(--ink-3)" }}>
+    Questions? Email <a className="link" href={`mailto:${REPLY_TO}`}>{REPLY_TO}</a>.
+  </p>
 );
 
-function Notice({ title, body }: { title: string; body: React.ReactNode }) {
+/** "Start again": the same door as /wrap-up. A draft this PM started is revived. */
+function StartAgain({ name }: { name: string }) {
   return (
-    <>
-      <h1
-        style={{
-          fontFamily: "var(--display)",
-          fontSize: 24,
-          color: "#16191c",
-          margin: "0 0 10px",
-        }}
-      >
-        {title}
-      </h1>
-      <p style={{ fontSize: 15, color: "#6a6f74", lineHeight: 1.55, margin: 0 }}>{body}</p>
-      {/* "Ask your contact" is a dead end for someone the link was forwarded to. */}
-      <p style={{ fontSize: 14, color: "#6a6f74", lineHeight: 1.55, margin: "14px 0 0" }}>
-        Questions? Email <a href={`mailto:${REPLY_TO}`} style={{ color: "#0fa392" }}>{REPLY_TO}</a>.
-      </p>
-    </>
+    <form method="post" action="/api/closeout/start" className="pm-wide-phone">
+      <input type="hidden" name="name" value={name} />
+      <button type="submit" className="btn btn-primary pm-wide-phone">Start again at /wrap-up</button>
+    </form>
   );
 }
 
-export default async function ContributePage({
-  params,
-}: {
-  params: Promise<{ token: string }>;
-}) {
+export default async function ContributePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const reqRow = await getUploadRequest(token);
+  const [reqRow, me] = await Promise.all([getUploadRequest(token), pmSession()]);
+  const header = <PmHeader right={me ? <SignedIn name={me.name} /> : undefined} />;
+  const page = (body: React.ReactNode) => (
+    <PmPage header={header}>
+      <main className="pm-main tight" style={{ display: "flex", flexDirection: "column", gap: 20, maxWidth: 640 }}>
+        {body}
+        <Questions />
+      </main>
+    </PmPage>
+  );
 
   if (!reqRow) {
-    return (
-      <Shell>
-        <Notice
-          title="Link not found"
-          body={
-            <>
-              This link is invalid or was discarded. For a semester wrap-up, start again at <StartAgain />. For
-              screenshots, ask your BU Spark! contact to send a new link.
-            </>
-          }
-        />
-      </Shell>
+    return page(
+      <Notice
+        kind="Not found"
+        title="We couldn't find that link."
+        body="It may have been mistyped or replaced by a newer one."
+        action={<Link className="btn btn-primary pm-wide-phone" href="/wrap-up">Start a wrap-up</Link>}
+        extra="Here to upload pictures? Ask your BU Spark! contact for a screenshot link."
+      />
     );
   }
 
-  const expired =
-    reqRow.status === "open" && new Date(reqRow.expiresAt).getTime() < Date.now();
+  const wrapUp = reqRow.kind === "closeout";
+  const expired = reqRow.status === "open" && new Date(reqRow.expiresAt).getTime() < Date.now();
+  const project = reqRow.projectId ? await getProjectAdmin(reqRow.projectId) : null;
 
-  if (reqRow.status === "approved" && reqRow.kind === "closeout") {
+  // ── Signed off: read-only ─────────────────────────────────────────────────
+  if (reqRow.status === "approved" && wrapUp) {
+    const draft = coerceDraft(reqRow.draft);
+    const leads = await getProgramLeads().catch(() => []);
+    const leadRow = leads.find((l) => l.email.toLowerCase() === (reqRow.programLead ?? "").toLowerCase());
+    const lead = leadRow?.name ?? "Your program lead";
+    const title = project?.title || clientTitle(draft.title, draft.partner) || draft.title || "Your project";
     return (
-      <Shell label={WRAPUP}>
-        <Notice
-          title="Signed off — thank you!"
-          body="Your program lead approved this close-out and the project page has been updated. There's nothing more to do here."
-        />
-      </Shell>
+      <PmPage header={header}>
+        <main className="pm-main tight" style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+          <div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
+              <h1 style={{ margin: 0, font: "600 30px/1.15 var(--display)", overflowWrap: "anywhere" }}>{title}</h1>
+              <StatePill state={wrapUpState(reqRow)} />
+            </div>
+            <p style={{ margin: "0 0 18px", color: "var(--ink-2)" }}>
+              {lead} signed this off{reqRow.reviewedAt ? ` on ${shortDate(reqRow.reviewedAt)}` : ""}. BU Spark! staff decide when it
+              appears in the BU Spark! project gallery. To change something now, email{" "}
+              {leadRow ? <a className="link" href={`mailto:${leadRow.email}`}>{leadRow.name}</a> : <a className="link" href={`mailto:${REPLY_TO}`}>{REPLY_TO}</a>}.
+            </p>
+            <WrapUpSummary draft={draft} images={reqRow.images} newProject={!reqRow.projectId} />
+          </div>
+          <Questions />
+        </main>
+      </PmPage>
     );
   }
   if (reqRow.status === "approved") {
-    return (
-      <Shell>
-        <Notice
-          title="All set — thank you!"
-          body="These screenshots have already been reviewed and published. There's nothing more to do here."
-        />
-      </Shell>
+    return page(
+      <Notice
+        kind="All set"
+        title="You're all set."
+        body="These screenshots were reviewed. There is nothing more to do here."
+        action={<a className="btn btn-secondary pm-wide-phone" href="/">See the BU Spark! project gallery</a>}
+      />
     );
   }
-  if (expired && reqRow.kind === "closeout") {
-    return (
-      <Shell label={WRAPUP}>
-        <Notice
-          title="This wrap-up link has expired"
-          body={<>This wrap-up link expired. Start it again at <StartAgain />.</>}
-        />
-      </Shell>
+
+  // ── Expired ───────────────────────────────────────────────────────────────
+  if (expired && wrapUp) {
+    const name = project?.title || reqRow.proposed?.title || coerceDraft(reqRow.draft).title;
+    // Only a wrap-up this PM started is revived with its draft; an emailed link is
+    // replaced by a fresh one (see /api/closeout/start).
+    return page(
+      <Notice
+        kind="Expired"
+        title="This link has expired."
+        body={
+          reqRow.startedBy
+            ? "Your draft is safe. Sign in and carry on from where you stopped."
+            : "Sign in and start again for a new link. Ask your program lead if you need what was on this one."
+        }
+        action={name ? <StartAgain name={name} /> : <Link className="btn btn-primary pm-wide-phone" href="/wrap-up">Start again at /wrap-up</Link>}
+      />
     );
   }
   if (expired) {
-    return (
-      <Shell>
-        <Notice
-          title="This link has expired"
-          body="Upload links are valid for 14 days. Ask your BU Spark! contact to send a fresh one."
-        />
-      </Shell>
+    return page(
+      <Notice
+        kind="Expired"
+        title="This link has expired."
+        body="Screenshot links last 14 days. Ask your BU Spark! contact to send a new one."
+      />
     );
   }
 
-  // A PM-started close-out for a project not in Atlas yet has no project: the same
-  // form, plus the project's name/partner/course, all still only in the draft.
-  if (reqRow.kind === "closeout" && !reqRow.projectId) {
-    const term = reqRow.term ?? "";
-    const [settings, leads] = await Promise.all([getGallerySettings(), getProgramLeads()]);
-    const draft = coerceDraft(reqRow.draft);
-    const problems = validateCloseout(draft, {
-      topicVocabulary: settings.topics ?? [],
-      programLeads: leads,
-      runs: [],
-      newProject: { term },
-      requirePd: true,
-    });
-    return (
-      <Shell label={WRAPUP}>
-        <CloseoutClient
-          token={token}
-          projectTitle={draft.title || "New project"}
-          newProject
-          term={term}
-          initialDraft={draft}
-          initialProblems={problems}
-          initialImages={reqRow.images}
-          topicVocabulary={settings.topics ?? []}
-          leads={leads}
-          reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
-          initialSubmitted={reqRow.status === "submitted"}
-          expiresAt={reqRow.expiresAt}
-          replyTo={REPLY_TO}
-        />
-      </Shell>
+  if (reqRow.projectId && !project) {
+    return page(
+      <Notice
+        kind="Not found"
+        title="That project is no longer here."
+        body={wrapUp ? "The project for this link was deleted or merged. Start a new wrap-up instead." : "The project for this link was deleted or merged. Ask your BU Spark! contact."}
+        action={wrapUp ? <Link className="btn btn-primary pm-wide-phone" href="/wrap-up">Start a wrap-up</Link> : undefined}
+      />
     );
   }
 
-  const project = reqRow.projectId ? await getProjectAdmin(reqRow.projectId) : null;
+  // ── Screenshot request ────────────────────────────────────────────────────
+  if (!wrapUp) {
+    return (
+      <UploadClient
+        token={token}
+        projectTitle={project!.title}
+        hasImages={(project!.images ?? []).some(Boolean)}
+        initialImages={reqRow.images}
+        reviewNote={reqRow.reviewNote}
+        initialSubmitted={reqRow.status === "submitted"}
+        replyTo={REPLY_TO}
+        me={me?.name ?? null}
+      />
+    );
+  }
+
+  // ── The wrap-up form ──────────────────────────────────────────────────────
+  const term = reqRow.term ?? "";
+  const [settings, leads, contributors, mine] = await Promise.all([
+    getGallerySettings(),
+    getProgramLeads(),
+    project ? listContributors(project.id) : Promise.resolve([]),
+    me ? listMyWrapUps(me.email).catch(() => []) : Promise.resolve([]),
+  ]);
+  const leadName = (e?: string | null) => leads.find((l) => l.email.toLowerCase() === (e ?? "").toLowerCase())?.name;
+  const nextRow = nextForPm(
+    mine.filter((r) => termsEqual(r.term, term)).map((r) => ({ ...r, state: wrapUpState(r, { lead: leadName(r.programLead) }) })),
+    token
+  );
+  const next = nextRow ? { token: nextRow.token, title: nextRow.title, sentBack: pmAction(nextRow.state) === "fix" } : null;
+
+  let draft: CloseoutDraft;
   if (!project) {
-    const wrapUp = reqRow.kind === "closeout";
-    return (
-      <Shell label={wrapUp ? WRAPUP : undefined}>
-        <Notice
-          title="Project unavailable"
-          body={
-            wrapUp ? (
-              <>The project for this link no longer exists. Start a new wrap-up at <StartAgain />.</>
-            ) : (
-              "The project for this link no longer exists. Please contact BU Spark!"
-            )
-          }
-        />
-      </Shell>
-    );
-  }
-
-  if (reqRow.kind === "closeout") {
-    const term = reqRow.term ?? "";
-    const [settings, leads, contributors] = await Promise.all([
-      getGallerySettings(),
-      getProgramLeads(),
-      listContributors(project.id),
-    ]);
+    // A PM-started wrap-up for a project we don't have yet: everything is in the draft.
+    draft = coerceDraft(reqRow.draft);
+  } else {
     // A saved draft wins; a fresh link is pre-filled from the project. Only THIS
     // project's contributors for THIS term are handed to the PM.
     // Client fields are pre-filled UNDER a saved draft too: one saved before these
     // fields existed has none of their keys, and the stored (coerced) draft of a
     // newer one has all of them, so spreading the saved draft on top is exact.
-    // Contacts are admin-only, but the PM is the one keeping them current, and the
-    // token holder already sees the team's emails on this same page.
+    const run = project.runs.find((r) => termsEqual(r.term, term));
     const clientPrefill = {
       clientContacts: (project.contacts ?? []).map((c) => ({ name: c.name, email: c.email, role: c.role ?? "" })),
       clientUrl: project.clientUrl ?? "",
       clientDesc: project.clientDesc ?? "",
       codePublic: project.codePrivate ? "no" : project.repoUrl ? "yes" : "",
       // Per semester: this term's run, not another semester's deliverables.
-      presentationUrl: project.runs.find((r) => termsEqual(r.term, term))?.presentationUrl ?? "",
-      reportUrl: project.runs.find((r) => termsEqual(r.term, term))?.reportUrl ?? "",
-      pdUrl: project.runs.find((r) => termsEqual(r.term, term))?.pdUrl ?? project.pdUrl ?? "",
+      presentationUrl: run?.presentationUrl ?? "",
+      reportUrl: run?.reportUrl ?? "",
+      pdUrl: run?.pdUrl ?? project.pdUrl ?? "",
     };
     // A draft holding only programLead was written by the Wrap-ups board's lead
     // select before the PM opened the link: still a fresh link, but that lead wins.
     const stored = reqRow.draft && typeof reqRow.draft === "object" ? (reqRow.draft as Record<string, unknown>) : {};
     const saved = Object.keys(stored).some((k) => k !== "programLead");
     const boardLead = typeof stored.programLead === "string" ? stored.programLead : "";
-    let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? stored : {}) });
+    draft = coerceDraft({ ...clientPrefill, ...(saved ? stored : {}) });
     if (!saved) {
-      const run = project.runs.find((r) => termsEqual(r.term, term));
-      const leadName = normalizeName(run?.sparkProgramLead ?? "");
+      const lead = normalizeName(run?.sparkProgramLead ?? "");
       draft = coerceDraft({
         ...clientPrefill,
         blurb: project.blurb,
@@ -263,55 +223,40 @@ export default async function ContributePage({
         prodUrl: project.prodUrl ?? "",
         contributors: contributors
           .filter((c) => termsEqual(c.term, term))
-          .map((c) => ({
-            firstName: c.firstName ?? "",
-            lastName: c.lastName ?? "",
-            githubUsername: c.githubUsername ?? "",
-            email: c.email ?? "",
-          })),
-        programLead: boardLead || (leadName && leads.find((l) => normalizeName(l.name) === leadName)?.email) || "",
+          .map((c) => ({ firstName: c.firstName ?? "", lastName: c.lastName ?? "", githubUsername: c.githubUsername ?? "", email: c.email ?? "" })),
+        programLead: boardLead || (lead && leads.find((l) => normalizeName(l.name) === lead)?.email) || "",
       });
     }
-    const problems = validateCloseout(draft, {
-      topicVocabulary: settings.topics ?? [],
-      programLeads: leads,
-      runs: project.runs,
-      requirePd: true,
-    });
-    return (
-      <Shell label={WRAPUP}>
-        <CloseoutClient
-          token={token}
-          projectTitle={project.title}
-          term={term}
-          initialDraft={draft}
-          initialProblems={problems}
-          initialImages={reqRow.images}
-          topicVocabulary={settings.topics ?? []}
-          leads={leads}
-          reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
-          initialSubmitted={reqRow.status === "submitted"}
-          expiresAt={reqRow.expiresAt}
-          replyTo={REPLY_TO}
-        />
-      </Shell>
-    );
   }
+  const problems = validateCloseout(draft, {
+    topicVocabulary: settings.topics ?? [],
+    programLeads: leads,
+    runs: project?.runs ?? [],
+    newProject: project ? undefined : { term },
+    requirePd: true,
+  });
+  const split = project ? splitClientProject(project.title) : null;
 
-  // 'open' or 'submitted' → the client handles both (the submitted view carries
-  // a "forgot one? reopen" button, so a forwarded link that a teammate already
-  // submitted is not a dead end). Pass ONLY public-safe fields.
   return (
-    <Shell>
-      <UploadClient
-        token={token}
-        projectTitle={project.title}
-        projectBlurb={project.blurb}
-        initialImages={reqRow.images}
-        reviewNote={reqRow.reviewNote}
-        initialSubmitted={reqRow.status === "submitted"}
-        replyTo={REPLY_TO}
-      />
-    </Shell>
+    <CloseoutClient
+      token={token}
+      projectTitle={project?.title ?? (draft.title || "New project")}
+      fixedName={split ? { name: split.project || project!.title, client: project!.partner || split.client } : null}
+      startName={project?.title || reqRow.proposed?.title || draft.title}
+      newProject={!project}
+      term={term}
+      initialDraft={draft}
+      initialProblems={problems}
+      initialImages={reqRow.images}
+      topicVocabulary={settings.topics ?? []}
+      leads={leads}
+      reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
+      reviewedAt={reqRow.reviewedAt ?? null}
+      initialSubmitted={reqRow.status === "submitted"}
+      expiresAt={reqRow.expiresAt}
+      replyTo={REPLY_TO}
+      me={me?.name ?? null}
+      next={next}
+    />
   );
 }

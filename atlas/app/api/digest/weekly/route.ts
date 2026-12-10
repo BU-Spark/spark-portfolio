@@ -13,15 +13,10 @@
 // .github/workflows/weekly-digest.yml), and can be tested with one curl.
 import { timingSafeEqual } from "node:crypto";
 import { ORGS } from "@/lib/authz";
-import {
-  listOpenApprovals,
-  backlogCounts,
-  lastDigestCounts,
-  saveDigestCounts,
-  closeoutsWaitingByLead,
-  getProgramLeads,
-} from "@/lib/db";
-import { buildDigest, closeoutLeadLines, hasActionableWork, type BacklogLine } from "@/lib/digest";
+import { listOpenApprovals, lastDigestCounts, saveDigestCounts, getProgramLeads, getProjectsForList } from "@/lib/db";
+import { waitingByLead, wrapUpSeason } from "@/lib/queries/digest";
+import { missingFields } from "@/lib/missing-info";
+import { buildDigest, leadLines, hasActionableWork, type SinceLine } from "@/lib/digest";
 
 // Constant-time bearer check (avoids leaking the secret via timing). Same helper as
 // /api/import; duplicated rather than shared because it's three lines and extracting
@@ -33,6 +28,12 @@ function bearerMatches(header: string | null, token: string): boolean {
 }
 
 const LABELS: Record<string, string> = { spark: "Spark!", cds: "CDS" };
+
+function baseUrl(req: Request): string {
+  const explicit = process.env.NEXT_PUBLIC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  return new URL(req.url).origin;
+}
 
 async function run(req: Request): Promise<Response> {
   const token = process.env.DIGEST_TOKEN;
@@ -62,49 +63,57 @@ async function run(req: Request): Promise<Response> {
   // same org predicate a scoped admin would. A super-scoped digest would mix both
   // teams' work into one channel.
   const scope = { org, isSuper: false };
-  const [items, counts, previous, byLead, leads] = await Promise.all([
-    listOpenApprovals(scope),
-    backlogCounts(scope),
+  // listOpenApprovals first: it ensures the lazily created tables the others read.
+  const items = await listOpenApprovals(scope);
+  const [previous, byLead, leads, season, projects] = await Promise.all([
     lastDigestCounts(org),
-    closeoutsWaitingByLead(org),
+    waitingByLead(org),
     getProgramLeads(),
+    wrapUpSeason(org),
+    getProjectsForList(),
   ]);
   // Names only: lead emails never reach Slack (or the response the workflow logs).
-  const closeoutsByLead = closeoutLeadLines(byLead, leads);
+  const { lines, unassigned } = leadLines(byLead, leads);
+  const TEAM_KINDS = new Set(["screenshots", "publish", "inbox", "suggestion"]);
+  const team = items.filter((i) => TEAM_KINDS.has(i.kind)).length + unassigned;
 
-  const waiting = {
-    screenshots: items.filter((i) => i.kind === "screenshots").length,
-    nudge: items.filter((i) => i.kind === "nudge").length,
-    inbox: items.filter((i) => i.kind === "inbox").length,
-    draft: items.filter((i) => i.kind === "draft").length,
-    suggestion: items.filter((i) => i.kind === "suggestion").length,
+  // Running counts, snapshotted so next week can show the movement. The signed-off
+  // key carries the season, so a new semester starts without a misleading delta.
+  const counts: Record<string, number> = {
+    "Missing info": projects.filter((p) => (p.ownerOrg ?? "spark") === org && missingFields(p).length > 0).length,
+    "Needs matching": items.filter((i) => i.kind === "inbox").length,
   };
-  const readyToPublish = items.filter(
-    (i) => i.kind === "draft" && i.detail.startsWith("Ready")
-  ).length;
-  const oldestDays = items.length
-    ? Math.floor((Date.now() - new Date(items[0].waitingSince).getTime()) / 86_400_000)
-    : 0;
-  const backlog: BacklogLine[] = Object.entries(counts).map(([label, now]) => ({
-    label,
-    now,
-    was: previous?.[label] ?? null,
-  }));
+  const signedOffKey = season.term ? `Signed off · ${season.term}` : null;
+  if (signedOffKey) counts[signedOffKey] = season.signedOff;
+  const was = (k: string) => previous?.[k] ?? null;
+  const since: SinceLine[] = [
+    ...(signedOffKey ? [{ label: "Signed off", now: season.signedOff, was: was(signedOffKey) }] : []),
+    { label: "Missing info", unit: "projects", now: counts["Missing info"], was: was("Missing info") },
+    { label: "Needs matching", unit: "rows", now: counts["Needs matching"], was: was("Needs matching") },
+  ];
 
-  const input = { orgLabel: LABELS[org] ?? org, waiting, readyToPublish, closeoutsByLead, oldestDays, backlog };
+  const input = {
+    orgLabel: LABELS[org] ?? org,
+    homeUrl: `${baseUrl(req)}/admin`,
+    leads: lines,
+    team,
+    withPms: season.withPms,
+    expired: season.expired,
+    since,
+  };
   const text = buildDigest(input);
   const actionable = hasActionableWork(input);
 
   // ?dry=1 renders the message without posting or recording a snapshot, so the
   // output can be checked before wiring up a schedule.
   const dry = new URL(req.url).searchParams.get("dry") === "1";
-  if (dry) return Response.json({ dry: true, wouldSend: actionable, text, waiting, backlog });
+  if (dry) return Response.json({ dry: true, wouldSend: actionable, text });
 
   if (!actionable) {
     // Snapshot anyway: skipping it would make next week's deltas measure two weeks
     // of movement while claiming to cover one.
     await saveDigestCounts(org, counts);
-    return Response.json({ sent: false, reason: "nothing waiting on anyone", backlog });
+    return Response.json({ sent: false, reason: "nothing waiting on anyone" });
   }
 
   const webhook = process.env.SLACK_WEBHOOK_URL;

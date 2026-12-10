@@ -187,3 +187,32 @@ export function missingFields(
   if (!(project.images ?? []).length) gaps.push("screenshots");
   return gaps;
 }
+
+/**
+ * The form side of a suggestion: turns the dialog's raw values into the POST body.
+ * Empty fields are not sent, `tech` is split on commas, and URL fields go through
+ * toHttpUrl; any that fail come back in `badUrls` so the form can say so inline.
+ * `empty` means nothing but the project id would be sent.
+ */
+export function buildSuggestBody(
+  projectId: string,
+  vals: Partial<Record<string, string>>,
+  topics: string[],
+  urlFields: readonly string[] = ["repoUrl", "prodUrl"]
+): { body: Record<string, unknown>; badUrls: string[]; empty: boolean } {
+  const body: Record<string, unknown> = { projectId };
+  const badUrls: string[] = [];
+  for (const [f, raw] of Object.entries(vals)) {
+    const v = (raw ?? "").trim();
+    if (!v) continue;
+    if (urlFields.includes(f)) {
+      const u = toHttpUrl(v);
+      if (!u) badUrls.push(f);
+      body[f] = u;
+    } else {
+      body[f] = f === "tech" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v;
+    }
+  }
+  if (topics.length) body.topics = topics;
+  return { body, badUrls, empty: Object.keys(body).length === 1 };
+}

@@ -1,24 +1,22 @@
-// Where each approval kind's work gets done. Shared by /admin/approvals and the
-// home To do card so a row always opens the item itself, not a list of items.
-import type { ApprovalKind } from "@/lib/db";
+// Where each Home row goes (README map.html): every row opens the exact item, never
+// a list of items. Used by lib/queries/home.ts to build the rows.
+const enc = encodeURIComponent;
 
-export const APPROVAL_KINDS: Record<ApprovalKind, { label: string; href: (ref: string) => string; cta: string }> = {
-  // ref is the token; /admin/uploads is retired (it redirects to Home).
-  screenshots: { label: "Screenshots to review", href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`, cta: "Review" },
-  // ref is the token; the detail page shows old → new and who may sign off.
-  closeout: { label: "Semester close-outs to sign off", href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`, cta: "Review" },
-  // ref is the project id for publish / nudge / draft.
-  publish: { label: "Ready to publish", href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`, cta: "Open" },
-  nudge: { label: "Waiting on a PM", href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`, cta: "Chase" },
-  inbox: { label: "Tracker rows to triage", href: () => "/admin/inbox", cta: "Triage" },
-  draft: { label: "Drafts not yet published", href: (ref) => `/admin/projects/${encodeURIComponent(ref)}`, cta: "Open" },
-  suggestion: { label: "Community suggestions", href: () => "/admin/suggestions", cta: "Review" },
-};
+export const HOME_HREF = {
+  /** Review wrap-up, and "Wrap-up has no lead who can sign in": the review page. */
+  review: (token: string) => `/admin/closeout/${enc(token)}`,
+  /** Decide who sees: the project page, whose header holds the visibility control. */
+  decide: (projectId: string) => `/admin/projects/${enc(projectId)}`,
+  /** Match tracker rows: the old inbox URL, which redirects to Add projects, step 3. */
+  match: () => "/admin/inbox",
+  suggestion: (id: string) => `/admin/suggestions?id=${enc(id)}`,
+  /** Screenshot review: the review page for that screenshot request. */
+  screenshots: (token: string) => `/admin/closeout/${enc(token)}`,
+  /** Completion check failed: the project's History section. */
+  checkFailed: (projectId: string) => `/admin/projects/${enc(projectId)}#history`,
+  /** A waiting row: that semester on the Wrap-ups board. */
+  waiting: (term: string | null) => (term ? `/admin/closeout?term=${enc(term)}` : "/admin/closeout"),
+  /** "N projects are missing info": the Projects list's Missing info view. */
+  missingInfo: "/admin/projects?tab=needsInfo",
+} as const;
 
-// Unknown kinds (a new source the UI hasn't been taught) fall back to the queue.
-export function approvalLink(kind: string, ref: string) {
-  const k = (APPROVAL_KINDS as Record<string, (typeof APPROVAL_KINDS)[ApprovalKind]>)[kind];
-  return k
-    ? { label: k.label, href: k.href(ref), cta: k.cta }
-    : { label: kind.charAt(0).toUpperCase() + kind.slice(1).replace(/[-_]/g, " "), href: "/admin/approvals", cta: "Open" };
-}

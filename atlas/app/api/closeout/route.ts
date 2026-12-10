@@ -213,7 +213,7 @@ export async function POST(req: Request) {
       to,
       token,
       url,
-      invite: { to, url, projectTitle: project.title, expiresAt, kind: "closeout", term, reminder: remind && !!live },
+      invite: { to, url, projectTitle: project.title, expiresAt, kind: "closeout", term, reminder: remind && !!live, toName: row.pm },
     });
   }
 
