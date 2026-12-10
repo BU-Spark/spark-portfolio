@@ -11,12 +11,22 @@
 //
 // Every field starts empty ("Fill in only what should change"); an empty field is
 // not sent. Staff see which fields already have a value when they review it.
-import { useEffect, useId, useRef, useState } from "react";
+//
+// Below the button: this viewer's own suggestions on this project that are still
+// waiting, each with Withdraw (GET/DELETE /api/suggest, scoped to the session).
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { buildSuggestBody } from "@/lib/suggest";
+import { ageLabel } from "@/lib/labels";
+import { ConfirmDialog } from "@/components/ui";
 
 type TextField = "blurb" | "repoUrl" | "prodUrl" | "tech" | "clientDesc" | "contributorsNote" | "note";
 const URL_FIELDS: TextField[] = ["repoUrl", "prodUrl"];
+const FIELD_NAME: Record<string, string> = {
+  blurb: "Public summary", repoUrl: "Repository", prodUrl: "Live site or demo", tech: "Tech", topics: "Topics",
+  clientDesc: "About the client", contributorsNote: "Who worked on it", note: "Note to staff",
+};
+type Mine = { id: number; createdAt: string; fields: string[] };
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
@@ -42,6 +52,44 @@ export default function SuggestEdit({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const resultRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLFormElement>(null);
+  const [mine, setMine] = useState<Mine[]>([]);
+  const [withdrawing, setWithdrawing] = useState<Mine | null>(null);
+  const [wBusy, setWBusy] = useState(false);
+  const [wErr, setWErr] = useState<string | null>(null);
+  const [wDone, setWDone] = useState(false);
+
+  // Best-effort: if this fails the list just doesn't show; the form still works.
+  const loadMine = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/suggest?projectId=${encodeURIComponent(projectId)}`);
+      const d = await res.json().catch(() => ({}));
+      if (res.ok && Array.isArray(d.suggestions)) setMine(d.suggestions);
+    } catch {}
+  }, [projectId]);
+  useEffect(() => { void loadMine(); }, [loadMine]);
+
+  async function withdraw() {
+    if (!withdrawing) return;
+    setWBusy(true);
+    setWErr(null);
+    try {
+      const res = await fetch("/api/suggest", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: withdrawing.id }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not withdrawn. Try again.");
+      setWithdrawing(null);
+      setWDone(true);
+    } catch (e) {
+      setWErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "Not withdrawn. Try again.");
+    } finally {
+      setWBusy(false);
+      // On a 409 too: it may have been decided meanwhile, so show the list as it is now.
+      void loadMine();
+    }
+  }
 
   // Modal plumbing: lock page scroll, move focus in, trap Tab, close on Escape, and
   // hand focus back on close — to the trigger, or to the result card after a send.
@@ -119,6 +167,8 @@ export default function SuggestEdit({
     setVals({});
     setTopics([]);
     setOpen(false);
+    setWDone(false);
+    void loadMine();
   }
 
   const field = (f: TextField, label: React.ReactNode, opts: { area?: boolean; placeholder?: string } = {}) => {
@@ -228,7 +278,7 @@ export default function SuggestEdit({
           <div>
             <div style={{ fontWeight: 600 }}>Sent for review; you&rsquo;ll hear back.</div>
             {/* The decision email is sendSuggestionNotice, sent from /api/suggestions. */}
-            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff will email {email} when they accept or decline it.</div>
+            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff will email {email} when they accept or decline it. Until then you can withdraw it below.</div>
             <button
               type="button"
               className="btn btn-secondary"
@@ -248,6 +298,47 @@ export default function SuggestEdit({
           Suggest a correction
         </button>
       )}
+      {(mine.length > 0 || wDone) && (
+        <div style={{ marginTop: 16 }}>
+          {wDone && (
+            <p role="status" style={{ margin: "0 0 8px", color: "var(--ink-2)" }}>
+              Withdrawn. Staff won&rsquo;t review it and nobody was emailed.
+            </p>
+          )}
+          {mine.length > 0 && (
+            <>
+              <div style={{ fontWeight: 600, marginBottom: 6 }}>Your suggestions waiting for review</div>
+              <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+                {mine.map((m) => {
+                  const age = ageLabel(m.createdAt);
+                  return (
+                    <li key={m.id} style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+                      <span style={{ flex: "1 1 200px", minWidth: 0, color: "var(--ink-2)", overflowWrap: "anywhere" }}>
+                        {m.fields.map((f) => FIELD_NAME[f] ?? f).join(", ")}
+                        {age && <span style={{ color: "var(--ink-3)" }}> · sent {age === "Today" ? "today" : `${age} ago`}</span>}
+                      </span>
+                      <button type="button" className="btn btn-secondary" onClick={() => { setWErr(null); setWithdrawing(m); }}>
+                        Withdraw
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+      <ConfirmDialog
+        open={withdrawing !== null}
+        title="Withdraw this suggestion?"
+        body={`Staff won't review it, nothing is written to ${projectTitle}, and nobody is emailed. It can't be undone, but you can send a new suggestion.`}
+        confirmLabel="Withdraw"
+        danger
+        busy={wBusy}
+        error={wErr ?? undefined}
+        onConfirm={withdraw}
+        onCancel={() => { setWithdrawing(null); setWErr(null); }}
+      />
       {/* Portal to <body> so no page container can clip or out-stack the dialog. */}
       {open && createPortal(modal, document.body)}
     </>

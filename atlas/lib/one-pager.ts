@@ -73,3 +73,54 @@ export function termSpan(p: Project): string {
   if (!terms.length) return "";
   return terms.length === 1 ? terms[0] : `${terms[0]} – ${terms[terms.length - 1]}`;
 }
+
+// ── Saved one-pagers (/api/one-pager/saved) ──────────────────────────────────
+
+export const ONE_PAGER_PICKS = 3;
+
+/** The edited wording, exactly as shown, keyed by project id. */
+export interface OnePagerContent {
+  intro: string;
+  projects: Record<string, string>;
+  clients: Record<string, string>;
+}
+export interface OnePagerInput { topic: string; projectIds: string[]; content: OnePagerContent }
+export interface SavedOnePager extends OnePagerInput {
+  id: string; // bigserial: node-postgres returns it as a string
+  /** ::text, so it round-trips to the microsecond for the overwrite check. */
+  updatedAt: string;
+}
+
+const MAX_INTRO = 2000;
+const MAX_TEXT = 4000;
+
+/** Checks a Save body. Wording is kept only for the picked ids, so the record holds
+ *  nothing the sheet would not print. */
+export function readOnePagerBody(b: unknown): OnePagerInput | { error: string } {
+  const o = (b && typeof b === "object" ? b : {}) as Record<string, unknown>;
+  const topic = typeof o.topic === "string" ? o.topic.trim() : "";
+  if (!topic || topic.length > 100) return { error: "Give a topic of 1 to 100 characters." };
+  const ids = Array.isArray(o.projectIds) ? o.projectIds : [];
+  if (!ids.length || ids.length > ONE_PAGER_PICKS || new Set(ids).size !== ids.length
+      || !ids.every((x) => typeof x === "string" && x && x.length <= 200)) {
+    return { error: `Pick 1 to ${ONE_PAGER_PICKS} projects.` };
+  }
+  const c = (o.content && typeof o.content === "object" ? o.content : {}) as Record<string, unknown>;
+  const intro = typeof c.intro === "string" ? c.intro : "";
+  if (intro.length > MAX_INTRO) return { error: `Keep the intro under ${MAX_INTRO} characters.` };
+  const pick = (m: unknown): Record<string, string> | null => {
+    const src = (m && typeof m === "object" ? m : {}) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const id of ids as string[]) {
+      const v = Object.hasOwn(src, id) ? src[id] : undefined;
+      if (v == null) continue;
+      if (typeof v !== "string" || v.length > MAX_TEXT) return null;
+      out[id] = v;
+    }
+    return out;
+  };
+  const projects = pick(c.projects);
+  const clients = pick(c.clients);
+  if (!projects || !clients) return { error: `Keep each paragraph under ${MAX_TEXT} characters.` };
+  return { topic, projectIds: ids as string[], content: { intro, projects, clients } };
+}

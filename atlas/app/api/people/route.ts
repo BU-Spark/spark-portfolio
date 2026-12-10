@@ -1,11 +1,12 @@
 // Admin-only people directory API.
 //   GET   → { people }  (curated staff directory: name, email, derived roles, #projects)
 //   PATCH → update one person's email / notes / aliases
-//   POST  → { action: "merge", sourceId, targetId }  fold one person into another
+//   POST  → { action: "merge", sourceId, targetId }  fold one person into another → { mergeId }
+//           { action: "undo-merge", mergeId }  undo it (30 days, survivor unchanged) → { sourceId }
 // All require an authenticated admin session. The directory is staff PII and is
 // NEVER exposed on any public route.
 import { requireAdmin, requireSuper } from "@/lib/actor";
-import { listPeople, mergePeople, updatePerson, deletePerson, getPersonTimeline, addPerson } from "@/lib/db";
+import { listPeople, mergePeople, undoPersonMerge, updatePerson, deletePerson, getPersonTimeline, addPerson } from "@/lib/db";
 
 export async function GET(req: Request) {
   const g = await requireAdmin();
@@ -85,9 +86,20 @@ export async function POST(req: Request) {
     ) {
       return Response.json({ error: "Missing or invalid sourceId/targetId" }, { status: 400 });
     }
-    const ok = await mergePeople(sourceId, targetId);
-    if (!ok) return Response.json({ error: "Merge target not found" }, { status: 404 });
-    return Response.json({ ok: true });
+    const mergeId = await mergePeople(sourceId, targetId, g.actor.email);
+    if (!mergeId) return Response.json({ error: "Merge target not found" }, { status: 404 });
+    return Response.json({ ok: true, mergeId });
+  }
+
+  // Same guard as merge: whoever may merge may undo one.
+  if (body.action === "undo-merge") {
+    const mergeId = Number(body.mergeId);
+    if (!Number.isInteger(mergeId) || mergeId <= 0) {
+      return Response.json({ error: "Missing or invalid mergeId" }, { status: 400 });
+    }
+    const r = await undoPersonMerge(mergeId, g.actor.email);
+    if (!r.ok) return Response.json({ error: r.error }, { status: r.status });
+    return Response.json({ ok: true, sourceId: r.sourceId, sourceName: r.sourceName, rolesBack: r.rolesBack });
   }
 
   return Response.json({ error: "Unknown action" }, { status: 400 });
@@ -97,9 +109,8 @@ export async function DELETE(req: Request) {
   // Super-only, tightening the "people are shared" rule for this ONE verb.
   // deletePerson cascades person_roles for EVERY project, so a scoped admin could
   // erase a person's entire history on the other team's projects. Unlike a bad
-  // mergePeople — reversible by hand, since the source name survives as an alias
-  // on the target — this is irrecoverable. It's also rare, so the super round-trip
-  // costs almost nothing.
+  // mergePeople (undoable for 30 days via undo-merge), this is irrecoverable.
+  // It's also rare, so the super round-trip costs almost nothing.
   const g = await requireSuper();
   if (!g.ok) return g.res;
 

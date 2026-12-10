@@ -23,6 +23,8 @@ import {
   createSuggestion,
   countPendingSuggestions,
   getGallerySettings,
+  listOwnPendingSuggestions,
+  withdrawSuggestion,
 } from "@/lib/db";
 import { coerceSuggestion } from "@/lib/suggest";
 
@@ -79,4 +81,42 @@ export async function POST(req: Request) {
   const id = await createSuggestion({ projectId, submittedBy: email, payload });
   // No revalidateTag: nothing public changed. The cache is busted on ACCEPT.
   return Response.json({ ok: true, id, fields: Object.keys(payload) }, { status: 201 });
+}
+
+// ─── The suggester's own pending suggestions ─────────────────────────────────
+// Scoped to the session email in SQL, so nobody sees or withdraws anyone else's.
+// The list carries ids, dates and field names only, not the proposed text.
+
+/** GET ?projectId= — your suggestions on this project still waiting for review. */
+export async function GET(req: Request) {
+  const email = (await auth())?.user?.email?.trim().toLowerCase();
+  if (!email) return Response.json({ error: "Sign in to see your suggestions." }, { status: 401 });
+  const projectId = new URL(req.url).searchParams.get("projectId")?.trim();
+  if (!projectId) return Response.json({ error: "projectId is required." }, { status: 400 });
+  return Response.json({ suggestions: await listOwnPendingSuggestions(projectId, email) });
+}
+
+/**
+ * DELETE { id } — withdraw your own pending suggestion. It leaves the review queue,
+ * stops counting toward the 3-pending cap, and shows in staff history as withdrawn.
+ * Nobody is emailed. One answer for "not yours", "no such id" and "already decided".
+ */
+export async function DELETE(req: Request) {
+  const email = (await auth())?.user?.email?.trim().toLowerCase();
+  if (!email) return Response.json({ error: "Sign in to withdraw a suggestion." }, { status: 401 });
+  let body: { id?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  const id = Number(body.id);
+  if (!Number.isInteger(id) || id <= 0) return Response.json({ error: "id is required." }, { status: 400 });
+  if (!(await withdrawSuggestion(id, email))) {
+    return Response.json(
+      { error: "That suggestion isn't waiting for review any more. Staff may have just decided on it." },
+      { status: 409 }
+    );
+  }
+  return Response.json({ ok: true, id, status: "withdrawn" });
 }

@@ -5,7 +5,7 @@
 // Scoped to the caller's team (supers see all). This is a WORKLIST, so unlike
 // /api/projects rows you can't act on are filtered out.
 import { requireAdmin, requireProject } from "@/lib/actor";
-import { dismissPublishPrompt } from "@/lib/db";
+import { dismissPublishPrompt, restorePublishPrompt } from "@/lib/db";
 import { loadHome } from "@/lib/queries/home";
 import { badgeCount } from "@/lib/home";
 
@@ -23,8 +23,11 @@ export async function GET(req: Request) {
 }
 
 // POST { action: "dismiss-publish", projectId } — "Not now" on a "Decide who sees"
-// row. Stamps the project's latest approved wrap-up (publish_dismissed_at), so the
-// row stays away until the next one is signed off. Same team rule as editing it.
+// row. Stamps the project's latest wrap-up if signed off (publish_dismissed_at), so
+// the row stays away until the next one is signed off. Same team rule as editing it.
+// POST { action: "restore-publish", projectId } — Undo / Put back: clears the stamp.
+// 409 when there is nothing to put back (a teammate already did, or a newer wrap-up
+// started). Neither emails anyone or changes visibility.
 export async function POST(req: Request) {
   let body: { action?: unknown; projectId?: unknown };
   try {
@@ -32,11 +35,18 @@ export async function POST(req: Request) {
   } catch {
     return Response.json({ error: "Invalid body" }, { status: 400 });
   }
-  if (body.action !== "dismiss-publish" || typeof body.projectId !== "string" || !body.projectId) {
+  const restore = body.action === "restore-publish";
+  if ((body.action !== "dismiss-publish" && !restore) || typeof body.projectId !== "string" || !body.projectId) {
     return Response.json({ error: "Unknown action" }, { status: 400 });
   }
   const g = await requireProject(body.projectId);
   if (!g.ok) return g.res;
+  if (restore) {
+    if (!(await restorePublishPrompt(body.projectId))) {
+      return Response.json({ error: "Nothing to put back: it is already on Home, or a newer wrap-up has started." }, { status: 409 });
+    }
+    return Response.json({ ok: true });
+  }
   if (!(await dismissPublishPrompt(body.projectId))) {
     return Response.json({ error: "This project has no signed-off wrap-up." }, { status: 404 });
   }

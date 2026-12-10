@@ -1,11 +1,12 @@
 // Admin-only person profile API. GET → the full profile (identity, derived role
 // stints + per-term project breakdown for SparkFlow, project list, stats). Staff
-// PII — never exposed publicly; requires an authenticated admin session.
+// PII — never exposed publicly; requires an authenticated admin session. Also
+// `merges`: merges into this person that can still be undone (who and when).
 //   DELETE { projectId } → take this person off every role on that project (all
 //   its semesters). Needs the project's team, like editing the project's roles.
 import { revalidateTag } from "next/cache";
 import { requireAdmin, requireProject } from "@/lib/actor";
-import { getPersonProfile, removePersonFromProject } from "@/lib/db";
+import { getPersonProfile, listUndoableMerges, removePersonFromProject } from "@/lib/db";
 
 export async function GET(
   _req: Request,
@@ -16,7 +17,8 @@ export async function GET(
   const { id } = await params;
   const profile = await getPersonProfile(id);
   if (!profile) return Response.json({ error: "Not found" }, { status: 404 });
-  return Response.json({ profile });
+  // Merges into this person that can still be undone: name and date only.
+  return Response.json({ profile, merges: await listUndoableMerges(profile.id) });
 }
 
 export async function DELETE(

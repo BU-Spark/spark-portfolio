@@ -2,8 +2,9 @@
 // Home, /admin: the only queue (design: home.html, home-empty.html). Three sections:
 // Needs you, Needs your team, Waiting on someone else; rows read "{Verb} {object}
 // from {who}", oldest first, and open the item. Waiting rows carry the wrap-up state
-// and Remind / Resend, whose results stay under the row. Data: /api/approvals
-// (lib/queries/home.ts); row targets: lib/approval-links.ts.
+// and Remind / Resend, whose results stay under the row. "Not now" on Decide who
+// sees offers Undo; "Skipped (n)" at the bottom lists those rows with Put back.
+// Data: /api/approvals (lib/queries/home.ts); row targets: lib/approval-links.ts.
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
@@ -17,6 +18,7 @@ type Result =
   | { kind: "reminded"; at: string; to: string; who: string }
   | { kind: "resent"; to: string; who: string; at: string }
   | { kind: "link"; url: string; why?: string }
+  | { kind: "restored" }
   | { kind: "error"; text: string };
 
 const mono: CSSProperties = { font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" };
@@ -61,6 +63,7 @@ export default function HomePage() {
   const [results, setResults] = useState<Record<string, Result>>({});
   const [dismissed, setDismissed] = useState<HomeRow[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [showSkipped, setShowSkipped] = useState(false);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setStatus("loading");
@@ -131,11 +134,40 @@ export default function HomePage() {
     try {
       const { ok, d } = await post("/api/approvals", { action: "dismiss-publish", projectId: row.projectId });
       if (ok) {
+        const projectId = row.projectId;
         setDismissed((l) => [...l, row]);
+        // No reload: the "Not now" note sits where the row was, and needs the row in data.
+        setData((cur) => cur && {
+          ...cur,
+          skipped: [
+            { projectId, title: row.title ?? "this project", skippedAt: new Date().toISOString(), href: row.href },
+            ...cur.skipped.filter((x) => x.projectId !== projectId),
+          ],
+        });
         window.dispatchEvent(new Event("atlas:queue-changed"));
       } else setResult(row.key, { kind: "error", text: `Not changed: ${d.error ?? "something went wrong"}` });
     } catch {
       setResult(row.key, { kind: "error", text: "Not changed: the connection dropped. Try again." });
+    }
+    setBusy(null);
+  }
+
+  // Undo (on the Not now note) and Put back (Skipped list): clear the stamp, then
+  // reload so the row returns to its section. Results use the row's key, so the
+  // "Back on Home" card shows under the returned row.
+  async function restore(projectId: string) {
+    const key = `decide:${projectId}`;
+    setBusy(key);
+    try {
+      const { ok, d } = await post("/api/approvals", { action: "restore-publish", projectId });
+      if (ok) {
+        setDismissed((l) => l.filter((r) => r.projectId !== projectId));
+        setResult(key, { kind: "restored" });
+        window.dispatchEvent(new Event("atlas:queue-changed"));
+        await load(true);
+      } else setResult(key, { kind: "error", text: `Not put back: ${d.error ?? "something went wrong"}` });
+    } catch {
+      setResult(key, { kind: "error", text: "Not put back: the connection dropped. Try again." });
     }
     setBusy(null);
   }
@@ -170,15 +202,61 @@ export default function HomePage() {
   const me = shortName(actor?.name);
   const partial = data.failed.length > 0 && <PartialLoad what="this list" onRetry={() => load()} />;
   const notes = (from: HomeRow[]) =>
-    dismissed.filter((d) => from.some((r) => r.key === d.key)).map((d) => (
-      <div key={d.key} style={{ padding: "12px 4px", ...rowLine }}>
-        <ResultCard title={`Not now: ${d.title ?? "this project"} leaves Home until its next wrap-up is signed off.`}>
-          Its visibility did not change. Nobody was emailed.
-        </ResultCard>
-      </div>
-    ));
+    dismissed.filter((d) => from.some((r) => r.key === d.key)).map((d) => {
+      const r = results[d.key];
+      return (
+        <div key={d.key} style={{ padding: "12px 4px", ...rowLine }}>
+          <ResultCard title={`Not now: ${d.title ?? "this project"} leaves Home until its next wrap-up is signed off.`}>
+            Its visibility did not change. Nobody was emailed. It is under Skipped at the bottom of Home.{" "}
+            <button type="button" className="btn btn-secondary" style={{ marginTop: 8 }} disabled={busy === d.key}
+              onClick={() => d.projectId && restore(d.projectId)} aria-label={`Undo Not now: ${d.title ?? "this project"}`}>
+              {busy === d.key ? "Undoing…" : "Undo"}
+            </button>
+          </ResultCard>
+          {r?.kind === "error" && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
+        </div>
+      );
+    });
   const youNotes = notes(data.needsYou);
   const teamNotes = notes(data.needsTeam);
+
+  const skipped = data.skipped;
+  const skippedBlock = skipped.length > 0 && (
+    <div style={{ marginTop: 20, paddingTop: 20, borderTop: "1px solid var(--line)" }}>
+      <button type="button" className="link" aria-expanded={showSkipped} onClick={() => setShowSkipped((v) => !v)}
+        style={{ background: "none", border: 0, padding: 0, font: "inherit", fontSize: 16, cursor: "pointer" }}>
+        Skipped ({skipped.length}) {showSkipped ? "▴" : "▾"}
+      </button>
+      {showSkipped && (
+        <>
+          <p style={{ margin: "6px 0 4px", fontSize: 13, color: "var(--ink-3)" }}>
+            Decide who sees, answered &ldquo;Not now&rdquo;. Put back returns it to Home. Visibility does not change and nobody is emailed.
+          </p>
+          {skipped.map((x) => {
+            const key = `decide:${x.projectId}`;
+            const r = results[key];
+            return (
+              <div key={x.projectId} style={{ padding: "10px 4px", ...rowLine }}>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) fit-content(50%)", alignItems: "center", gap: 16 }}>
+                  <Link href={x.href} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none", overflowWrap: "break-word" }}>
+                    {x.title}
+                  </Link>
+                  <span style={meta}>
+                    <button type="button" className="btn btn-secondary" disabled={busy === key} onClick={() => restore(x.projectId)}
+                      aria-label={`Put back: ${x.title}`}>
+                      {busy === key ? "Putting back…" : "Put back"}
+                    </button>
+                    <span style={ageStyle}>{ageLabel(x.skippedAt)}</span>
+                  </span>
+                </div>
+                {r?.kind === "error" && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
+              </div>
+            );
+          })}
+        </>
+      )}
+    </div>
+  );
 
   if (n === 0 && waiting.length === 0 && dismissed.length === 0 && !data.failed.length) {
     return (
@@ -193,6 +271,7 @@ export default function HomePage() {
             <Link href="/admin/closeout" className="btn btn-secondary">Open the Wrap-ups board</Link>
             {missing > 0 && <Link href={HOME_HREF.missingInfo} className="btn btn-secondary">{missingText}</Link>}
           </div>
+          {skippedBlock}
         </div>
       </div>
     );
@@ -230,6 +309,11 @@ export default function HomePage() {
           <span style={{ color: "var(--teal-deep)" }} aria-hidden="true">→</span>
         </div>
         {r?.kind === "error" && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
+        {r?.kind === "restored" && (
+          <div style={{ marginTop: 8 }}>
+            <ResultCard title={`Put back: ${row.title ?? "this project"} is on Home again.`}>Its visibility did not change. Nobody was emailed.</ResultCard>
+          </div>
+        )}
       </div>
     );
   };
@@ -344,6 +428,7 @@ export default function HomePage() {
             <Link href={HOME_HREF.missingInfo} className="link">{missingText} →</Link>
           </p>
         )}
+        {skippedBlock}
       </div>
     </div>
   );
