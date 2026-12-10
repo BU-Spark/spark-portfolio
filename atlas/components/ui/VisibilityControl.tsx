@@ -14,6 +14,7 @@ import {
   VISIBILITY_MEANING, VISIBILITY_VERB, visibilityMoves, visibilityNeedsConfirm,
 } from "@/lib/labels";
 import { VisibilityLabel } from "./marks";
+import { returnFocus } from "./dialogs";
 
 type Target = Exclude<Visibility, "restricted">;
 
@@ -51,8 +52,12 @@ export function VisibilityControl({
   const headId = useId();
   const confirmRef = useRef<HTMLDivElement>(null);
 
+  // The verb button that opened the confirmation; Esc/Cancel puts focus back on it.
+  const opener = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (confirming) confirmRef.current?.querySelector<HTMLElement>("button")?.focus();
+    if (!confirming) return;
+    confirmRef.current?.querySelector<HTMLElement>("button")?.focus();
+    return () => returnFocus(opener.current);
   }, [confirming]);
 
   const draftBlocked = value === "hidden" && blockers.length > 0;
@@ -103,7 +108,7 @@ export function VisibilityControl({
                   type="button"
                   className="btn btn-secondary"
                   disabled={busy || !!disabledReason || (leavesDraft && draftBlocked)}
-                  onClick={() => (visibilityNeedsConfirm(to) ? (setError(null), setConfirming(to)) : run(to))}
+                  onClick={(e) => (visibilityNeedsConfirm(to) ? (opener.current = e.currentTarget, setError(null), setConfirming(to)) : run(to))}
                 >
                   {VISIBILITY_VERB[to]}
                 </button>
