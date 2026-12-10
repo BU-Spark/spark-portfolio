@@ -2015,60 +2015,257 @@ export async function removePersonFromProject(personId: number, projectId: strin
   }
 }
 
+// --- People merges (ADMIN-ONLY: holds the source's email and note) ------------
+// One row per merge, written in the merge transaction: the source row as it was,
+// the survivor's fields before and after, the source's role timeline and which of
+// those rows the merge added to the survivor. Undo reads it back; an undone row is
+// kept (undone_at) as the record. Lazily created; also 015_people_merges.sql.
+let peopleMergesEnsured = false;
+async function ensurePeopleMergesTable(): Promise<void> {
+  if (peopleMergesEnsured) return;
+  await query(
+    `CREATE TABLE IF NOT EXISTS people_merges (
+       id            bigserial PRIMARY KEY,
+       source_id     bigint NOT NULL,
+       target_id     bigint NOT NULL,
+       source        jsonb NOT NULL,
+       target_before jsonb NOT NULL,
+       target_after  jsonb NOT NULL,
+       source_roles  jsonb NOT NULL DEFAULT '[]',
+       moved_roles   jsonb NOT NULL DEFAULT '[]',
+       merged_by     text,
+       merged_at     timestamptz NOT NULL DEFAULT now(),
+       undone_at     timestamptz,
+       undone_by     text
+     )`
+  );
+  await query(`CREATE INDEX IF NOT EXISTS idx_people_merges_target ON people_merges (target_id)`);
+  peopleMergesEnsured = true;
+}
+
+/** How long a person merge can be undone. */
+export const PERSON_MERGE_UNDO_DAYS = 30;
+
+type MergeRole = { project_id: string; term: string; role: string };
+type MergeFields = { name: string; email: string | null; notes: string | null; aliases: string[] };
+
 // Merge the source person into the target: the source's name (as written),
 // name_key + aliases become aliases of the target, then the source row is deleted. This survives
 // re-sync because upsertPersonStub skips any name_key already held as an alias.
 // Admin-curated email/notes on the target are preserved; the source's only fill
-// gaps (never overwrite). Returns false if either id is missing or they match.
-export async function mergePeople(sourceId: number, targetId: number): Promise<boolean> {
-  if (sourceId === targetId) return false;
-  await ensurePeopleTable();
-  type Row = { id: number; name: string; name_key: string; aliases: string[]; email: string | null; notes: string | null };
-  const rows = await query<Row>(
-    `SELECT id, name, name_key, aliases, email, notes FROM people WHERE id = ANY($1)`,
-    [[sourceId, targetId]]
-  );
-  const source = rows.find((r) => String(r.id) === String(sourceId));
-  const target = rows.find((r) => String(r.id) === String(targetId));
-  if (!source || !target) return false;
-
-  // Union of target aliases, the source's name as written, source.name_key (kept
-  // when a rename left it different from the name) and source aliases, deduped by
-  // key, excluding the target's own name_key (a person is never their own alias).
-  const aliases = personAliases(
-    [...(target.aliases ?? []), source.name, source.name_key, ...(source.aliases ?? [])],
-    [target.name_key]
-  );
-
-  const email = target.email ?? source.email;
-  const notes = target.notes ?? source.notes;
+// gaps (never overwrite). Returns the people_merges id (for Undo), or null if
+// either id is missing or they match. Both rows are locked first, so an edit or a
+// second merge landing mid-way can't make the snapshot wrong.
+export async function mergePeople(sourceId: number, targetId: number, by: string | null = null): Promise<string | null> {
+  if (sourceId === targetId) return null;
+  await ensurePersonRolesTable();
+  await ensurePeopleMergesTable();
+  type Row = { id: string; name: string; name_key: string; aliases: string[] | null; email: string | null; notes: string | null; created_at: string };
 
   const { client, release } = await acquireClient();
   try {
     await client.query("BEGIN");
+    // ORDER BY id fixes the lock order, so two merges over the same pair can't deadlock.
+    const { rows } = await client.query<Row>(
+      `SELECT id, name, name_key, aliases, email, notes, created_at FROM people
+        WHERE id = ANY($1) ORDER BY id FOR UPDATE`,
+      [[sourceId, targetId]]
+    );
+    const source = rows.find((r) => String(r.id) === String(sourceId));
+    const target = rows.find((r) => String(r.id) === String(targetId));
+    if (!source || !target) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    // Union of target aliases, the source's name as written, source.name_key (kept
+    // when a rename left it different from the name) and source aliases, deduped by
+    // key, excluding the target's own name_key (a person is never their own alias).
+    const after: MergeFields = {
+      name: target.name,
+      aliases: personAliases(
+        [...(target.aliases ?? []), source.name, source.name_key, ...(source.aliases ?? [])],
+        [target.name_key]
+      ),
+      email: target.email ?? source.email,
+      notes: target.notes ?? source.notes,
+    };
+
     await client.query(
       `UPDATE people SET aliases = $1, email = $2, notes = $3, updated_at = now() WHERE id = $4`,
-      [aliases, email, notes, targetId]
+      [after.aliases, after.email, after.notes, targetId]
+    );
+    const { rows: sourceRoles } = await client.query<MergeRole>(
+      `SELECT project_id, term, role FROM person_roles WHERE person_id = $1`,
+      [sourceId]
     );
     // Re-point the source's role timeline onto the survivor BEFORE deleting it.
     // person_roles FKs into people ON DELETE CASCADE, so a bare DELETE would
     // otherwise destroy the source's role history. Copy non-duplicate rows over
     // (the unique index makes overlaps no-ops), then the CASCADE drops the rest.
-    await client.query(
+    // RETURNING gives only the rows the merge added; Undo takes back just those.
+    const { rows: moved } = await client.query<MergeRole>(
       `INSERT INTO person_roles (person_id, project_id, term, role)
        SELECT $1, project_id, term, role FROM person_roles WHERE person_id = $2
-       ON CONFLICT (person_id, project_id, term, role) DO NOTHING`,
+       ON CONFLICT (person_id, project_id, term, role) DO NOTHING
+       RETURNING project_id, term, role`,
       [targetId, sourceId]
     );
     await client.query(`DELETE FROM people WHERE id = $1`, [sourceId]);
+    const { rows: rec } = await client.query<{ id: string }>(
+      `INSERT INTO people_merges (source_id, target_id, source, target_before, target_after, source_roles, moved_roles, merged_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [
+        sourceId, targetId,
+        JSON.stringify(source),
+        JSON.stringify({ email: target.email, notes: target.notes, aliases: target.aliases ?? [] }),
+        JSON.stringify(after),
+        JSON.stringify(sourceRoles),
+        JSON.stringify(moved),
+        by,
+      ]
+    );
     await client.query("COMMIT");
+    return String(rec[0].id);
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
   }
-  return true;
+}
+
+/** Merges into this person that can still be undone, newest first. Admin-only. */
+export async function listUndoableMerges(targetId: string): Promise<{ id: string; sourceName: string; mergedAt: string }[]> {
+  await ensurePeopleMergesTable();
+  const rows = await query<{ id: string; source_name: string; merged_at: Date | string }>(
+    `SELECT id, source->>'name' AS source_name, merged_at FROM people_merges
+      WHERE target_id = $1 AND undone_at IS NULL
+        AND merged_at > now() - make_interval(days => $2)
+      ORDER BY merged_at DESC, id DESC`,
+    [targetId, PERSON_MERGE_UNDO_DAYS]
+  );
+  return rows.map((r) => ({ id: String(r.id), sourceName: r.source_name, mergedAt: new Date(r.merged_at).toISOString() }));
+}
+
+export type UndoMergeResult =
+  | { ok: true; sourceId: string; sourceName: string; rolesBack: number }
+  | { ok: false; status: 404 | 409; error: string };
+
+/**
+ * Undo a person merge: recreate the source (its original id when free) as it was,
+ * give it back the recorded roles the survivor still has, take off the survivor
+ * only the roles the merge added, and put the survivor's other names, email and
+ * note back to before the merge, so the other name the merge added is removed (the
+ * one exception to add-only aliases). Refused (409) after 30 days, once undone,
+ * when the survivor is gone or its name/email/note/other names changed since (a
+ * later merge into it counts: undo that one first), or when the source's name now
+ * belongs to someone else. The merge row and the survivor are locked throughout.
+ */
+export async function undoPersonMerge(mergeId: number, by: string | null = null): Promise<UndoMergeResult> {
+  await ensurePersonRolesTable();
+  await ensurePeopleMergesTable();
+  type Rec = {
+    source_id: string; target_id: string;
+    source: { name: string; name_key: string; aliases: string[] | null; email: string | null; notes: string | null; created_at: string };
+    target_before: { email: string | null; notes: string | null; aliases: string[] };
+    target_after: MergeFields; source_roles: MergeRole[]; moved_roles: MergeRole[];
+    undone_at: string | null; expired: boolean;
+  };
+  const no = (status: 404 | 409, error: string): UndoMergeResult => ({ ok: false, status, error });
+
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    const refuse = async (status: 404 | 409, error: string) => {
+      await client.query("ROLLBACK");
+      return no(status, error);
+    };
+    const { rows: recs } = await client.query<Rec>(
+      `SELECT source_id, target_id, source, target_before, target_after, source_roles, moved_roles, undone_at,
+              merged_at <= now() - make_interval(days => $2) AS expired
+         FROM people_merges WHERE id = $1 FOR UPDATE`,
+      [mergeId, PERSON_MERGE_UNDO_DAYS]
+    );
+    const rec = recs[0];
+    if (!rec) return await refuse(404, "That merge isn't in Atlas.");
+    const src = rec.source;
+    if (rec.undone_at) return await refuse(409, `This merge was already undone. ${src.name} is a separate person again.`);
+    if (rec.expired) return await refuse(409, `A merge can only be undone within ${PERSON_MERGE_UNDO_DAYS} days.`);
+
+    const { rows: targets } = await client.query<MergeFields>(
+      `SELECT name, email, notes, aliases FROM people WHERE id = $1 FOR UPDATE`,
+      [rec.target_id]
+    );
+    const t = targets[0];
+    if (!t) return await refuse(409, "The person it was merged into was since deleted or merged into someone else, so this merge can't be undone here.");
+    const a = rec.target_after;
+    const changed = [
+      t.name !== a.name && "name",
+      (t.email ?? null) !== (a.email ?? null) && "email",
+      (t.notes ?? null) !== (a.notes ?? null) && "internal note",
+      JSON.stringify(t.aliases ?? []) !== JSON.stringify(a.aliases ?? []) && "other names",
+    ].filter(Boolean);
+    if (changed.length) {
+      return await refuse(409,
+        `${t.name}'s ${changed.join(", ")} changed after the merge, so it can't be undone here. ` +
+        `If someone else was merged into them since, undo that first. Otherwise put the change back, or add ${src.name} again by hand.`);
+    }
+
+    // Survivor's fields back to before the merge: drops the added other names and
+    // any email/note the merge filled in from the source.
+    const before = rec.target_before;
+    await client.query(
+      `UPDATE people SET aliases = $1, email = $2, notes = $3, updated_at = now() WHERE id = $4`,
+      [before.aliases ?? [], before.email, before.notes, rec.target_id]
+    );
+    // The source's name must be free again (checked after the survivor's other names went back).
+    const { rows: clash } = await client.query<{ name: string }>(
+      `SELECT name FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}) LIMIT 1`,
+      [src.name_key]
+    );
+    if (clash[0]) {
+      return await refuse(409, `"${src.name}" now belongs to ${clash[0].name}, so they can't come back as a separate person.`);
+    }
+    // Original id when free (bigserial never hands it out again, so it normally is).
+    const { rows: created } = await client.query<{ id: string }>(
+      `INSERT INTO people (id, name_key, name, aliases, email, notes, created_at)
+       VALUES (CASE WHEN EXISTS (SELECT 1 FROM people WHERE id = $1)
+                    THEN nextval(pg_get_serial_sequence('people', 'id')) ELSE $1 END,
+               $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [rec.source_id, src.name_key, src.name, src.aliases ?? [], src.email, src.notes, src.created_at]
+    );
+    const newId = String(created[0].id);
+
+    // Roles: give back each recorded source role the survivor still has (one removed
+    // from the survivor since stays removed), then take off the survivor only the rows
+    // the merge added; rows it already held before the merge stay.
+    const back = await client.query(
+      `INSERT INTO person_roles (person_id, project_id, term, role)
+       SELECT $1, r.project_id, r.term, r.role
+         FROM jsonb_to_recordset($2::jsonb) AS r(project_id text, term text, role text)
+         JOIN person_roles pr ON pr.person_id = $3 AND pr.project_id = r.project_id AND pr.term = r.term AND pr.role = r.role
+       ON CONFLICT (person_id, project_id, term, role) DO NOTHING`,
+      [newId, JSON.stringify(rec.source_roles ?? []), rec.target_id]
+    );
+    await client.query(
+      `DELETE FROM person_roles pr
+        USING jsonb_to_recordset($2::jsonb) AS r(project_id text, term text, role text)
+        WHERE pr.person_id = $1 AND pr.project_id = r.project_id AND pr.term = r.term AND pr.role = r.role`,
+      [rec.target_id, JSON.stringify(rec.moved_roles ?? [])]
+    );
+    await client.query(`UPDATE people_merges SET undone_at = now(), undone_by = $2 WHERE id = $1`, [mergeId, by]);
+    await client.query("COMMIT");
+    return { ok: true, sourceId: newId, sourceName: src.name, rolesBack: back.rowCount ?? 0 };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    // A concurrent add or import took the name between the check and the insert.
+    if ((e as { code?: string }).code === "23505") return no(409, "That name was just taken by someone else. Reload and try again.");
+    throw e;
+  } finally {
+    await release();
+  }
 }
 
 // --- Person roles timeline (ADMIN-ONLY) ---------------------------------------
@@ -2555,6 +2752,75 @@ export async function saveGallerySettings(s: GallerySettings): Promise<void> {
      ON CONFLICT (key) DO UPDATE SET data = EXCLUDED.data`,
     [JSON.stringify(s)]
   );
+}
+
+// --- Vocabulary changes on projects (Settings → Lists) -------------------------
+export type VocabList = "disciplines" | "clientTypes" | "topics";
+/** `to` renames/replaces `from` on every project that uses it; null removes it. */
+export interface VocabChange { list: VocabList; from: string; to: string | null }
+
+// One UPDATE per list, touching only that field. $2 NULL means remove. Each is
+// idempotent (re-running finds nothing left to change), so a failed batch is
+// simply sent again.
+const VOCAB_SQL: Record<VocabList, string> = {
+  // Discipline lives on each semester (runs[].discipline); keep the array order.
+  // Removed → '' (what a run with no course discipline stores).
+  disciplines: `UPDATE projects p
+       SET runs = (SELECT jsonb_agg(CASE WHEN r->>'discipline' = $1
+                                         THEN jsonb_set(r, '{discipline}', to_jsonb(coalesce($2::text, ''))) ELSE r END
+                                    ORDER BY i)
+                     FROM jsonb_array_elements(p.runs) WITH ORDINALITY e(r, i))
+     WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(p.runs) r WHERE r->>'discipline' = $1)
+     RETURNING p.id`,
+  // client_type is NOT NULL; '' is the existing "none".
+  clientTypes: `UPDATE projects SET client_type = coalesce($2::text, '') WHERE client_type = $1 RETURNING id`,
+  // A project that already has the new topic keeps one copy, in its first position.
+  topics: `UPDATE projects
+       SET topics = ARRAY(SELECT t FROM unnest(array_replace(topics, $1, $2::text)) WITH ORDINALITY u(t, i)
+                          WHERE t IS NOT NULL GROUP BY t ORDER BY min(i))
+     WHERE $1 = ANY(topics)
+     RETURNING id`,
+};
+
+/**
+ * Apply vocabulary renames/removals to every project, in one transaction. Runs
+ * after the lists are saved, so each `from` must be off its saved list and each
+ * `to` on it; anything else means someone changed the lists in between, and
+ * nothing is written. Returns how many projects each change touched, and in all.
+ */
+export async function applyVocabChanges(
+  changes: VocabChange[]
+): Promise<{ ok: true; counts: number[]; projects: number } | { ok: false; value: string }> {
+  await ensureSettingsTable();
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    // FOR UPDATE: a settings save that lands meanwhile waits for this to commit.
+    const { rows } = await client.query<{ data: Partial<GallerySettings> }>(
+      `SELECT data FROM settings WHERE key = 'gallery' FOR UPDATE`
+    );
+    const stored = rows[0]?.data ?? {};
+    const saved = (k: VocabList) => (stored[k]?.length ? stored[k]! : DEFAULT_GALLERY_SETTINGS[k] ?? []);
+    const stale = changes.find((c) => saved(c.list).includes(c.from) || (c.to !== null && !saved(c.list).includes(c.to)));
+    if (stale) {
+      await client.query("ROLLBACK");
+      return { ok: false, value: stale.from };
+    }
+    const ids = new Set<string>();
+    const counts: number[] = [];
+    for (const c of changes) {
+      const r = await client.query<{ id: string }>(VOCAB_SQL[c.list], [c.from, c.to]);
+      counts.push(r.rows.length);
+      for (const x of r.rows) ids.add(x.id);
+    }
+    await client.query("COMMIT");
+    return { ok: true, counts, projects: ids.size };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await release();
+  }
 }
 
 // --- Upload requests (delegated screenshot uploads via magic link) -----------

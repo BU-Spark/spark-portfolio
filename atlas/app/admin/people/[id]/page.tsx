@@ -1,7 +1,8 @@
 "use client";
 // Person page (design: person.html). Name, email, other names and the internal
 // note save explicitly (Save / ⌘S). "Merge with…" folds a duplicate INTO this
-// person. Delete stays off while the person has roles; "Remove from this project"
+// person, and "Undo merge" (30 days, while this person is unchanged) splits it
+// back out. Delete stays off while the person has roles; "Remove from this project"
 // on each project row takes them off it (needs that project's team). Admin-only data.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -22,6 +23,7 @@ interface Profile {
   detail: Record<string, { byTerm: Record<string, string[]> }>;
   projects: { id: string; title: string; term: string; role: string }[];
 }
+interface UndoableMerge { id: string; sourceName: string; mergedAt: string }
 interface Person { id: string; name: string; email: string | null; roles: string[]; projectCount: number }
 
 const field = { display: "flex", flexDirection: "column", gap: 6 } as const;
@@ -58,7 +60,12 @@ export default function PersonPage() {
   const [dup, setDup] = useState<{ person: Person; profile: Profile | null; error?: string } | null>(null);
   const [merging, setMerging] = useState(false);
   const [mergeError, setMergeError] = useState("");
-  const [merged, setMerged] = useState<string | null>(null);
+  const [merged, setMerged] = useState<{ title: string; mergeId: string } | null>(null);
+  const [merges, setMerges] = useState<UndoableMerge[]>([]);
+  const [askUndo, setAskUndo] = useState<UndoableMerge | null>(null);
+  const [undoing, setUndoing] = useState(false);
+  const [undoError, setUndoError] = useState("");
+  const [undone, setUndone] = useState<{ id: string; name: string } | null>(null);
 
   const [askDelete, setAskDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -78,8 +85,10 @@ export default function PersonPage() {
       const [r, l] = await Promise.all([fetch(`/api/people/${id}`), fetch("/api/people")]);
       if (r.status === 404) return setState("missing");
       if (!r.ok) throw new Error();
-      const prof: Profile = (await r.json()).profile;
+      const j = await r.json();
+      const prof: Profile = j.profile;
       setP(prof);
+      setMerges(j.merges ?? []);
       reset(prof);
       if (l.ok) setPeople((await l.json()).people ?? []);
       setState("ready");
@@ -166,8 +175,10 @@ export default function PersonPage() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "merge", sourceId: Number(dup.person.id), targetId: Number(id) }),
       });
-      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Not merged. Try again.");
-      setMerged(`${dup.person.name} was merged into ${p.name}.`);
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error ?? "Not merged. Try again.");
+      setMerged({ title: `${dup.person.name} was merged into ${p.name}.`, mergeId: String(j?.mergeId ?? "") });
+      setUndone(null);
       setDup(null);
       setMergeOpen(false);
       await load();
@@ -175,6 +186,30 @@ export default function PersonPage() {
       setMergeError(e instanceof Error ? e.message : "Not merged. Try again.");
     } finally {
       setMerging(false);
+    }
+  };
+
+  const justMerged = merged ? merges.find((m) => m.id === merged.mergeId) : undefined;
+  const otherMerges = merges.filter((m) => m !== justMerged);
+  const doUndo = async () => {
+    if (!askUndo) return;
+    setUndoing(true);
+    setUndoError("");
+    try {
+      const r = await fetch("/api/people", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "undo-merge", mergeId: Number(askUndo.id) }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(j?.error ?? "Not undone. Try again.");
+      setUndone({ id: String(j.sourceId), name: askUndo.sourceName });
+      setMerged(null);
+      setAskUndo(null);
+      await load();
+    } catch (e) {
+      setUndoError(e instanceof Error ? e.message : "Not undone. Try again.");
+    } finally {
+      setUndoing(false);
     }
   };
 
@@ -272,7 +307,43 @@ export default function PersonPage() {
 
       {merged && (
         <div style={{ marginBottom: 20 }}>
-          <ResultCard title={merged} tone="neutral">Their roles moved here and their name is kept under Other names. Nobody was emailed.</ResultCard>
+          <ResultCard title={merged.title} tone="neutral">
+            Their roles moved here and their name is kept under Other names. Nobody was emailed.
+            {justMerged && (
+              <>
+                {" "}
+                <button type="button" className="tlink" disabled={dirty}
+                  onClick={() => { setUndoError(""); setAskUndo(justMerged); }}>
+                  Undo merge
+                </button>
+              </>
+            )}
+          </ResultCard>
+        </div>
+      )}
+      {undone && (
+        <div style={{ marginBottom: 20 }}>
+          <ResultCard title={`${undone.name} is a separate person again.`} tone="neutral">
+            Their roles and details are back, and their name is off {p.name}&rsquo;s Other names. Nobody was emailed.{" "}
+            <Link href={`/admin/people/${encodeURIComponent(undone.id)}`} className="link">Open {undone.name}</Link>
+          </ResultCard>
+        </div>
+      )}
+      {otherMerges.length > 0 && (
+        <div style={{ marginBottom: 20, display: "flex", flexDirection: "column", gap: 6 }}>
+          {otherMerges.map((m) => (
+            <div key={m.id} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", color: "var(--ink-2)" }}>
+              <span>
+                {m.sourceName} was merged into {p.name} on{" "}
+                {new Date(m.mergedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.
+              </span>
+              <button type="button" className="tlink" disabled={dirty}
+                onClick={() => { setUndoError(""); setUndone(null); setAskUndo(m); }}>
+                Undo merge
+              </button>
+            </div>
+          ))}
+          {dirty && <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Save or undo your edits before undoing a merge.</span>}
         </div>
       )}
       {removedFrom && (
@@ -345,7 +416,7 @@ export default function PersonPage() {
                         return `Their ${plural(lines.length, "role")} move${lines.length === 1 ? "s" : ""} across: ${lines.slice(0, 3).join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
                       })()}
                     </li>
-                    <li>&ldquo;{dup.person.name}&rdquo; is deleted (permanent). Nobody is emailed.</li>
+                    <li>&ldquo;{dup.person.name}&rdquo; stops being a separate person. Nobody is emailed. You can undo it here for 30 days, as long as {p.name}&rsquo;s details aren&rsquo;t edited in between.</li>
                   </ul>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <button type="button" className="btn btn-primary" disabled={merging || dirty} onClick={doMerge}>
@@ -409,6 +480,14 @@ export default function PersonPage() {
         confirmLabel="Delete (permanent)"
         danger busy={deleting} error={deleteError || undefined}
         onConfirm={doDelete} onCancel={() => { setAskDelete(false); setDeleteError(""); }}
+      />
+      <ConfirmDialog
+        open={!!askUndo}
+        title={askUndo ? `Undo merging ${askUndo.sourceName} into ${p.name}?` : ""}
+        body={askUndo ? `${askUndo.sourceName} comes back as a separate person with the name, email, other names and note they had. The roles that moved with the merge go back to them, unless they were taken off ${p.name} since. "${askUndo.sourceName}" is taken off ${p.name}'s Other names, and any email or note the merge filled in is cleared. Nobody is emailed. You can merge them again later.` : ""}
+        confirmLabel="Undo merge"
+        busy={undoing} error={undoError || undefined}
+        onConfirm={doUndo} onCancel={() => { setAskUndo(null); setUndoError(""); }}
       />
       <ConfirmDialog
         open={!!askRemove}

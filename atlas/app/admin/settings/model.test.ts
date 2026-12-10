@@ -36,8 +36,21 @@ describe("vocabEdits", () => {
     const items = [...toItems(["UX", "Startup"]), { orig: null, value: " ML " }, { orig: null, value: "" }];
     items[1].value = "Startups";
     expect(vocabEdits(items, "client type")).toEqual({
-      values: ["UX", "Startups", "ML"], renames: [{ from: "Startup", to: "Startups" }], error: null,
+      values: ["UX", "Startups", "ML"], changes: [{ from: "Startup", to: "Startups" }], error: null,
     });
+  });
+  it("adds deleted values: replaced (following the target's rename) or removed", () => {
+    const items = toItems(["UX", "Startup"]);
+    items[1].value = "Startups";
+    const removals = [{ from: "Gov", to: "Startup" }, { from: "NGO", to: null }, { from: "Old", to: "Other" }];
+    expect(vocabEdits(items, "client type", removals, ["Other"]).changes).toEqual([
+      { from: "Startup", to: "Startups" }, { from: "Gov", to: "Startups" }, { from: "NGO", to: null }, { from: "Old", to: "Other" },
+    ]);
+  });
+  it("drops a deletion whose value is back on the list, and refuses a replacement that was deleted too", () => {
+    const items = [...toItems(["UX"]), { orig: null, value: "Gov" }];
+    expect(vocabEdits(items, "client type", [{ from: "Gov", to: null }]).changes).toEqual([]);
+    expect(vocabEdits(toItems(["UX"]), "client type", [{ from: "Gov", to: "NGO" }]).error).toMatch(/also deleted/);
   });
   it("refuses blanks, duplicates and chained renames", () => {
     expect(vocabEdits([{ orig: "UX", value: " " }], "discipline").error).toMatch(/blank/);

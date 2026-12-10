@@ -1,15 +1,16 @@
 "use client";
 // Settings → Lists and Settings → Public gallery: one form over the gallery
 // settings row, saved together (PUT /api/settings, super-only). Renaming a list
-// value also renames it on every project that uses it (POST /api/settings/lists),
-// after the lists themselves are saved.
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+// value renames it on every project that uses it, and deleting a used value can
+// replace it on, or remove it from, those projects (POST /api/settings/lists,
+// one transaction), after the lists themselves are saved.
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { FacetKey, GallerySettings } from "@/lib/types";
 import { COURSE_NAMES, cleanCourseNames } from "@/lib/data";
 import { useActor } from "@/components/admin/ActorContext";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
 import { ConfirmDialog, LoadState, SaveBar, monoLabel } from "@/components/ui";
-import { plural, programEdits, programRows, sameNames, toItems, vocabEdits, type ProgramRow, type VocabItem } from "./model";
+import { plural, programEdits, programRows, sameNames, toItems, vocabEdits, type ProgramRow, type VocabChange, type VocabItem, type VocabRemoval } from "./model";
 
 export type SettingsTab = "lists" | "gallery";
 type ListKey = "disciplines" | "clientTypes" | "topics";
@@ -47,6 +48,10 @@ const addLink: CSSProperties = {
 };
 
 type Items = Record<ListKey, VocabItem[]>;
+type Removals = Record<ListKey, VocabRemoval[]>;
+type ListChange = VocabChange & { list: ListKey };
+type AskDelete = { list: ListKey; i: number; value: string; n: number; choice: "replace" | "remove" | "list"; to: string };
+const NO_REMOVALS: Removals = { disciplines: [], clientTypes: [], topics: [] };
 const itemsFrom = (s: GallerySettings): Items => ({
   disciplines: toItems(s.disciplines),
   clientTypes: toItems(s.clientTypes),
@@ -86,8 +91,9 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [savedNote, setSavedNote] = useState("");
-  const [pendingRenames, setPendingRenames] = useState<{ list: ListKey; from: string; to: string }[]>([]);
-  const [askDelete, setAskDelete] = useState<{ list: ListKey; i: number; value: string; n: number } | null>(null);
+  const [pendingChanges, setPendingChanges] = useState<ListChange[]>([]);
+  const [removals, setRemovals] = useState<Removals>(NO_REMOVALS);
+  const [askDelete, setAskDelete] = useState<AskDelete | null>(null);
   const [focusNew, setFocusNew] = useState<string | null>(null);
 
   const loadUsage = useCallback(() => {
@@ -100,7 +106,7 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
       if (!r.ok) throw new Error();
       const got: GallerySettings = await r.json();
       const norm = { ...got, programs: got.programs ?? [], facetOrder: facetOrder(got) };
-      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames));
+      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames)); setRemovals(NO_REMOVALS);
     } catch {
       setFailed(true);
     }
@@ -110,8 +116,8 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
 
   // What a save would write, and what blocks it.
   const edits = useMemo(
-    () => (items ? LISTS.map((l) => ({ ...l, ...vocabEdits(items[l.key], l.noun) })) : []),
-    [items]
+    () => (items ? LISTS.map((l) => ({ ...l, ...vocabEdits(items[l.key], l.noun, removals[l.key], l.key === "topics" ? [OTHER] : []) })) : []),
+    [items, removals]
   );
   const progEdit = useMemo(() => programEdits(programs ?? [], COURSE_NAMES), [programs]);
   const next: GallerySettings | null = s && items
@@ -136,25 +142,35 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
     progEdit.error ??
     (edits.find((e) => e.values.length === 0 && e.key !== "topics") ? `Keep at least one ${edits.find((e) => !e.values.length)!.noun}.` : null);
 
-  const applyRenames = async (renames: { list: ListKey; from: string; to: string }[]): Promise<string> => {
-    if (!renames.length) return "";
+  // Renames, replacements and removals on the projects: one request, one transaction.
+  const applyChanges = async (changes: ListChange[]): Promise<string> => {
+    if (!changes.length) return "";
     const r = await fetch("/api/settings/lists", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ renames }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ changes }),
     });
-    if (!r.ok) {
-      setPendingRenames(renames);
-      throw new Error("the lists were saved, but the projects still use the old names. Press Retry renaming");
+    if (r.status === 409) {
+      // Someone changed the lists in between; retrying the same changes can't work.
+      setPendingChanges([]);
+      throw new Error("the lists were saved, but someone changed them meanwhile, so no projects were changed. Reload the page and rename or delete again");
     }
-    setPendingRenames([]);
-    const d: { renamed: { from: string; to: string; projects: number }[] } = await r.json();
-    return d.renamed.map((x) => `"${x.from}" was renamed on ${plural(x.projects, "project")}.`).join(" ") + " ";
+    if (!r.ok) {
+      setPendingChanges(changes);
+      throw new Error("the lists were saved, but no projects were changed yet. Press Retry updating projects");
+    }
+    setPendingChanges([]);
+    const d: { changed: (VocabChange & { projects: number })[] } = await r.json();
+    return d.changed
+      .map((x) => x.to === null
+        ? `"${x.from}" was removed from ${plural(x.projects, "project")}.`
+        : `"${x.from}" became "${x.to}" on ${plural(x.projects, "project")}.`)
+      .join(" ") + " ";
   };
 
   const save = async (): Promise<boolean> => {
     if (!next || !canEdit || blocked) return false;
     setSaving(true);
     setSaveError(null);
-    const renames = edits.flatMap((e) => e.renames.map((r) => ({ list: e.key, ...r })));
+    const changes: ListChange[] = edits.flatMap((e) => e.changes.map((c) => ({ list: e.key, ...c })));
     try {
       const r = await fetch("/api/settings", {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next),
@@ -162,8 +178,8 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error ?? "the server said no");
       const norm = { ...d.settings, programs: d.settings.programs ?? [], facetOrder: facetOrder(d.settings) } as GallerySettings;
-      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames));
-      const note = await applyRenames(renames);
+      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames)); setRemovals(NO_REMOVALS);
+      const note = await applyChanges(changes);
       setSavedNote(`${note}${listsChanged && !galleryChanged && !programsChanged ? "Nobody was emailed." : "The public gallery shows this now. Nobody was emailed."}`);
       setSavedAt(new Date());
       loadUsage();
@@ -175,10 +191,10 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
       setSaving(false);
     }
   };
-  const retryRenames = async () => {
+  const retryChanges = async () => {
     setSaving(true);
     try {
-      const note = await applyRenames(pendingRenames);
+      const note = await applyChanges(pendingChanges);
       setSaveError(null);
       setSavedNote(`${note}Nobody was emailed.`);
       setSavedAt(new Date());
@@ -201,9 +217,31 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   const remove = (k: ListKey, i: number) => {
     const it = items[k][i];
     const n = it.orig ? usage?.[k]?.[it.orig] ?? 0 : 0;
-    if (n > 0) setAskDelete({ list: k, i, value: it.orig!, n });
+    if (n > 0) setAskDelete({ list: k, i, value: it.orig!, n, choice: "list", to: "" });
     else setList(k, items[k].filter((_, j) => j !== i));
   };
+  // What a deleted value can be replaced with: the other saved values (by saved
+  // name, shown as currently typed), and "Other" for topics.
+  const targets = (a: AskDelete) => [
+    ...items[a.list].flatMap((x, j) => (j !== a.i && x.orig !== null && x.value.trim() ? [{ orig: x.orig, label: x.value.trim() }] : [])),
+    ...(a.list === "topics" ? [{ orig: OTHER, label: OTHER }] : []),
+  ];
+  const labelOf = (k: ListKey, orig: string) => items[k].find((x) => x.orig === orig)?.value.trim() || orig;
+  const confirmDelete = (a: AskDelete) => {
+    const to = a.choice === "replace" ? a.to || targets(a)[0]?.orig : null;
+    setList(a.list, items[a.list].filter((_, j) => j !== a.i));
+    if (a.choice !== "list" && to !== undefined) {
+      setRemovals({ ...removals, [a.list]: [...removals[a.list].filter((r) => r.from !== a.value), { from: a.value, to }] });
+    }
+    setAskDelete(null);
+  };
+  const undoRemoval = (k: ListKey, r: VocabRemoval) => {
+    setRemovals({ ...removals, [k]: removals[k].filter((x) => x !== r) });
+    if (!items[k].some((x) => x.value.trim() === r.from)) setList(k, [...items[k], { orig: r.from, value: r.from }]);
+  };
+  const queued = LISTS.flatMap(({ key }) =>
+    removals[key].filter((r) => !items[key].some((x) => x.value.trim() === r.from)).map((r) => ({ key, r }))
+  );
   const order = s.facetOrder ?? ALL_FACETS;
   const shown = order.filter((k) => s.showFacets[k]);
   const hiddenFacets = order.filter((k) => !s.showFacets[k]);
@@ -260,8 +298,22 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
           return li === 0 ? [card_, <ProgramsCard key="programs" rows={programs} onChange={setPrograms} />] : card_;
         })}
       </div>
+      {queued.length > 0 && (
+        <div role="status" style={{ ...card, margin: "16px 0 0", padding: "12px 16px", maxWidth: 680 }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>When you save, these projects change too</div>
+          {queued.map(({ key, r }) => (
+            <div key={`${key}-${r.from}`} style={{ display: "flex", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
+              <span>
+                {r.to === null ? `Remove "${r.from}" from` : `Replace "${r.from}" with "${labelOf(key, r.to)}" on`}{" "}
+                {plural(usage?.[key]?.[r.from] ?? 0, "project")}
+              </span>
+              <button type="button" className="tlink" onClick={() => undoRemoval(key, r)} aria-label={`Undo deleting ${r.from}`}>Undo</button>
+            </div>
+          ))}
+        </div>
+      )}
       <p style={{ margin: "12px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
-        Renaming an item renames it on every project that uses it when you save. Deleting an item asks first and says how many projects use it; a deleted item stays on those projects until someone takes it off.
+        Renaming an item renames it on every project that uses it when you save. Deleting an item that projects use asks whether to replace it on those projects with another item, remove it from them, or only take it off the list.
       </p>
     </>
   );
@@ -394,20 +446,55 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
           onSave={save} saving={saving} dirty={dirty} savedAt={savedAt} savedNote={savedNote}
           error={saveError} disabledReason={blocked}
         >
-          {pendingRenames.length > 0 && !saving && (
-            <button type="button" className="btn btn-secondary" onClick={retryRenames}>Retry renaming</button>
+          {pendingChanges.length > 0 && !saving && (
+            <button type="button" className="btn btn-secondary" onClick={retryChanges}>Retry updating projects</button>
           )}
         </SaveBar>
       )}
-      <ConfirmDialog
-        open={!!askDelete}
-        title={askDelete ? `Delete "${askDelete.value}"? ${askDelete.n === 1 ? "1 project uses" : `${askDelete.n.toLocaleString()} projects use`} it.` : ""}
-        body="It stays on those projects until someone takes it off, but pickers and the gallery filters stop offering it. Nothing changes until you save."
-        confirmLabel={askDelete ? `Delete "${askDelete.value}"` : "Delete"}
-        danger
-        onConfirm={() => { if (askDelete) setList(askDelete.list, items[askDelete.list].filter((_, j) => j !== askDelete.i)); setAskDelete(null); }}
-        onCancel={() => setAskDelete(null)}
-      />
+      {askDelete && (() => {
+        const a = askDelete;
+        const opts = targets(a);
+        const those = `those ${plural(a.n, "project")}`;
+        const radio = (choice: AskDelete["choice"], label: ReactNode, disabled = false) => (
+          <label style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", color: "var(--ink)", opacity: disabled ? 0.5 : 1 }}>
+            <input type="radio" name="vocab-delete" style={box} checked={a.choice === choice} disabled={disabled}
+              onChange={() => setAskDelete({ ...a, choice })} />
+            {label}
+          </label>
+        );
+        return (
+          <ConfirmDialog
+            open
+            title={`Delete "${a.value}"? ${a.n === 1 ? "1 project uses" : `${a.n.toLocaleString()} projects use`} it.`}
+            body={
+              <>
+                <div style={{ display: "grid", gap: 10, margin: "4px 0 14px" }}>
+                  {radio("replace", (
+                    <>
+                      Replace it with
+                      <select className="fld" aria-label={`Replace "${a.value}" with`} style={{ height: 32, width: "auto" }}
+                        value={a.to || opts[0]?.orig || ""} disabled={!opts.length}
+                        onChange={(e) => setAskDelete({ ...a, choice: "replace", to: e.target.value })}>
+                        {opts.map((o) => <option key={o.orig} value={o.orig}>{o.label}</option>)}
+                      </select>
+                      on {those}
+                    </>
+                  ), !opts.length)}
+                  {radio("remove", `Remove it from ${those}`)}
+                  {radio("list", `Only remove it from the list (${those} keep it)`)}
+                </div>
+                {a.choice === "list"
+                  ? "Pickers and the gallery filters stop offering it. Nothing changes until you save."
+                  : "Nothing changes until you save. Then only that field changes on those projects (never who can see them), all at once, and nobody is emailed. It can't be undone afterwards: the projects don't record that they had it."}
+              </>
+            }
+            confirmLabel={a.choice === "replace" ? `Replace on ${plural(a.n, "project")}` : a.choice === "remove" ? `Remove from ${plural(a.n, "project")}` : "Only remove from the list"}
+            danger={a.choice === "remove"}
+            onConfirm={() => confirmDelete(a)}
+            onCancel={() => setAskDelete(null)}
+          />
+        );
+      })()}
       {dialog}
     </>
   );
