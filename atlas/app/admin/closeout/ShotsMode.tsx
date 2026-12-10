@@ -6,7 +6,7 @@
 // /api/upload-requests/email sends them. Review of what comes back is the Review page.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { LoadState, StatePill, Tag } from "@/components/ui";
+import { ConfirmDialog, LoadState, ResultCard, StatePill, Tag } from "@/components/ui";
 import { wrapUpState } from "@/lib/labels";
 import { termsEqual } from "@/lib/semester";
 import { remindAgainAt, shotsSkipNote } from "@/lib/wrapups";
@@ -57,6 +57,9 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
   const [confirmErr, setConfirmErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [results, setResults] = useState<{ list: SendResult[]; at: number } | null>(null);
+  const [cancelRow, setCancelRow] = useState<Candidate | null>(null);
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
+  const [cancelled, setCancelled] = useState<string | null>(null);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setStatus("loading");
@@ -85,7 +88,7 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
     setPicked(new Set(tickable.map((c) => c.id)));
     setAsking(false);
   }, [term, status]);
-  useEffect(() => { setResults(null); }, [term]);
+  useEffect(() => { setResults(null); setCancelled(null); }, [term]);
 
   const ticked = tickable.filter((c) => picked.has(c.id));
   const toEmail = emailOn ? ticked.filter((c) => c.request?.emailedTo || c.pmEmail) : [];
@@ -165,6 +168,27 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
     }
   };
 
+  // Cancel a request still with the PM: the link dies and its uploads go. Nobody is emailed.
+  const doCancel = async () => {
+    const c = cancelRow;
+    if (!c?.request) return;
+    setBusy(c.id);
+    setCancelErr(null);
+    try {
+      const res = await fetch(`/api/upload-requests/${encodeURIComponent(c.request.token)}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not cancelled. Try again.");
+      setCancelRow(null);
+      setResults(null);
+      setCancelled(c.title);
+      await load(true);
+    } catch (e) {
+      setCancelErr(e instanceof Error ? e.message : "Not cancelled. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const toggle = (id: string) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -235,6 +259,13 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
           onConfirm={() => run(ticked, "bulk", true)}
           onCancel={() => setAsking(false)}
         />
+      )}
+      {cancelled && (
+        <div style={{ marginBottom: 12 }}>
+          <ResultCard title={`Cancelled the screenshot request for ${cancelled}.`}>
+            Nobody was emailed. The link no longer works. The project is not changed.
+          </ResultCard>
+        </div>
       )}
       {actionErr && <p role="alert" style={{ margin: "0 0 12px", color: "var(--red-ink)" }}>{actionErr}</p>}
 
@@ -323,6 +354,13 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
                           Again {shortDate(new Date(a.againAt).toISOString()).toLowerCase()} {clock(a.againAt)}
                         </span>
                       )}
+                      {c.request?.status === "open" && (
+                        <button type="button" disabled={!!busy} onClick={() => { setCancelErr(null); setCancelRow(c); }}
+                          aria-label={`Cancel the screenshot request for ${c.title}`}
+                          style={{ background: "none", border: 0, padding: 0, font: "inherit", fontSize: 12, color: "var(--ink-3)", textDecoration: "underline", cursor: "pointer", justifySelf: "start" }}>
+                          Cancel…
+                        </button>
+                      )}
                     </>
                   )}
                 </span>
@@ -330,6 +368,18 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
             );
           })}
         </div>
+        <ConfirmDialog
+          open={!!cancelRow}
+          danger
+          title={cancelRow ? `Cancel the screenshot request for ${cancelRow.title}?` : ""}
+          body="The link stops working and any screenshots the PM uploaded to it are deleted. The project's own screenshots are not changed. Nobody is emailed. This can't be undone."
+          confirmLabel="Cancel request"
+          cancelLabel="Keep it"
+          busy={!!cancelRow && busy === cancelRow.id}
+          error={cancelErr ?? undefined}
+          onConfirm={doCancel}
+          onCancel={() => setCancelRow(null)}
+        />
       </LoadState>
     </div>
   );

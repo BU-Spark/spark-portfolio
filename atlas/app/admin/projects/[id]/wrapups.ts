@@ -44,6 +44,8 @@ export interface HistoryItem {
   check?: { passed: boolean; detail: string };
   /** An open screenshot link still worth copying. */
   copyUrl?: string;
+  /** A screenshot request still with the PM, which an admin may cancel. */
+  cancelToken?: string;
 }
 
 const when = (r: ProjectRequestRow) =>
@@ -91,6 +93,8 @@ export function historyItems(
       href: !r.token ? null : r.kind === "closeout" ? `/admin/closeout/${encodeURIComponent(r.token)}` : r.status === "submitted" ? "/admin/uploads" : null,
       view,
       copyUrl: r.kind === "screenshots" && live && r.token ? `${origin}/contribute/${r.token}` : undefined,
+      // Expired too: cancelling still clears what was uploaded to it.
+      cancelToken: r.kind === "screenshots" && r.status === "open" && r.token ? r.token : undefined,
     };
   });
   for (const c of checks) {

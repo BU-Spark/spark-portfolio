@@ -49,7 +49,9 @@ describe("historyItems", () => {
       "Completion check, Spring 2026",
     ]);
     expect(items[0].copyUrl).toBe("https://atlas.example/contribute/s");
+    expect(items[0].cancelToken).toBe("s");
     expect(items[1].href).toBeNull();
+    expect(items.slice(1).map((i) => i.cancelToken)).toEqual([undefined, undefined, undefined]);
     expect(items[2].href).toBe("/admin/closeout/a");
     expect(items[3].check).toEqual({ passed: false, detail: "live site returned not found" });
   });

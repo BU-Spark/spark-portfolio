@@ -1,8 +1,9 @@
 "use client";
 // History: wrap-ups, screenshot requests and completion checks, newest first. A
-// wrap-up row opens its review page; an open screenshot link can be copied.
+// wrap-up row opens its review page; an open screenshot link can be copied or cancelled.
+import { useState } from "react";
 import Link from "next/link";
-import { CopyLinkButton, LoadState, StatePill } from "@/components/ui";
+import { ConfirmDialog, CopyLinkButton, LoadState, StatePill } from "@/components/ui";
 import { shortDate } from "./bits";
 import type { HistoryItem } from "./wrapups";
 
@@ -10,8 +11,34 @@ const row: React.CSSProperties = {
   display: "grid", gridTemplateColumns: "110px minmax(0,1fr) auto", gap: 16, alignItems: "center",
   padding: "12px 16px", borderBottom: "1px solid var(--line-soft)", color: "var(--ink)",
 };
+const linkBtn: React.CSSProperties = {
+  background: "none", border: 0, padding: 0, font: "inherit", fontSize: 12, color: "var(--ink-3)", textDecoration: "underline", cursor: "pointer",
+};
 
-export function History({ items, failed, onRetry }: { items: HistoryItem[]; failed: boolean; onRetry: () => void }) {
+export function History({ items, failed, onRetry, onChanged }: {
+  items: HistoryItem[]; failed: boolean; onRetry: () => void; onChanged: () => void;
+}) {
+  const [cancelling, setCancelling] = useState<HistoryItem | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const doCancel = async () => {
+    if (!cancelling?.cancelToken) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/upload-requests/${encodeURIComponent(cancelling.cancelToken)}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not cancelled. Try again.");
+      setCancelling(null);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Not cancelled. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <LoadState
       status={failed ? "error" : items.length ? "ready" : "empty"}
@@ -40,10 +67,28 @@ export function History({ items, failed, onRetry }: { items: HistoryItem[]; fail
                 <StatePill state={it.view.state} withTags />
               ) : null}
               {it.copyUrl && <CopyLinkButton value={it.copyUrl} />}
+              {it.cancelToken && (
+                <button type="button" style={linkBtn} onClick={() => { setErr(null); setCancelling(it); }}
+                  aria-label={`Cancel: ${it.text}`}>
+                  Cancel…
+                </button>
+              )}
             </span>
           </li>
         ))}
       </ul>
+      <ConfirmDialog
+        open={!!cancelling}
+        danger
+        title="Cancel this screenshot request?"
+        body="The link stops working and any screenshots the PM uploaded to it are deleted. The project's own screenshots are not changed. Nobody is emailed. This can't be undone."
+        confirmLabel="Cancel request"
+        cancelLabel="Keep it"
+        busy={busy}
+        error={err ?? undefined}
+        onConfirm={doCancel}
+        onCancel={() => setCancelling(null)}
+      />
     </LoadState>
   );
 }
