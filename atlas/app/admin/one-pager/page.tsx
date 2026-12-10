@@ -1,55 +1,84 @@
 "use client";
-// Topic one-pager: type a topic ("E-waste"), get a printable page with three
-// case studies from Atlas, each linking to its full project page, plus a link to
-// every project on that topic. Print → "Save as PDF" makes the handout.
+// Topic one-pager (design: onepager.html, onepager-states.html, onepager-print.html).
+// Type a topic, pick up to 3 projects (word match, or "Draft with AI" for a meaning
+// match that also writes the wording), edit the wording, print a Letter page.
 //
-// Only public fields appear on the sheet (title, client, terms, blurb, tech,
-// first image). Never students, contacts or team roles. Projects that aren't on
-// the public gallery are flagged: their link only opens for BU sign-ins, and
-// publishing stays the program lead's decision, so this page never changes it.
-import { Suspense, useEffect, useMemo, useState } from "react";
+// Only public fields appear on the sheet (title, client, semesters, summary, tech).
+// Never students, contacts or team roles. Projects that aren't on the public
+// gallery are flagged: their link only opens for BU sign-ins, and going public
+// stays the program lead's decision, so this page never changes it.
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import PageHeader from "@/components/admin/PageHeader";
 import type { Project } from "@/lib/types";
-import { rankForTopic, excerpt, termSpan } from "@/lib/one-pager";
+import { rankForTopic, excerpt } from "@/lib/one-pager";
 import type { AiDraft } from "@/lib/one-pager-ai";
 import { SITE_URL } from "@/lib/site";
+import { semesterRank } from "@/lib/semester";
+import { VISIBILITIES, type Visibility } from "@/lib/data";
+import { FieldPill, LoadState, Tag, VisibilityLabel, monoLabel } from "@/components/ui";
 
 const PICKS = 3;
 const SHOWN = 12;
 const host = SITE_URL.replace(/^https?:\/\//, "");
 
+const card: CSSProperties = { background: "#fff", border: "1px solid var(--line)", borderRadius: 8, padding: 20 };
+const sectionHead: CSSProperties = {
+  display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12,
+  paddingBottom: 10, borderBottom: "2px solid var(--ink)",
+};
+const h2: CSSProperties = { margin: 0, font: "600 18px var(--display)" };
+const count: CSSProperties = { font: "400 12px var(--mono)", color: "var(--ink-2)", marginLeft: 6 };
+const field: CSSProperties = { display: "flex", flexDirection: "column", gap: 6 };
+const box: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: "3px 0 0", flex: "none" };
+const sheetMono: CSSProperties = { ...monoLabel, fontSize: 9 };
+
+const termsOf = (p: Project) =>
+  [...new Set(p.runs.map((r) => r.term).filter(Boolean))].sort((a, b) => semesterRank(a) - semesterRank(b));
+const overviewTerms = (t: string[]) => (t.length > 2 ? `${t[0]} to ${t[t.length - 1]}` : t.join(", "));
+/** "City of Boston: Bus Equity" → "Bus Equity" (titles are "Client: Project"). */
+const projectPart = (title: string) => (title.includes(": ") ? title.slice(title.indexOf(": ") + 2) : title);
+
+type Ai = { s: "idle" } | { s: "drafting"; topic: string } | { s: "failed"; topic: string; error: string } | { s: "unavailable" };
+
 function OnePager() {
   const router = useRouter();
   const sp = useSearchParams();
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [error, setError] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
   const [topic, setTopic] = useState(sp.get("topic") ?? "");
   const [picked, setPicked] = useState<string[] | null>(sp.get("ids")?.split(",").filter(Boolean) ?? null);
   const [intro, setIntro] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [clientEdits, setClientEdits] = useState<Record<string, string>>({});
-  const [ai, setAi] = useState<Record<string, AiDraft>>({});
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, AiDraft>>({});
+  const [ai, setAi] = useState<Ai>({ s: "idle" });
+  const abort = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoadFailed(false);
     fetch("/api/projects")
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
       .then((d) => setProjects(d.projects ?? []))
-      .catch((e) => setError(`Couldn't load projects (${e.message}). Reload to try again.`));
+      .catch(() => setLoadFailed(true));
   }, []);
+  useEffect(() => { load(); return () => abort.current?.abort(); }, [load]);
 
   const q = sp.get("topic") ?? "";
   const ranked = useMemo(() => (projects ? rankForTopic(projects, q) : []), [projects, q]);
-  const draft = ai[q];
+  const draft = drafts[q];
   const why = new Map((draft?.picks ?? []).map((x) => [x.id, x.why]));
   // Default picks: the top three. An explicit ?ids= (shared link) wins.
   const ids = picked ?? ranked.slice(0, PICKS).map((s) => s.project.id);
   const byId = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p])), [projects]);
   const chosen = ids.map((id) => byId.get(id)).filter((p): p is Project => !!p);
   const introText = intro[q] ?? `BU Spark! is Boston University’s experiential learning lab, where student teams build data and software projects with real clients. ${chosen.length === 1 ? "This is one project" : `These are ${chosen.length} projects`} we have done on ${q.trim() || "this topic"}.`;
+  // AI picks first (they may not contain the word), then word matches.
+  const candidates = [
+    ...(draft?.picks ?? []).map((x) => byId.get(x.id)).filter((p): p is Project => !!p),
+    ...ranked.map((s) => s.project).filter((p) => !why.has(p.id)),
+  ];
+  const notPublic = chosen.filter((p) => p.visibility !== "public").length;
 
   const go = (topicValue: string, idList: string[] | null) => {
     const u = new URLSearchParams();
@@ -57,203 +86,290 @@ function OnePager() {
     if (idList) u.set("ids", idList.join(","));
     router.replace(`/admin/one-pager${u.size ? `?${u}` : ""}`);
   };
-  // AI draft: Claude picks the projects and writes the wording; everything lands in
-  // the same editable boxes, so a person still reads it before printing.
-  const draftWithAi = async () => {
-    const t = topic.trim();
-    if (!t) return;
-    setAiBusy(true); setAiError("");
-    try {
-      const r = await fetch("/api/one-pager", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic: t }) });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error ?? `HTTP ${r.status}`);
-      const dr = d as AiDraft;
-      setAi((a) => ({ ...a, [t]: dr }));
-      setIntro((x) => ({ ...x, [t]: dr.intro }));
-      setEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.project])) }));
-      setClientEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.client])) }));
-      const next = dr.picks.map((p) => p.id);
-      setPicked(next);
-      go(t, next);
-    } catch (e) {
-      setAiError(`AI draft failed: ${(e as Error).message}`);
-    } finally {
-      setAiBusy(false);
-    }
-  };
-  // AI picks first (they may not contain the keyword), then keyword matches.
-  const candidates = [
-    ...(draft?.picks ?? []).map((x) => byId.get(x.id)).filter((p): p is Project => !!p),
-    ...ranked.map((s) => s.project).filter((p) => !why.has(p.id)),
-  ];
   const toggle = (id: string) => {
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : ids.length < PICKS ? [...ids, id] : ids;
     setPicked(next);
     go(q, next);
   };
 
+  // AI draft: Claude picks the projects and writes the wording; everything lands in
+  // the same editable boxes, so a person still reads it before printing.
+  const draftWithAi = async (t = topic.trim()) => {
+    if (!t) return;
+    abort.current?.abort();
+    const ctl = new AbortController();
+    abort.current = ctl;
+    setAi({ s: "drafting", topic: t });
+    try {
+      const r = await fetch("/api/one-pager", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ topic: t }), signal: ctl.signal,
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.status === 501) return setAi({ s: "unavailable" });
+      if (!r.ok) throw new Error(d.error ?? `The server answered ${r.status}.`);
+      const dr = d as AiDraft;
+      setDrafts((a) => ({ ...a, [t]: dr }));
+      setIntro((x) => ({ ...x, [t]: dr.intro }));
+      setEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.project])) }));
+      setClientEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.client])) }));
+      const next = dr.picks.map((p) => p.id);
+      setPicked(next);
+      go(t, next);
+      setAi({ s: "idle" });
+    } catch (e) {
+      if (ctl.signal.aborted) return setAi({ s: "idle" });
+      setAi({ s: "failed", topic: t, error: e instanceof Error ? e.message : "Drafting failed." });
+    }
+  };
+  const cancel = () => { abort.current?.abort(); setAi({ s: "idle" }); };
+  const aiOff = ai.s === "unavailable";
+
+  const month = new Date().toLocaleDateString("en-US", { month: "long", year: "numeric" });
+
   return (
     <>
       <style>{`
         @media print {
-          @page { size: letter; margin: 0.5in 0.6in; }
-          .rail, .no-print, .sc-topbar { display: none !important; }
-          .canvas, .op-wrap { padding: 0 !important; margin: 0 !important; }
+          @page { size: letter; margin: 0; }
+          .rail, .no-print { display: none !important; }
           .app { display: block !important; background: #fff !important; }
-          .op-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; padding: 0 !important; max-width: none !important; }
+          .canvas, .content { padding: 0 !important; margin: 0 !important; }
+          .op-sheet { box-shadow: none !important; margin: 0 !important; }
         }
-        /* Layout after the Hack4Impact one-pagers, in Spark! colours and Atlas fonts. */
-        .op-sheet { background: #fff; color: #2b3532; max-width: 8.5in; margin: 0 auto 40px; padding: 0.5in 0.6in; border: 1px solid var(--line); border-radius: 14px;
-          box-shadow: 0 6px 30px rgba(16,32,29,.06); font-family: var(--body); font-size: 9.6pt; line-height: 1.45; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        .op-sheet a { color: #0a8576; text-decoration: none; }
-        .op-top { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
-        .op-logo { width: .8in; height: .8in; border-radius: 12px; background: #063e37; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-        .op-logo img { width: .62in; height: .62in; border-radius: 8px; }
-        .op-sheet h1 { font-family: var(--display); font-weight: 700; font-size: 21pt; line-height: 1.1; margin: 0 0 3px; color: #10201d; }
-        .op-sheet h1 span { color: #0a8576; }
-        .op-sub { color: #677470; font-size: 10pt; margin: 0; }
-        .op-sec { font-family: var(--display); font-weight: 600; font-size: 12.5pt; color: #10201d; margin: 14px 0 6px; padding-bottom: 2px; border-bottom: 2px solid #8fe3d6; }
-        .op-sheet p { margin: 0 0 6px; }
-        .op-sheet table { border-collapse: collapse; width: 100%; font-size: 8.8pt; }
-        .op-sheet th { background: #063e37; color: #fff; text-align: left; padding: 4px 7px; font-family: var(--display); font-weight: 600; }
-        .op-sheet td { padding: 4px 7px; border-bottom: 1px solid #e3e7e3; vertical-align: top; }
-        .op-sheet tr:nth-child(even) td { background: #f4fbf9; }
-        .op-proj { border-left: 4px solid #0fb6a0; background: #f4fbf9; border-radius: 6px; padding: 10px 14px; margin: 0 0 11px; break-inside: avoid; display: flex; gap: 14px; }
-        .op-proj img { width: 1.5in; height: 1.05in; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
-        .op-proj h2 { font-family: var(--display); font-weight: 600; font-size: 12pt; margin: 0 0 1px; color: #0a8576; }
-        .op-tag { display: inline-block; font-size: 7.8pt; font-weight: 600; padding: 1px 7px; border-radius: 10px; margin-left: 6px; vertical-align: 1px; background: #d6f5ef; color: #0a6b5f; }
-        .op-meta { font-size: 8.8pt; color: #677470; margin: 0 0 5px; }
-        .op-sheet dt { font-family: var(--display); font-weight: 600; color: #063e37; font-size: 9pt; margin-top: 4px; }
-        .op-sheet dd { margin: 0; }
-        .op-more { margin-top: 6px; padding: 4px 8px; background: #fff; border: 1px solid #cfe7e2; border-radius: 5px; font-size: 8.8pt; }
-        .op-foot { margin-top: 10px; color: #677470; font-size: 8.8pt; border-top: 1px solid #e3e7e3; padding-top: 8px; }
+        .op-sheet { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .op-sheet a { color: var(--teal-deep); text-decoration: none; }
+        .op-cols { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.1fr); gap: 40px; align-items: start; }
+        @media (max-width: 1100px) { .op-cols { grid-template-columns: minmax(0,1fr); } }
       `}</style>
 
-      <div className="no-print">
-        <PageHeader eyebrow="Showcase" title="Topic one-pager">
-          <button className="btn btn-teal" disabled={!chosen.length} onClick={() => window.print()}>
-            Print / save as PDF
-          </button>
-        </PageHeader>
-      </div>
+      <div className="content">
+        <div className="no-print">
+          <div style={monoLabel}>Tools</div>
+          <h1 style={{ margin: "8px 0 0", font: "600 var(--fs-title)/1.05 var(--display)", letterSpacing: "-.02em" }}>Topic one-pager</h1>
+          <p style={{ margin: "6px 0 24px", color: "var(--ink-2)", fontSize: 16, maxWidth: 680 }}>
+            A printable Letter page of up to 3 projects on one topic, for a client or funder.
+          </p>
 
-      <div style={{ padding: "18px 28px", display: "grid", gap: 18 }}>
-        <form
-          className="no-print card"
-          style={{ padding: 18, display: "flex", gap: 10, alignItems: "center" }}
-          onSubmit={(e) => { e.preventDefault(); setPicked(null); go(topic, null); }}
-        >
-          <label htmlFor="op-topic" style={{ fontWeight: 600, whiteSpace: "nowrap" }}>Topic</label>
-          <div className="search" style={{ flex: 1 }}>
-            <input id="op-topic" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. E-waste, housing, public health" autoFocus />
-          </div>
-          <button className="btn btn-sm" type="submit" disabled={!topic.trim()}>Find projects</button>
-          <button className="btn btn-sm btn-teal" type="button" disabled={!topic.trim() || aiBusy || !projects} onClick={draftWithAi}>
-            {aiBusy ? "Drafting… (about 20s)" : "Draft with AI"}
-          </button>
-        </form>
-        {aiError && <div className="no-print card" style={{ padding: 14, color: "var(--amber-ink)" }}>{aiError}</div>}
+          <form
+            style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 28 }}
+            onSubmit={(e) => { e.preventDefault(); setPicked(null); go(topic, null); }}
+          >
+            <div style={{ ...field, width: 360, maxWidth: "100%" }}>
+              <label htmlFor="op-t" style={{ fontWeight: 500 }}>Topic</label>
+              <input id="op-t" className="fld" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="e.g. Transit, housing, public health" autoFocus />
+            </div>
+            <button className="btn btn-secondary" type="submit" disabled={!topic.trim()}>Find projects</button>
+            <button className="btn btn-primary" type="button" disabled={!topic.trim() || ai.s === "drafting" || !projects || aiOff} onClick={() => draftWithAi()}>
+              Draft with AI
+            </button>
+            <span style={{ color: "var(--ink-3)", fontSize: 13, alignSelf: "center", maxWidth: 380 }}>
+              &ldquo;Find projects&rdquo; matches the word. &ldquo;Draft with AI&rdquo; matches the meaning, picks up to 3, says why, and writes the wording.
+            </span>
+          </form>
 
-        {error && <div className="no-print card" style={{ padding: 18, color: "var(--amber-ink)" }}>{error}</div>}
-        {!error && !projects && q && <div className="no-print card" style={{ padding: 18 }}>Loading projects…</div>}
+          {ai.s === "unavailable" && (
+            <div style={{ ...card, marginBottom: 24, maxWidth: 640 }}>
+              <p style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 500 }}>&ldquo;Draft with AI&rdquo; isn&rsquo;t set up for this site.</p>
+              <p style={{ margin: 0, color: "var(--ink-2)" }}>You can still use &ldquo;Find projects&rdquo; and write the wording yourself. A super admin can turn AI drafting on.</p>
+            </div>
+          )}
+          {ai.s === "drafting" && (
+            <div role="status" style={{ ...card, marginBottom: 24, maxWidth: 640 }}>
+              <p style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 500 }}>Drafting &ldquo;{ai.topic}&rdquo;… about 20 seconds.</p>
+              <p style={{ margin: "0 0 12px", color: "var(--ink-2)" }}>
+                Reading {(projects?.length ?? 0).toLocaleString()} projects, picking up to 3, writing the wording. You can keep this tab open and wait.
+              </p>
+              <div className="sk" style={{ height: 6, background: "var(--teal)", borderRadius: 3 }} />
+              <button type="button" className="btn btn-secondary" style={{ marginTop: 14 }} onClick={cancel}>Cancel</button>
+            </div>
+          )}
+          {ai.s === "failed" && (
+            <div role="alert" style={{ ...card, borderColor: "var(--danger)", marginBottom: 24, maxWidth: 640 }}>
+              <p style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 500 }}>The draft didn&rsquo;t finish.</p>
+              <p style={{ margin: "0 0 12px", color: "var(--ink-2)" }}>Nothing was changed. Your topic is kept. {ai.error}</p>
+              <button type="button" className="btn btn-secondary" onClick={() => draftWithAi(ai.topic)}>Retry</button>
+            </div>
+          )}
 
-        {projects && q && (
-          <div className="no-print card" style={{ padding: 18 }}>
-            {candidates.length === 0 ? (
-              <p style={{ margin: 0 }}>No project mentions “{q}” in its title, topics, client or description. Try a broader word, or <b>Draft with AI</b>, which matches by meaning.</p>
-            ) : (
-              <>
-                <p style={{ margin: "0 0 10px" }}>
-                  {draft ? `AI picked ${draft.picks.length}; ` : ""}{ranked.length} project{ranked.length === 1 ? "" : "s"} mention “{q}”. Pick up to {PICKS} for the page ({ids.length} picked).
-                  {candidates.length > SHOWN && ` Showing the best ${SHOWN}.`}
-                </p>
-                {candidates.slice(0, SHOWN).map((p) => {
-                  const on = ids.includes(p.id);
-                  return (
-                    <label key={p.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: "7px 0", borderTop: "1px solid var(--line-2)", cursor: "pointer" }}>
-                      <input type="checkbox" checked={on} disabled={!on && ids.length >= PICKS} onChange={() => toggle(p.id)} />
-                      <span style={{ flex: 1, minWidth: 0 }}>
-                        <strong>{p.title}</strong>
-                        <span style={{ color: "var(--ink-3)", fontSize: 12.5 }}> · {termSpan(p) || "no term"}{p.blurb ? "" : " · no description"}</span>
-                        {why.has(p.id) && <span style={{ display: "block", fontSize: 12.5, color: "var(--teal-deep)" }}>AI: {why.get(p.id)}</span>}
-                      </span>
-                      {p.visibility !== "public" && <span className="badge b-amber" title="Not on the public gallery">not public</span>}
-                      <Link href={`/admin/projects/${encodeURIComponent(p.id)}`} target="_blank" style={{ fontSize: 12.5, color: "var(--teal-deep)" }}>open ↗</Link>
-                    </label>
-                  );
-                })}
-              </>
-            )}
-          </div>
-        )}
-
-        {chosen.length > 0 && (
-          <div className="no-print card" style={{ padding: 18, display: "grid", gap: 12 }}>
-            <strong>Edit the wording (changes the page below, not the projects)</strong>
-            <label style={{ display: "grid", gap: 4 }}>
-              <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>Intro</span>
-              <textarea rows={2} value={introText} onChange={(e) => setIntro({ ...intro, [q]: e.target.value })} />
-            </label>
-            {chosen.map((p) => (
-              <label key={p.id} style={{ display: "grid", gap: 4 }}>
-                <span style={{ fontSize: 12.5, color: "var(--ink-3)" }}>
-                  {p.title}
-                  {p.visibility !== "public" && " · not on the public gallery, so its link only opens for BU sign-ins"}
-                </span>
-                <textarea rows={2} value={clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "")} onChange={(e) => setClientEdits({ ...clientEdits, [p.id]: e.target.value })}
-                  placeholder="About the client (optional)" />
-                <textarea rows={3} value={edits[p.id] ?? excerpt(p.blurb)} onChange={(e) => setEdits({ ...edits, [p.id]: e.target.value })}
-                  placeholder="This project has no description yet. Write two sentences about it here." />
-              </label>
-            ))}
-          </div>
-        )}
-
-        {chosen.length > 0 && (
-          <article className="op-sheet">
-            <div className="op-top">
-              <div className="op-logo"><img src="/spark-logo.png" alt="BU Spark!" /></div>
+          {(q || loadFailed) && (
+            <div className="op-cols">
               <div>
-                <h1>{q} <span>at BU Spark!</span></h1>
-                <p className="op-sub">Selected projects from Atlas, the BU Spark! project portfolio · {host}</p>
+                <div style={sectionHead}>
+                  <h2 style={h2}>Candidates {projects && <span style={count}>{candidates.length}</span>}</h2>
+                  {projects && candidates.length > 0 && <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{ids.length} of {PICKS} picked</span>}
+                </div>
+                <div style={{ marginTop: projects && candidates.length ? 0 : 14 }}>
+                  <LoadState
+                    status={loadFailed ? "error" : !projects ? "loading" : candidates.length === 0 ? "empty" : "ready"}
+                    what="projects" onRetry={load}
+                    empty={{
+                      title: <>No projects match &ldquo;{q}&rdquo;.</>,
+                      body: <>Try a broader topic, or try &ldquo;Draft with AI&rdquo;, which matches meaning and not just the word.</>,
+                      action: aiOff ? undefined : (
+                        <button type="button" className="btn btn-secondary" disabled={ai.s === "drafting"} onClick={() => draftWithAi(q)}>Draft with AI</button>
+                      ),
+                    }}
+                  >
+                    <Candidates
+                      list={candidates.slice(0, SHOWN)} ids={ids} why={why} onToggle={toggle}
+                    />
+                    {candidates.length > SHOWN && (
+                      <p style={{ margin: "10px 0 0", fontSize: 13, color: "var(--ink-3)" }}>Showing the best {SHOWN} of {candidates.length}.</p>
+                    )}
+                    {notPublic > 0 && (
+                      <p style={{ margin: "12px 0 0", padding: "10px 14px", background: "var(--amber-fill)", color: "var(--amber-ink)", borderRadius: 6, display: "flex", gap: 8, alignItems: "flex-start" }}>
+                        <FieldPill kind="heads-up" />
+                        {notPublic === 1 ? "1 pick is" : `${notPublic} picks are`} not public. Their &ldquo;Learn more&rdquo; links will only work for signed-in BU people.
+                      </p>
+                    )}
+                  </LoadState>
+                </div>
+              </div>
+
+              <div>
+                <div style={sectionHead}>
+                  <h2 style={h2}>Wording</h2>
+                  <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                    {!chosen.length && <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Pick a project first.</span>}
+                    <button type="button" className="btn btn-primary" disabled={!chosen.length} onClick={() => window.print()}>Print / save as PDF</button>
+                  </span>
+                </div>
+                {chosen.length > 0 && (
+                  <>
+                    <div style={{ ...field, paddingTop: 14 }}>
+                      <label htmlFor="op-i" style={{ fontWeight: 500 }}>Intro</label>
+                      <textarea id="op-i" className="fld" rows={3} value={introText} onChange={(e) => setIntro({ ...intro, [q]: e.target.value })} />
+                    </div>
+                    {chosen.map((p, i) => (
+                      <details key={p.id} open={i === 0} style={{ marginTop: i === 0 ? 16 : 10, padding: "14px 16px", background: "#fff", border: "1px solid var(--line)", borderRadius: 8 }}>
+                        <summary style={{ cursor: "pointer", fontWeight: 600 }}>{i + 1} · {p.title}</summary>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+                          <div style={field}>
+                            <label htmlFor={`op-a${i}`} style={{ fontWeight: 500 }}>About the client</label>
+                            <textarea id={`op-a${i}`} className="fld" rows={2} placeholder="Optional"
+                              value={clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "")}
+                              onChange={(e) => setClientEdits({ ...clientEdits, [p.id]: e.target.value })} />
+                          </div>
+                          <div style={field}>
+                            <label htmlFor={`op-p${i}`} style={{ fontWeight: 500 }}>The project</label>
+                            <textarea id={`op-p${i}`} className="fld" rows={3}
+                              placeholder="This project has no Public summary yet. Write two sentences about it here."
+                              value={edits[p.id] ?? excerpt(p.blurb)}
+                              onChange={(e) => setEdits({ ...edits, [p.id]: e.target.value })} />
+                          </div>
+                          <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Changes the printed page only, not the project.</span>
+                        </div>
+                      </details>
+                    ))}
+                  </>
+                )}
               </div>
             </div>
-            <div className="op-sec">About this page</div>
-            <p>{introText}</p>
-            <div className="op-sec">Overview</div>
-            <table>
-              <thead><tr><th>Project</th><th>Client</th><th>When</th></tr></thead>
-              <tbody>
-                {chosen.map((p) => <tr key={p.id}><td>{p.title}</td><td>{p.partner}</td><td>{termSpan(p)}</td></tr>)}
-              </tbody>
-            </table>
-            <div className="op-sec">Case studies</div>
-            {chosen.map((p, i) => {
-              const img = p.images?.find(Boolean);
-              const path = `/projects/${encodeURIComponent(p.id)}`;
-              const about = clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "");
-              return (
-                <section key={p.id} className="op-proj">
-                  {img && <img src={img} alt="" />}
-                  <div style={{ minWidth: 0 }}>
-                    <h2>{i + 1}. {p.title}{p.clientType && <span className="op-tag">{p.clientType}</span>}</h2>
-                    <p className="op-meta">{[p.partner, termSpan(p)].filter(Boolean).join(" · ")}</p>
-                    <dl style={{ margin: 0 }}>
-                      {about && <><dt>The client</dt><dd>{about}</dd></>}
-                      <dt>The project</dt><dd>{edits[p.id] ?? excerpt(p.blurb)}</dd>
-                      {p.tech?.length > 0 && <><dt>Built with</dt><dd>{p.tech.slice(0, 6).join(", ")}</dd></>}
-                    </dl>
-                    <div className="op-more"><b>Learn more and see the full project:</b> <a href={`${SITE_URL}${path}`}>{host}{path}</a></div>
+          )}
+        </div>
+
+        {chosen.length > 0 && (
+          <div style={{ marginTop: 40, overflowX: "auto" }}>
+            <div className="no-print" style={{ ...monoLabel, marginBottom: 8 }}>The printed page</div>
+            <article
+              className="op-sheet"
+              style={{
+                width: "8.5in", minHeight: "11in", boxSizing: "border-box", padding: "56px 64px", background: "#fff",
+                boxShadow: "0 1px 3px rgba(16,32,29,.12)", display: "flex", flexDirection: "column",
+                fontSize: 12, lineHeight: 1.45, color: "var(--ink)",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 22 }}>
+                <span style={{ padding: "5px 7px", background: "var(--teal-ink)", borderRadius: 8, display: "inline-flex" }}>
+                  <img src="/spark-logo.png" alt="BU Spark!" style={{ height: 22, width: "auto", display: "block" }} />
+                </span>
+                <span style={monoLabel}>Boston University · BU Spark!</span>
+              </div>
+              <h1 style={{ margin: "0 0 8px", font: "600 34px/1.05 var(--display)", letterSpacing: "-.02em" }}>{q} at BU Spark!</h1>
+              <p style={{ margin: "0 0 18px", fontSize: 13, color: "var(--ink-2)", maxWidth: 560 }}>{introText}</p>
+
+              <div style={{ borderTop: "2px solid var(--ink)", borderBottom: "1px solid var(--line)", marginBottom: 18 }}>
+                {[null, ...chosen].map((p, i) => (
+                  <div key={p?.id ?? "head"} style={{
+                    display: "grid", gridTemplateColumns: "24px 1.4fr 1.2fr 1fr 1.2fr", gap: 10, padding: "6px 0",
+                    ...(p ? { borderTop: "1px solid var(--line-soft)" } : sheetMono),
+                  }}>
+                    {p ? (
+                      <>
+                        <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)" }}>{i}</span>
+                        <strong>{projectPart(p.title)}</strong>
+                        <span>{p.partner}</span>
+                        <span>{overviewTerms(termsOf(p))}</span>
+                        <span>{p.tech.slice(0, 4).join(", ")}</span>
+                      </>
+                    ) : (
+                      <><span /><span>Project</span><span>Client</span><span>Semesters</span><span>Built with</span></>
+                    )}
                   </div>
-                </section>
-              );
-            })}
-            <p className="op-foot">
-              See every {q} project on Atlas: <a href={`${SITE_URL}/?q=${encodeURIComponent(q)}`}>{host}/?q={encodeURIComponent(q)}</a>
-            </p>
-          </article>
+                ))}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 12, flex: 1 }}>
+                {chosen.map((p, i) => {
+                  const path = `/projects/${encodeURIComponent(p.id)}`;
+                  const about = clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "");
+                  return (
+                    <section key={p.id} style={{ display: "grid", gridTemplateColumns: "40px minmax(0,1fr)", gap: 8, padding: "14px 16px", border: "1px solid var(--line)", borderRadius: 6, breakInside: "avoid" }}>
+                      <span style={{ font: "600 28px var(--display)", color: "var(--teal-deep)" }}>{i + 1}</span>
+                      <div>
+                        <div style={{ font: "600 16px var(--display)" }}>{p.title}</div>
+                        <div style={{ ...sheetMono, margin: "2px 0 8px" }}>{termsOf(p).join(" · ")}</div>
+                        {about && <p style={{ margin: "0 0 4px" }}><strong>The client.</strong> {about}</p>}
+                        <p style={{ margin: "0 0 4px" }}><strong>The project.</strong> {edits[p.id] ?? excerpt(p.blurb)}</p>
+                        <p style={{ margin: 0 }}>
+                          {p.tech.length > 0 && <><strong>Built with</strong> {p.tech.slice(0, 6).join(", ")} · </>}
+                          <a href={`${SITE_URL}${path}`}>Learn more: {host}{path}</a>
+                        </p>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+              <div style={{ paddingTop: 12, marginTop: 12, borderTop: "1px solid var(--line)", display: "flex", justifyContent: "space-between", gap: 12 }}>
+                <a href={`${SITE_URL}/?q=${encodeURIComponent(q)}`}>Every {q} project: {host}/?q={encodeURIComponent(q)}</a>
+                <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", textTransform: "uppercase" }}>{month}</span>
+              </div>
+            </article>
+          </div>
         )}
       </div>
+    </>
+  );
+}
+
+function Candidates({ list, ids, why, onToggle }: {
+  list: Project[]; ids: string[]; why: Map<string, string>; onToggle: (id: string) => void;
+}) {
+  const firstBlocked = list.find((p) => !ids.includes(p.id) && ids.length >= PICKS)?.id;
+  return (
+    <>
+      {list.map((p) => {
+        const on = ids.includes(p.id);
+        const off = !on && ids.length >= PICKS;
+        return (
+          <label key={p.id} style={{ display: "grid", gridTemplateColumns: "20px minmax(0,1fr)", gap: 10, padding: "12px 4px", borderBottom: "1px solid var(--line)", cursor: off ? "default" : "pointer", color: off ? "var(--ink-3)" : undefined }}>
+            <input type="checkbox" style={box} checked={on} disabled={off} onChange={() => onToggle(p.id)} />
+            <span>
+              <span style={{ fontWeight: 600, color: off ? "var(--ink-2)" : undefined }}>{p.title}</span>{" "}
+              <VisibilityLabel value={(VISIBILITIES as readonly string[]).includes(p.visibility ?? "") ? (p.visibility as Visibility) : "hidden"} />{" "}
+              {p.visibility !== "public" && <Tag>not public</Tag>}{" "}
+              {!p.blurb && <Tag>no description</Tag>}{" "}
+              <Link href={`/admin/projects/${encodeURIComponent(p.id)}`} target="_blank" className="link" style={{ fontSize: 13 }}>Open ↗</Link>
+              {why.has(p.id) && <span style={{ display: "block", fontSize: 13, color: "var(--ink-2)" }}>Why: {why.get(p.id)}</span>}
+              {p.id === firstBlocked && (
+                <span style={{ display: "block", fontSize: 13 }}>
+                  Untick one above to pick this.{!p.blurb && " It has no Public summary to draw on."}
+                </span>
+              )}
+            </span>
+          </label>
+        );
+      })}
     </>
   );
 }

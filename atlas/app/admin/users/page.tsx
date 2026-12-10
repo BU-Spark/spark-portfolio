@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 
-// Admins now lives in Settings → Admins tab.
+// Admins live in Settings → Team.
 export default function UsersPage() {
-  redirect("/admin/settings?tab=admins");
+  redirect("/admin/settings?tab=team");
 }

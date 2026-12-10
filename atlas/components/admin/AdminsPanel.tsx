@@ -1,343 +1,256 @@
 "use client";
-// Admin → Settings → Admins tab (the @bu.edu allowlist; formerly /admin/users).
-// Spark Control redesign: an admin-count badge, an add-by-email card, and a list of
-// admin rows with a gradient initials avatar, email + name + added-date, and a
-// destructive Remove (confirm). The signed-in user's row is tagged "you" with
-// Remove disabled (self-lockout guard). VISUAL refresh only — every behavior,
-// field, and API call is preserved.
+// Settings → Team (design: team.html). One table of admins with a "Program lead"
+// tick, plus any program lead who can't sign in. Leads stay stored where they
+// were (settings.programLeads, written by PUT /api/settings, super-only); admins
+// in `users` (POST /api/users any admin into their own team, DELETE super-only).
+// Everything here is presentation: the routes enforce the same rules.
 import { useCallback, useEffect, useState } from "react";
 import { orgLabel, useActor } from "@/components/admin/ActorContext";
-import { useToast } from "@/components/admin/useToast";
+import { ConfirmDialog, LoadState, LockIcon, ResultCard, Tag, monoLabel } from "@/components/ui";
+import { plural, teamRows, withLead, type AdminUserLite, type Lead, type TeamRow } from "@/app/admin/settings/model";
 
-interface AdminUser {
-  id: number;
-  email: string;
-  org: string;
-  isSuper: boolean;
-  name: string | null;
-  createdAt: string;
-}
+interface TeamData { admins: AdminUserLite[]; leads: Lead[]; assigned: Record<string, number> }
+type Result = { title: string; body?: string; link?: string; tone?: "success" | "neutral" | "error" };
 
-function initialsOf(s: string) {
-  return (
-    s
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase())
-      .join("") || "?"
-  );
-}
+const GRID = "minmax(0,1.6fr) minmax(0,1.1fr) 90px 110px minmax(0,1.3fr)";
+const rowStyle = {
+  display: "grid", gridTemplateColumns: GRID, gap: 12, alignItems: "center",
+  padding: "10px 16px", borderBottom: "1px solid var(--line-soft)",
+} as const;
+const srOnly = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
+const check = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: 0 } as const;
 
 export default function AdminsPanel() {
-  const { toastEl, notify } = useToast();
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [email, setEmail] = useState("");
-  // No default: the team is a real decision, and POST /api/users rejects a missing
-  // or unknown value. Note there is deliberately no is_super control — super
-  // admins are promoted with SQL, so this form can only ever create a scoped
-  // admin, which is what makes a mistake here harmless.
-  const [org, setOrg] = useState("");
-  // Any admin can add; only a super picks the team or removes anyone (canAddAdmin
-  // / canManageUsers in lib/authz.ts). A scoped admin's team is locked to their
-  // own. Presentation only — POST/DELETE /api/users enforce the same rules.
   const actor = useActor();
   const isSuper = !!actor?.isSuper;
-  const teamOrg = isSuper ? org : actor?.org ?? "";
+  const [data, setData] = useState<TeamData | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
-  // Current admin's email for the "you"/self-lockout guard. Sourced from the
-  // next-auth session endpoint (client-only) rather than useSession(), since the
-  // app has no SessionProvider — useSession() would break prerender.
-  const [me, setMe] = useState<string | null>(null);
-  useEffect(() => {
-    fetch("/api/auth/session")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((s) => setMe(s?.user?.email ?? null))
-      .catch(() => {});
-  }, []);
+  // Inline "name PMs will see" form, for making someone a lead or renaming one.
+  const [leadForm, setLeadForm] = useState<{ email: string; name: string; adding: boolean } | null>(null);
+  const [unlead, setUnlead] = useState<TeamRow | null>(null);
+  const [del, setDel] = useState<TeamRow | null>(null);
+  const [dialogError, setDialogError] = useState("");
+  const [email, setEmail] = useState("");
+  const [org, setOrg] = useState("");
+  const teamOrg = isSuper ? org : actor?.org ?? "";
 
-  const refresh = useCallback(async () => {
-    const res = await fetch("/api/users");
-    if (res.ok) setUsers((await res.json()).users);
-    setLoading(false);
+  const load = useCallback(async () => {
+    setFailed(false);
+    try {
+      const r = await fetch("/api/settings/team");
+      if (!r.ok) throw new Error();
+      setData(await r.json());
+    } catch {
+      setFailed(true);
+    }
   }, []);
+  useEffect(() => { load(); }, [load]);
 
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+  const rows = data ? teamRows(data.admins, data.leads, data.assigned, actor?.email) : [];
+
+  const saveLeads = async (next: Lead[], done: Result): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const r = await fetch("/api/settings", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ programLeads: next }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Not saved. Try again.");
+      setResult(done);
+      await load();
+      return true;
+    } catch (e) {
+      setResult({ title: e instanceof Error ? e.message : "Not saved. Try again.", tone: "error" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!data || !leadForm?.name.trim()) return;
+    const name = leadForm.name.trim();
+    const ok = await saveLeads(withLead(data.leads, leadForm.email, name), {
+      title: leadForm.adding ? `${name} is now a program lead.` : `Saved. PMs now see "${name}".`,
+      body: "Nobody was emailed.",
+      tone: "neutral",
+    });
+    if (ok) setLeadForm(null);
+  };
+
+  const stopLead = async (row: TeamRow) => {
+    if (!data) return;
+    const ok = await saveLeads(withLead(data.leads, row.email, null), {
+      title: `${row.name} is no longer a program lead.`,
+      body: row.assigned ? `${plural(row.assigned, "wrap-up")} still name them as program lead. Nobody was emailed.` : "Nobody was emailed.",
+      tone: "neutral",
+    });
+    if (ok) setUnlead(null);
+    else setDialogError("Not saved. Try again.");
+  };
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
+    const em = email.trim().toLowerCase();
     setBusy(true);
-    const res = await fetch("/api/users", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, org: teamOrg }),
-    });
-    setBusy(false);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      notify("err", data.error || "Could not add admin.");
-      return;
+    try {
+      const r = await fetch("/api/users", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: em, org: teamOrg }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Not added. Try again.");
+      setResult(d.inserted
+        ? { title: `${em} was added to ${orgLabel(teamOrg)}.`, body: "Nobody was emailed.", link: `${window.location.origin}/admin` }
+        : { title: `${em} is already an admin.`, body: "Nothing was changed.", tone: "neutral" });
+      setEmail("");
+      await load();
+    } catch (err) {
+      setResult({ title: err instanceof Error ? err.message : "Not added. Try again.", tone: "error" });
+    } finally {
+      setBusy(false);
     }
-    notify(
-      "ok",
-      data.inserted
-        ? `Added ${email}. They can now sign in with Google.`
-        : `${email} is already an admin.`
-    );
-    setEmail("");
-    refresh();
   };
 
-  const remove = async (u: AdminUser) => {
-    if (!confirm(`Remove ${u.email}? They will lose admin access.`)) return;
-    const res = await fetch(`/api/users/${u.id}`, { method: "DELETE" });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) notify("err", data.error || "Could not remove.");
-    refresh();
+  const remove = async () => {
+    if (!del?.adminId) return;
+    setBusy(true);
+    setDialogError("");
+    try {
+      const r = await fetch(`/api/users/${del.adminId}`, { method: "DELETE" });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Not deleted. Try again.");
+      setResult({
+        title: `${del.name} can no longer sign in to Atlas.`,
+        body: `${del.isLead ? "They are still on the program lead list; untick it to take them off. " : ""}Nobody was emailed.`,
+        tone: "neutral",
+      });
+      setDel(null);
+      await load();
+    } catch (e) {
+      setDialogError(e instanceof Error ? e.message : "Not deleted. Try again.");
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const otherTeam = (r: TeamRow) => !isSuper && r.org !== null && !r.isSuper && r.org !== actor?.org;
 
   return (
     <>
-      {toastEl}
-      <div style={{ maxWidth: 720 }}>
-        <div style={{ marginBottom: 12 }}>
-          <span className="badge b-draft" style={{ fontSize: 11 }}>
-            {loading ? "…" : `${users.length} admin${users.length === 1 ? "" : "s"}`}
-          </span>
+      <p style={{ margin: "0 0 16px", color: "var(--ink-2)", maxWidth: 680 }}>
+        Everyone here is an admin. Tick &ldquo;Program lead&rdquo; for people who sign off wrap-ups and decide who sees a project.
+        {!isSuper && " Only super admins can change program leads or delete admins."}
+      </p>
+      {result && (
+        <div style={{ marginBottom: 16 }}>
+          <ResultCard title={result.title} link={result.link} tone={result.tone}>{result.body}</ResultCard>
         </div>
-        <p className="subcopy" style={{ marginBottom: 24 }}>
-          People here can sign in with their BU Google account to add and edit
-          gallery projects. Add someone&apos;s <b>@bu.edu</b> email and they can
-          sign in immediately — no password to set or send. They will only be able
-          to create and edit <b>their own team&apos;s</b> projects; cross-team work
-          needs a super admin, which is granted directly in the database.
-          {!isSuper && (
-            <>
-              {" "}You can add admins to your own team; removing admins is for
-              super admins.
-            </>
-          )}
-        </p>
+      )}
 
-        {/* Add admin */}
-        <div className="card card-pad" style={{ padding: "18px 20px", marginBottom: 20 }}>
-          <form
-            onSubmit={add}
-            style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}
-          >
-            <div style={{ flex: 1, minWidth: 220 }}>
-              <label className="lab" htmlFor="newemail">
-                BU email
-              </label>
-              <input
-                className="fld"
-                id="newemail"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@bu.edu"
-                required
-              />
+      <LoadState status={failed ? "error" : !data ? "loading" : "ready"} what="the team" onRetry={load}>
+        <div role="table" aria-label="Admins" style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflowX: "auto" }}>
+          <div role="row" style={{ ...rowStyle, ...monoLabel, borderBottom: "1px solid var(--line)" }}>
+            <span role="columnheader">Name</span><span role="columnheader">Email</span><span role="columnheader">Team</span>
+            <span role="columnheader">Program lead</span><span role="columnheader"><span style={srOnly}>Actions</span></span>
+          </div>
+          {rows.map((r) => (
+            <div role="row" key={r.key} style={{ ...rowStyle, background: r.cannotSignIn ? "var(--amber-fill)" : undefined }}>
+              <span role="cell" style={{ minWidth: 0 }}>
+                <span style={{ fontWeight: 600 }}>{r.name}</span>
+                {r.isMe && <span style={{ color: "var(--ink-3)" }}> (you)</span>}
+                {r.isSuper && <span style={{ marginLeft: 6 }}><Tag>Super</Tag></span>}
+                {r.cannotSignIn && (
+                  <span style={{ display: "block", fontSize: 13, color: "var(--amber-ink)" }}>
+                    ⚠ Program lead who can&rsquo;t sign in:{" "}
+                    {r.cannotSignIn === "not_bu" ? "no BU Google account matches this email." : "they aren't an admin yet, so they can't sign off."}{" "}
+                    {r.assigned ? `${plural(r.assigned, "wrap-up")} ${r.assigned === 1 ? "is" : "are"} assigned to them.` : "No wrap-ups are assigned to them."}
+                  </span>
+                )}
+              </span>
+              <span role="cell" style={{ color: "var(--ink-2)", overflowWrap: "anywhere" }}>{r.email}</span>
+              <span role="cell">{r.isSuper ? "All teams" : r.org ? orgLabel(r.org) : "—"}</span>
+              <span role="cell">
+                <input
+                  type="checkbox" style={check} checked={r.isLead || leadForm?.email === r.email}
+                  disabled={!isSuper || busy}
+                  aria-label={`${r.name} is a program lead`}
+                  onChange={(e) => {
+                    setResult(null);
+                    if (e.target.checked) setLeadForm({ email: r.email, name: r.name, adding: true });
+                    else if (!r.isLead) setLeadForm(null);
+                    else if (r.assigned) { setDialogError(""); setUnlead(r); }
+                    else stopLead(r);
+                  }}
+                />
+              </span>
+              <span role="cell" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
+                {leadForm?.email === r.email ? (
+                  <form onSubmit={submitLead} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <label htmlFor={`ln-${r.key}`} style={srOnly}>Name PMs will see</label>
+                    <input id={`ln-${r.key}`} className="fld" autoFocus value={leadForm.name} placeholder="Name PMs will see"
+                      onChange={(e) => setLeadForm({ ...leadForm, name: e.target.value })} style={{ width: 150 }} />
+                    <button type="submit" className="btn btn-primary" disabled={busy || !leadForm.name.trim()}>Save</button>
+                    <button type="button" className="btn btn-secondary" onClick={() => setLeadForm(null)}>Cancel</button>
+                  </form>
+                ) : (
+                  <>
+                    {otherTeam(r) && <><LockIcon /> Another team</>}
+                    {isSuper && r.isLead && (
+                      <button type="button" className="tlink" onClick={() => setLeadForm({ email: r.email, name: r.name, adding: false })}>Edit name</button>
+                    )}
+                    {isSuper && r.cannotSignIn === "not_admin" && (
+                      <button type="button" className="tlink" onClick={() => { setEmail(r.email); document.getElementById("st-em")?.focus(); }}>Add as admin</button>
+                    )}
+                    {isSuper && r.adminId !== null && !r.isMe && (
+                      <button type="button" className="btn btn-secondary" style={{ color: "var(--danger)" }} onClick={() => { setDialogError(""); setDel(r); }}>
+                        Delete (permanent)…
+                      </button>
+                    )}
+                  </>
+                )}
+              </span>
             </div>
-            <div style={{ minWidth: 180 }}>
-              <label className="lab" htmlFor="neworg">
-                Team
-              </label>
-              <select
-                className="fld"
-                id="neworg"
-                value={teamOrg}
-                onChange={(e) => setOrg(e.target.value)}
-                disabled={!isSuper}
-                title={isSuper ? undefined : "You can add admins to your own team only"}
-                required
-              >
+          ))}
+          <form onSubmit={add} style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", padding: "14px 16px", background: "var(--page)", borderRadius: "0 0 8px 8px" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1, minWidth: 220, maxWidth: 320 }}>
+              <label htmlFor="st-em" style={{ fontWeight: 500 }}>Add an admin by BU email</label>
+              <input id="st-em" type="email" className="fld" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@bu.edu" />
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <label htmlFor="st-tm" style={{ fontWeight: 500 }}>Team</label>
+              <select id="st-tm" className="fld" value={teamOrg} disabled={!isSuper} onChange={(e) => setOrg(e.target.value)} required>
                 <option value="">Choose a team…</option>
                 <option value="spark">Spark!</option>
                 <option value="cds">CDS</option>
               </select>
             </div>
-            <button
-              type="submit"
-              disabled={busy || !teamOrg}
-              className="btn btn-teal"
-              style={{ fontSize: 14, padding: "11px 20px" }}
-            >
-              {busy ? "Adding…" : "Add admin"}
-            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy || !teamOrg || !email.trim()}>Add admin</button>
+            <span style={{ color: "var(--ink-3)", fontSize: 13, alignSelf: "center" }}>
+              {isSuper ? "Choose their team. Super admin is granted in the database only." : "You can add people to your own team. Super admins choose the team."}
+            </span>
           </form>
         </div>
+      </LoadState>
 
-        {/* Admin list */}
-        <div className="card" style={{ overflow: "hidden" }}>
-          {loading ? (
-            [0, 1, 2].map((i) => (
-              <div
-                key={i}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 14,
-                  padding: "14px 20px",
-                  borderTop: i === 0 ? "none" : "1px solid var(--line-2)",
-                }}
-              >
-                <div className="sk" style={{ width: 38, height: 38, borderRadius: 11, flexShrink: 0 }} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="sk" style={{ height: 15, width: "55%", marginBottom: 8 }} />
-                  <div className="sk" style={{ height: 12, width: "30%" }} />
-                </div>
-                <div className="sk" style={{ height: 32, width: 80, borderRadius: 8 }} />
-              </div>
-            ))
-          ) : users.length === 0 ? (
-            <div className="empty">No admins yet.</div>
-          ) : (
-            users.map((u, i) => {
-              const isMe = !!me && u.email.toLowerCase() === me.toLowerCase();
-              const noRemove = isMe
-                ? "You can't remove your own access"
-                : !isSuper
-                  ? "Only a super admin can remove admins"
-                  : null;
-              return (
-                <div
-                  key={u.id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 14,
-                    padding: "14px 20px",
-                    borderTop: i === 0 ? "none" : "1px solid var(--line-2)",
-                  }}
-                >
-                  {/* Gradient avatar */}
-                  <div
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 11,
-                      flexShrink: 0,
-                      background: "linear-gradient(140deg,#2b3a36,#16201d)",
-                      display: "grid",
-                      placeItems: "center",
-                      fontFamily: "var(--mono)",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      color: "var(--teal-bright)",
-                    }}
-                  >
-                    {initialsOf(u.name || u.email)}
-                  </div>
-
-                  {/* Who */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontSize: "14.5px",
-                        fontWeight: 500,
-                        color: "var(--ink)",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 8,
-                        flexWrap: "wrap",
-                      }}
-                    >
-                      {u.email}
-                      {/* Team + super flag: without these the list can't answer the
-                          two questions it exists to answer — who can edit what, and
-                          who holds cross-team authority. */}
-                      <span
-                        style={{
-                          fontFamily: "var(--mono)",
-                          fontSize: 10,
-                          color: "var(--ink-3)",
-                          background: "var(--panel)",
-                          border: "1px solid var(--line)",
-                          borderRadius: 5,
-                          padding: "1px 6px",
-                        }}
-                      >
-                        {orgLabel(u.org)}
-                      </span>
-                      {u.isSuper && (
-                        <span
-                          title="Cross-team authority. Granted in SQL only."
-                          style={{
-                            fontFamily: "var(--mono)",
-                            fontSize: 10,
-                            color: "var(--rose)",
-                            background: "var(--panel)",
-                            border: "1px solid var(--rose-line)",
-                            borderRadius: 5,
-                            padding: "1px 6px",
-                          }}
-                        >
-                          super
-                        </span>
-                      )}
-                      {isMe && (
-                        <span
-                          style={{
-                            fontFamily: "var(--mono)",
-                            fontSize: 10,
-                            color: "var(--teal-deep)",
-                            background: "color-mix(in oklab,var(--teal) 12%,#fff)",
-                            border: "1px solid color-mix(in oklab,var(--teal) 28%,#fff)",
-                            borderRadius: 5,
-                            padding: "1px 6px",
-                          }}
-                        >
-                          you
-                        </span>
-                      )}
-                    </div>
-                    {u.name && (
-                      <div style={{ fontSize: "12.5px", color: "var(--ink-3)", marginTop: 2 }}>
-                        {u.name}
-                      </div>
-                    )}
-                    <div
-                      style={{
-                        fontFamily: "var(--mono)",
-                        fontSize: "10.5px",
-                        color: "var(--ink-4)",
-                        marginTop: 3,
-                      }}
-                    >
-                      added {new Date(u.createdAt).toLocaleDateString()}
-                    </div>
-                  </div>
-
-                  {/* Remove */}
-                  <button
-                    onClick={() => remove(u)}
-                    disabled={!!noRemove}
-                    title={noRemove ?? undefined}
-                    style={{
-                      fontFamily: "var(--mono)",
-                      fontSize: "12.5px",
-                      color: noRemove ? "var(--ink-4)" : "var(--rose)",
-                      border: `1px solid ${noRemove ? "var(--line)" : "var(--rose-line)"}`,
-                      background: noRemove ? "var(--bg2)" : "var(--panel)",
-                      borderRadius: 8,
-                      padding: "7px 13px",
-                      cursor: noRemove ? "not-allowed" : "pointer",
-                      flexShrink: 0,
-                      transition: "all .15s",
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
+      <ConfirmDialog
+        open={!!unlead}
+        title={unlead ? `Stop ${unlead.name} being a program lead? ${plural(unlead.assigned, "wrap-up")} ${unlead.assigned === 1 ? "is" : "are"} assigned to them.` : ""}
+        body="Those wrap-ups still name them, so they can still sign them off. PMs can no longer pick them for a new wrap-up. Nobody is emailed."
+        confirmLabel="Stop being program lead"
+        busy={busy} error={dialogError || undefined}
+        onConfirm={() => unlead && stopLead(unlead)} onCancel={() => setUnlead(null)}
+      />
+      <ConfirmDialog
+        open={!!del}
+        title={del ? `Delete ${del.name}'s admin access (permanent)?` : ""}
+        body={del ? `${del.email} can no longer sign in to Atlas. Their projects and history stay. Nobody is emailed.` : null}
+        confirmLabel="Delete (permanent)"
+        danger busy={busy} error={dialogError || undefined}
+        onConfirm={remove} onCancel={() => setDel(null)}
+      />
     </>
   );
 }
