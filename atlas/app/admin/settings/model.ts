@@ -72,21 +72,40 @@ export interface VocabItem { orig: string | null; value: string }
 
 export const toItems = (values: string[]): VocabItem[] => values.map((v) => ({ orig: v, value: v }));
 
+/** A deleted saved value that projects use, and what happens to them on save:
+ *  `to` is the saved name of the value replacing it, or null to remove it. */
+export interface VocabRemoval { from: string; to: string | null }
+/** One change to the projects: rename/replace `from` with `to`, or remove it (null). */
+export interface VocabChange { from: string; to: string | null }
+
 /**
- * What saving these rows means: the clean list, and which saved values were
- * renamed (to retag projects). A rename into a name another rename is moving
- * away from would retag in the wrong order, so it is refused, as are blanks
- * and duplicates.
+ * What saving these rows means: the clean list, and what changes on the projects
+ * (renamed values, and deleted values replaced or removed). A rename into a name
+ * another rename is moving away from would retag in the wrong order, so it is
+ * refused, as are blanks and duplicates. `fixed` are values always on the list
+ * that aren't rows (the "Other" topic).
  */
 export function vocabEdits(
   items: VocabItem[],
-  noun: string
-): { values: string[]; renames: { from: string; to: string }[]; error: string | null } {
+  noun: string,
+  removals: VocabRemoval[] = [],
+  fixed: string[] = []
+): { values: string[]; changes: VocabChange[]; error: string | null } {
   const kept = items
     .map((i) => ({ orig: i.orig, value: i.value.trim() }))
     .filter((i) => i.orig !== null || i.value);
   const values = kept.map((i) => i.value);
   const renames = kept.filter((i) => i.orig !== null && i.value && i.value !== i.orig).map((i) => ({ from: i.orig!, to: i.value }));
+  // A replacement follows its target's rename, so the changes don't depend on order.
+  // A deleted value that is back on the list (re-added, or renamed into) stays on projects.
+  let lost: VocabRemoval | undefined;
+  const removed = removals
+    .filter((r) => !values.includes(r.from))
+    .map((r) => {
+      const to = r.to === null || fixed.includes(r.to) ? r.to : kept.find((i) => i.orig === r.to)?.value || null;
+      if (r.to !== null && !to) lost = r;
+      return { from: r.from, to };
+    });
   let error: string | null = null;
   const blank = kept.find((i) => !i.value);
   const seen = new Set<string>();
@@ -95,7 +114,8 @@ export function vocabEdits(
   if (blank) error = `A ${noun} name can't be blank. Type a name, or delete "${blank.orig}".`;
   else if (dup) error = `"${dup}" is in the ${noun} list twice.`;
   else if (chain) error = `Save the rename of "${chain.from}" on its own first, then rename the others.`;
-  return { values, renames, error };
+  else if (lost) error = `"${lost.from}" is set to be replaced with "${lost.to}", which you also deleted. Undo one of them.`;
+  return { values, changes: [...renames, ...removed], error };
 }
 
 // ── Programs (course code → program name) ────────────────────────────────────
