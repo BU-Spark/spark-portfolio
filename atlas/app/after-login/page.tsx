@@ -14,6 +14,8 @@
 import { redirect } from "next/navigation";
 import { actor } from "@/lib/actor";
 import { isAdminActor } from "@/lib/authz";
+import { sessionEmail } from "@/lib/closeout-server";
+import { listMyCloseouts } from "@/lib/db";
 
 // A session lookup per visit, and the destination depends on it — nothing here is
 // cacheable.
@@ -24,6 +26,12 @@ export default async function AfterLogin() {
   // Mirrors the gate in app/admin/layout.tsx exactly. A row alone is not authority:
   // actor() maps a NULL org to "", which authorises nothing, so an admin with no
   // valid team would otherwise be routed into an admin UI that 403s on every write.
-  const isAdmin = isAdminActor(a);
-  redirect(isAdmin ? "/admin" : "/");
+  if (isAdminActor(a)) redirect("/admin");
+  // A PM with a wrap-up still open (theirs to fill in, or sent back) lands on
+  // /wrap-up. A failed lookup just means the gallery, as before.
+  const email = await sessionEmail();
+  const open = email
+    ? await listMyCloseouts(email).then((rows) => rows.some((r) => r.status === "open"), () => false)
+    : false;
+  redirect(open ? "/wrap-up" : "/");
 }

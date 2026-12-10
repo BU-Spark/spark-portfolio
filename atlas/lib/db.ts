@@ -2504,7 +2504,7 @@ export async function saveGallerySettings(s: GallerySettings): Promise<void> {
 const UPLOAD_REQ_CAP = 4; // max screenshots per request
 
 let uploadReqEnsured = false;
-async function ensureUploadRequestsTable(): Promise<void> {
+export async function ensureUploadRequestsTable(): Promise<void> {
   if (uploadReqEnsured) return;
   await query(
     `CREATE TABLE IF NOT EXISTS upload_requests (

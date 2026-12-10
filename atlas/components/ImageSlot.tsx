@@ -14,7 +14,7 @@ const MAX_DIM = 2000;
 const QUALITY = 0.9;
 const ACCEPT = ["image/png", "image/jpeg", "image/webp", "image/avif"];
 
-async function toDataUrl(file: File): Promise<string> {
+export async function toDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
     // Previously the cap was twice the slot's RENDERED width, so the stored
