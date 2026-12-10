@@ -157,3 +157,12 @@ export function commonDue(rows: BoardRow[]): string | null {
   for (const [d, k] of n) if (!best || k > (n.get(best) ?? 0)) best = d;
   return best;
 }
+
+/** The rail's semester card: counts per state, and calendar days (local) until the
+ *  common due date; null when no open link has one, 0 on the day, negative if past. */
+export function semesterSummary(rows: BoardRow[], now: number = Date.now()) {
+  const due = commonDue(rows);
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const days = due == null ? null : Math.round((new Date(`${due}T00:00:00`).getTime() - today) / 86_400_000);
+  return { total: rows.length, counts: stateCounts(rows, now), days };
+}

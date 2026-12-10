@@ -1,6 +1,6 @@
 "use client";
 // The admin rail (design: Rail.dc.html). 220px teal-ink column: logo tile +
-// "Atlas", five entries (Home with its badge, Projects, Wrap-ups, People,
+// "Atlas", the semester card (wrap-up progress), five entries (Home with its badge, Projects, Wrap-ups, People,
 // Settings), Tools (Topic one-pager) pinned above the footer, and the footer with
 // name, team and role, and Sign out. The rail is the only navigation. At tablet
 // widths it collapses to a 76px rail with short mono labels (spark-control.css).
@@ -14,6 +14,51 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { useActor, orgLabel, roleLabel } from "@/components/admin/ActorContext";
 import { ENTRIES, TOOLS, activeEntry, type Entry } from "@/components/admin/railNav";
+import { currentTerm } from "@/lib/semester";
+import { semesterSummary, type BoardRow } from "@/lib/wrapups";
+
+const STATES = [
+  ["signed_off", "Signed off"],
+  ["with_lead", "With lead"],
+  ["with_pm", "With PM"],
+  ["not_started", "Not started"],
+] as const;
+
+const dueLabel = (d: number) => (d < 0 ? "past due" : d === 0 ? "due today" : d === 1 ? "due tomorrow" : `due in ${d} days`);
+
+// The semester card (rail options B): this semester's wrap-ups in one bar, linking
+// to the board. Same rows the board shows (GET /api/closeout, org-scoped). Hidden
+// when the semester has no projects or the fetch fails.
+function SemesterCard({ refresh }: { refresh: unknown }) {
+  const term = currentTerm();
+  const [rows, setRows] = useState<BoardRow[] | null>(null);
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch(`/api/closeout?term=${encodeURIComponent(term)}`, { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setRows(Array.isArray(d?.rows) ? d.rows : null))
+      .catch(() => {});
+    return () => ac.abort();
+  }, [term, refresh]);
+  if (!rows?.length) return null;
+  const { total, counts, days } = semesterSummary(rows);
+  const summary = STATES.map(([k, l]) => `${l} ${counts[k]}`).join(", ");
+  return (
+    <Link href="/admin/closeout" className="rail-sem" aria-label={`${term} wrap-ups: ${counts.signed_off} of ${total} signed off. ${summary}. Open the Wrap-ups board`}>
+      <span className="top">
+        <span className="term">{term}</span>
+        {days != null && <span className="due">{dueLabel(days)}</span>}
+      </span>
+      <span className="big"><b>{counts.signed_off}</b> of {total} signed off</span>
+      <span className="bar" aria-hidden="true">
+        {STATES.map(([k]) => counts[k] > 0 && <span key={k} className={`k-${k}`} style={{ flexGrow: counts[k] }} />)}
+      </span>
+      <span className="legend" aria-hidden="true">
+        {STATES.map(([k, l]) => <span key={k}><i className={`k-${k}`} />{l}<em>{counts[k]}</em></span>)}
+      </span>
+    </Link>
+  );
+}
 
 export default function AdminRail() {
   const pathname = usePathname() || "";
@@ -54,6 +99,7 @@ export default function AdminRail() {
         </span>
         <span className="rail-word">Atlas</span>
       </Link>
+      <SemesterCard refresh={`${pathname}|${tick}`} />
       {ENTRIES.map((e) =>
         link(
           e,
