@@ -77,7 +77,7 @@ export async function POST(req: Request) {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
 
-  let body: { id?: unknown; verdict?: unknown; note?: unknown; overwrite?: unknown };
+  let body: { id?: unknown; verdict?: unknown; note?: unknown; overwrite?: unknown; fields?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -126,10 +126,13 @@ export async function POST(req: Request) {
   // who genuinely wants to replace curated content passes `overwrite: ["blurb"]`.
   const project = await getProjectAdmin(s.projectId);
   if (!project) return Response.json({ error: "Project vanished." }, { status: 409 });
-  const overwrite = Array.isArray(body.overwrite)
-    ? body.overwrite.filter((x): x is string => typeof x === "string")
-    : [];
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
+  // `fields` (the review page's ticks): write exactly these, blank or not. Without
+  // it (older callers): every blank field, plus the ones named in `overwrite`.
+  const fields = strings(body.fields);
+  const overwrite = fields ?? strings(body.overwrite) ?? [];
   const applied = applicableFields(s.payload, project, overwrite);
+  if (fields) for (const k of Object.keys(applied)) if (!fields.includes(k)) delete (applied as Record<string, unknown>)[k];
 
   if (Object.keys(applied).length) {
     await updateProject(s.projectId, applied);

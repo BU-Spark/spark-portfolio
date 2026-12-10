@@ -54,6 +54,13 @@ describe("POST /api/suggestions — suggester email", () => {
     });
   });
 
+  it("fields (the review page's ticks) writes exactly those, blank or not", async () => {
+    const r = await review({ id: 7, verdict: "accepted", fields: ["blurb", "tech"] });
+    expect(r.applied.sort()).toEqual(["blurb", "tech"]);
+    const written = db.updateProject.mock.calls[0][1] as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(["blurb", "tech"]);
+  });
+
   it("declined: carries the note and the reviewer's name", async () => {
     const r = await review({ id: 7, verdict: "rejected", note: " Keep the old link. " });
     expect(r).toMatchObject({ ok: true, verdict: "rejected", emailed: true });

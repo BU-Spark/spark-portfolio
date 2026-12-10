@@ -68,6 +68,7 @@ export async function loadCloseout(token: string) {
     problems,
     before,
     leadName: lead?.name ?? request.programLead ?? null,
+    leads,
     canApprove: canApprove(actor, request.programLead),
   } as const;
 }
