@@ -6,6 +6,8 @@
 //   POST { term, projectIds, remind? } → create (or reuse) a wrap-up link per
 //        project and email its PM. `remind` sends the reminder wording to wherever
 //        the last email went. A live link emailed in the last 24 hours is skipped.
+//        An expired link is renewed (same link, draft and screenshots kept) and
+//        goes where a reminder would.
 //        Rows that were not emailed come back with a reason and the link to copy.
 // Org-scoped like the uploads routes: a worklist shows only what you can act on.
 import { requireAdmin, requireProjects } from "@/lib/actor";
@@ -15,6 +17,7 @@ import {
   getProgramLeads,
   listCloseoutRequests,
   createCloseoutRequest,
+  renewCloseoutRequest,
   markUploadRequestEmailed,
 } from "@/lib/db";
 import { sendUploadInvites, recordSends, emailConfigured, type Invite } from "@/lib/email";
@@ -187,17 +190,28 @@ export async function POST(req: Request) {
       results.push({ id, title: project.title, sent: false, reason: "already signed off" });
       continue;
     }
-    // Resend reuses the live link (and its draft); an expired one gets a fresh link.
+    // Resend reuses the live link (and its draft). An expired one is renewed, not
+    // replaced, so the PM's draft and screenshots stay on it.
     const live = request && status !== "expired" ? request : null;
     if (live && remindAgainAt(live.emailedAt, now) !== null) {
       results.push({ id, title: project.title, url: `${base}/contribute/${live.token}`, sent: false, reason: "emailed in the last 24 hours" });
       continue;
     }
-    const { token, expiresAt } = live ?? (await createCloseoutRequest(id, pmEmail, term));
+    let renewed: UploadRequest | null = null;
+    if (request && status === "expired") {
+      const r = await renewCloseoutRequest(request.token);
+      if (!r) {
+        results.push({ id, title: project.title, sent: false, reason: "it changed in the meantime; reload" });
+        continue;
+      }
+      renewed = { ...request, expiresAt: r.expiresAt };
+    }
+    const { token, expiresAt } = live ?? renewed ?? (await createCloseoutRequest(id, pmEmail, term));
     const url = `${base}/contribute/${token}`;
-    // A reminder follows the last email (or the PM who started it); a first send
-    // goes to the PM on file.
-    const candidate = remind && live ? live.emailedTo || live.startedBy || pmEmail : pmEmail;
+    // A reminder, or a renewed link, follows the last email (or the PM who started
+    // it): that is who holds the link and its draft. A first send goes to the PM on file.
+    const held = (remind && live) || renewed;
+    const candidate = held ? held.emailedTo || held.startedBy || pmEmail : pmEmail;
     const to = candidate && EMAIL_RE.test(candidate) ? candidate : null;
     if (!to) {
       results.push({ id, title: project.title, url, sent: false, reason: "no PM email" });

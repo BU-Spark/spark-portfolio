@@ -54,6 +54,35 @@ describe.skipIf(!URL_)("close-out SQL (real Postgres)", () => {
     expect(await db.reviveSelfStarted(token, "pm@bu.edu")).toBe(false);
   });
 
+  it("Resend renews an expired open close-out in place, draft kept; live, submitted or screenshot rows are not touched", async () => {
+    const { token } = await db.createCloseoutRequest("p1", "pm@bu.edu", "Fall 2026");
+    await db.saveCloseoutDraft(token, { title: "Kept" });
+    expect(await db.renewCloseoutRequest(token)).toBeNull(); // live
+    await expire(token);
+    const r = await db.renewCloseoutRequest(token);
+    expect(new Date(r!.expiresAt).getTime() - Date.now()).toBeGreaterThan(13.9 * 86_400_000);
+    expect((await db.getUploadRequest(token))?.draft).toEqual({ title: "Kept" });
+    expect(await db.renewCloseoutRequest(token)).toBeNull(); // live again
+
+    await db.submitCloseout(token, {}, "lead@bu.edu");
+    await expire(token);
+    expect(await db.renewCloseoutRequest(token)).toBeNull();
+  });
+
+  it("reopen: only an approved close-out goes back to submitted, keeping only screenshots the project still uses", async () => {
+    await db.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS images text[]`);
+    await db.query(`UPDATE projects SET images = '{kept}' WHERE id = 'p1'`);
+    const { token } = await db.createCloseoutRequest("p1", "pm@bu.edu", "Fall 2026");
+    await db.query(`UPDATE upload_requests SET images = '{kept,dropped}', status = 'submitted' WHERE token = $1`, [token]);
+    expect(await db.reopenApprovedCloseout(token)).toBe(false); // not signed off
+    await db.query(`UPDATE upload_requests SET status = 'approved' WHERE token = $1`, [token]);
+    expect(await db.reopenApprovedCloseout(token)).toBe(true);
+    const row = await db.getUploadRequest(token);
+    expect(row?.status).toBe("submitted");
+    expect(row?.images).toEqual(["kept"]);
+    expect(await db.reopenApprovedCloseout(token)).toBe(false); // a second reopen loses
+  });
+
   it("never revives a row someone else started", async () => {
     const token = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "other@bu.edu", proposed: null });
     await expire(token);

@@ -84,10 +84,12 @@ export default function ReviewClient({ token }: { token: string }) {
   const [loadErr, setLoadErr] = useState<{ status: number; text: string } | null>(null);
   const [keep, setKeep] = useState<string[]>([]);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | "approve" | "send-back" | "edit" | "lead" | "delete">(null);
+  const [busy, setBusy] = useState<null | "approve" | "send-back" | "edit" | "lead" | "delete" | "reopen">(null);
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
+  const [reopening, setReopening] = useState(false);
+  const [reopenErr, setReopenErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [target, setTarget] = useState<Target>(null);
   const [editing, setEditing] = useState<{ field: string; value: Val } | null>(null);
@@ -325,6 +327,46 @@ export default function ReviewClient({ token }: { token: string }) {
     </div>
   );
 
+  // ── Reopen (signed off; the chosen lead or a super, like Approve) ──
+  const doReopen = async () => {
+    setBusy("reopen");
+    setReopenErr(null);
+    const res = await post(`${api}/reopen`, {}).catch(() => null);
+    setBusy(null);
+    if (!res?.ok) return setReopenErr(sayWrapUp(res?.j.error || "Not reopened. Check your connection and try again."));
+    setReopening(false);
+    setOutcome(null);
+    setShowChanges(false);
+    await load();
+    window.scrollTo({ top: 0 });
+  };
+  const reopenBlock = r.status === "approved" && (
+    <div style={{ marginTop: 44, paddingTop: 20, borderTop: "1px solid var(--line-soft)" }}>
+      {d.canApprove ? (
+        <button type="button" className="btn btn-secondary" onClick={() => { setReopenErr(null); setReopening(true); }}>
+          Reopen this wrap-up…
+        </button>
+      ) : (
+        <p style={{ margin: 0, color: "var(--ink-3)", fontSize: 13 }}>Only {lead} or a super admin can reopen a signed-off wrap-up.</p>
+      )}
+      <ConfirmDialog
+        open={reopening}
+        title={`Reopen the ${r.term ? `${r.term} ` : ""}wrap-up for ${title}?`}
+        body={
+          `It goes back to waiting on ${lead}'s sign-off, so it can be edited, sent back to ${pm} or approved again. ` +
+          "What the approval already wrote to the project stays as it is until it is approved again. " +
+          `Nobody is emailed now; approving it again emails ${pm} as the first approval did. ` +
+          "To undo, approve it again."
+        }
+        confirmLabel="Reopen wrap-up"
+        busy={busy === "reopen"}
+        error={reopenErr ?? undefined}
+        onConfirm={doReopen}
+        onCancel={() => setReopening(false)}
+      />
+    </div>
+  );
+
   // ── Pieces ──
   const header = (
     <>
@@ -484,6 +526,7 @@ export default function ReviewClient({ token }: { token: string }) {
           <p>This wrap-up was signed off.</p>
         )}
         {showChanges && outcome && <div style={{ marginTop: 44 }}>{changes}</div>}
+        {reopenBlock}
       </div>
     );
   }

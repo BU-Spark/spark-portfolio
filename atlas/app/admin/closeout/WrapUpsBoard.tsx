@@ -395,7 +395,7 @@ function BoardRowView({
   const a = boardAction(r, { emailOn });
   const startedByPm = s.tags.includes("started_by_pm");
   // The add-email field shows where a send or a reminder has nowhere to go.
-  const needsEmail = r.inTerm && (s.key === "not_started" || a.kind === "resend" ? !r.pmEmail : s.key === "with_pm" && !remindRecipient(r));
+  const needsEmail = r.inTerm && (s.key === "not_started" ? !r.pmEmail : s.key === "with_pm" && !remindRecipient(r));
   const leadOptions = r.lead && !leads.some((l) => l.email === r.lead) ? [...leads, { name: r.lead, email: r.lead }] : leads;
   const leadLocked = s.key === "signed_off" || !canLead;
   const leadWhy = s.key === "signed_off"
