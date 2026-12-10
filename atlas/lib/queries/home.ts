@@ -75,17 +75,19 @@ async function closeouts(a: Scope): Promise<CloseoutRow[]> {
 
 // "Decide who sees": the latest wrap-up is signed off, the project is Draft or
 // BU-visible, nothing blocks it leaving Draft, and nobody said "Not now".
-async function decideRows(a: Scope) {
-  return query<{ id: string; title: string; decider: string | null; since: string }>(
+// skipped = the same rows that someone DID say "Not now" to (Home's Skipped list),
+// so Put back returns exactly a row this query would show.
+async function decideRows(a: Scope, skipped = false) {
+  return query<{ id: string; title: string; decider: string | null; since: string; dismissed_at: string | null }>(
     `SELECT p.id, p.title, lower(coalesce(c.reviewed_by, c.program_lead)) AS decider,
-            coalesce(c.reviewed_at, c.created_at) AS since
+            coalesce(c.reviewed_at, c.created_at) AS since, c.publish_dismissed_at AS dismissed_at
        FROM projects p
        JOIN LATERAL (
             SELECT u.status, u.reviewed_at, u.reviewed_by, u.program_lead, u.created_at, u.publish_dismissed_at
               FROM upload_requests u
              WHERE u.project_id = p.id AND u.kind = 'closeout'
              ORDER BY u.created_at DESC LIMIT 1) c ON true
-      WHERE c.status = 'approved' AND c.publish_dismissed_at IS NULL
+      WHERE c.status = 'approved' AND (c.publish_dismissed_at IS NULL) = NOT $3
         AND p.visibility IN ('hidden', 'internal')
         AND coalesce(btrim(p.blurb), '') <> ''
         AND coalesce(btrim(p.partner), '') <> ''
@@ -93,7 +95,7 @@ async function decideRows(a: Scope) {
                      WHERE coalesce(btrim(r->>'term'), '') <> ''
                        AND coalesce(btrim(r->>'course'), '') <> '')
         AND ($1 OR p.owner_org = $2)`,
-    scopeParams(a)
+    [...scopeParams(a), skipped]
   );
 }
 
@@ -171,6 +173,7 @@ export async function loadHome(a: Scope, { withMissingInfo = true } = {}): Promi
     names: peopleNames(),
     leads: getProgramLeads(),
     "missing info": withMissingInfo ? missingInfoCount(a) : Promise.resolve(null),
+    skipped: withMissingInfo ? decideRows(a, true) : Promise.resolve(null),
   };
   const keys = Object.keys(sources) as (keyof typeof sources)[];
   const settled = await Promise.allSettled(Object.values(sources));
@@ -270,6 +273,9 @@ export async function loadHome(a: Scope, { withMissingInfo = true } = {}): Promi
     needsTeam: needsTeam.sort(oldestFirst),
     waiting: waiting.sort(oldestFirst),
     missingInfo: got("missing info"),
+    skipped: (got("skipped") ?? []).map((r) => ({
+      projectId: r.id, title: r.title, skippedAt: new Date(r.dismissed_at ?? r.since).toISOString(), href: HOME_HREF.decide(r.id),
+    })),
     failed: shown,
   };
 }

@@ -35,6 +35,7 @@ import { semesterRank, termsEqual, canonicalTerm } from "./semester";
 import { ORGS, canEdit, canMerge, type Actor } from "./authz";
 import { normalizeAliases, MAX_ALIASES } from "./project";
 import { mergeClientContacts, type CloseoutClientContact } from "./closeout";
+import type { OnePagerInput, SavedOnePager } from "./one-pager";
 
 // Reuse one pool across hot reloads / warm serverless invocations.
 const globalForPool = globalThis as unknown as { sparkPool?: Pool };
@@ -3684,20 +3685,125 @@ export async function closeoutsWaitingByLead(org: string): Promise<{ lead: strin
   );
 }
 
+// The row "Decide who sees" reads (lib/queries/home.ts decideRows): the project's
+// LATEST close-out, by created_at. Stamping any other row would leave the prompt up.
+const PUBLISH_PROMPT_ROW = `token = (
+        SELECT token FROM upload_requests
+         WHERE project_id = $1 AND kind = 'closeout'
+         ORDER BY created_at DESC LIMIT 1)
+        AND status = 'approved'`;
+
 /**
- * "Not now" on Ready to publish: stamp the project's latest approved close-out.
- * The next approved close-out is a new row, so the prompt comes back then.
+ * "Not now" on Ready to publish: stamp the project's latest close-out, if it is
+ * signed off. The next close-out is a new row, so the prompt comes back then.
  */
 export async function dismissPublishPrompt(projectId: string): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ token: string }>(
     `UPDATE upload_requests SET publish_dismissed_at = now()
-      WHERE token = (
-        SELECT token FROM upload_requests
-         WHERE project_id = $1 AND kind = 'closeout' AND status = 'approved'
-         ORDER BY reviewed_at DESC NULLS LAST LIMIT 1)
+      WHERE ${PUBLISH_PROMPT_ROW}
       RETURNING token`,
     [projectId]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Undo "Not now" / "Put back": clear the stamp. False when there is nothing to put
+ * back: already back (a teammate did it) or a newer close-out has started since.
+ */
+export async function restorePublishPrompt(projectId: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests SET publish_dismissed_at = NULL
+      WHERE ${PUBLISH_PROMPT_ROW} AND publish_dismissed_at IS NOT NULL
+      RETURNING token`,
+    [projectId]
+  );
+  return rows.length > 0;
+}
+
+// --- Saved one-pagers (/admin/one-pager?saved=<id>) ------------------------------
+// The edited wording of a topic one-pager, so a reload or a teammate sees the same
+// page. Admin-only, scoped to the saving admin's team. content: OnePagerContent.
+
+let onePagersEnsured = false;
+async function ensureOnePagersTable(): Promise<void> {
+  if (onePagersEnsured) return;
+  await query(
+    `CREATE TABLE IF NOT EXISTS one_pagers (
+       id          bigserial PRIMARY KEY,
+       topic       text NOT NULL,
+       project_ids text[] NOT NULL DEFAULT '{}',
+       content     jsonb NOT NULL,
+       owner_org   text NOT NULL,
+       created_by  text NOT NULL,
+       created_at  timestamptz NOT NULL DEFAULT now(),
+       updated_at  timestamptz NOT NULL DEFAULT now()
+     )`
+  );
+  onePagersEnsured = true;
+}
+
+
+type Scope = Pick<Actor, "isSuper" | "org">;
+const ONE_PAGER_COLS = `id, topic, project_ids AS "projectIds", content, updated_at::text AS "updatedAt"`;
+
+/** The actor's team's saved one-pagers (supers: all), newest first, without content. */
+export async function listOnePagers(a: Scope): Promise<Omit<SavedOnePager, "content">[]> {
+  await ensureOnePagersTable();
+  return query(
+    `SELECT id, topic, project_ids AS "projectIds", updated_at::text AS "updatedAt"
+       FROM one_pagers WHERE ($1 OR owner_org = $2)
+      ORDER BY updated_at DESC LIMIT 200`,
+    [a.isSuper, a.org]
+  );
+}
+
+/** One saved one-pager, or null when missing or another team's (never says which). */
+export async function getOnePager(a: Scope, id: string): Promise<SavedOnePager | null> {
+  await ensureOnePagersTable();
+  const rows = await query<SavedOnePager>(
+    `SELECT ${ONE_PAGER_COLS} FROM one_pagers WHERE id = $1 AND ($2 OR owner_org = $3)`,
+    [id, a.isSuper, a.org]
+  );
+  return rows[0] ?? null;
+}
+
+export async function createOnePager(a: Scope & { email: string }, v: OnePagerInput): Promise<SavedOnePager> {
+  await ensureOnePagersTable();
+  const rows = await query<SavedOnePager>(
+    `INSERT INTO one_pagers (topic, project_ids, content, owner_org, created_by)
+     VALUES ($1, $2, $3, $4, $5) RETURNING ${ONE_PAGER_COLS}`,
+    [v.topic, v.projectIds, JSON.stringify(v.content), a.org, a.email]
+  );
+  return rows[0];
+}
+
+/**
+ * Overwrite a saved one-pager, only if nobody saved it since `seen` (its updatedAt
+ * when this admin opened it). "missing" = gone or another team's; "stale" = a
+ * teammate saved first.
+ */
+export async function updateOnePager(
+  a: Scope, id: string, seen: string, v: OnePagerInput
+): Promise<SavedOnePager | "missing" | "stale"> {
+  await ensureOnePagersTable();
+  const rows = await query<SavedOnePager>(
+    `UPDATE one_pagers SET topic = $4, project_ids = $5, content = $6, updated_at = now()
+      WHERE id = $1 AND ($2 OR owner_org = $3) AND updated_at = $7::timestamptz
+      RETURNING ${ONE_PAGER_COLS}`,
+    [id, a.isSuper, a.org, v.topic, v.projectIds, JSON.stringify(v.content), seen]
+  );
+  if (rows[0]) return rows[0];
+  return (await getOnePager(a, id)) ? "stale" : "missing";
+}
+
+export async function deleteOnePager(a: Scope, id: string): Promise<boolean> {
+  await ensureOnePagersTable();
+  const rows = await query<{ id: string }>(
+    `DELETE FROM one_pagers WHERE id = $1 AND ($2 OR owner_org = $3) RETURNING id`,
+    [id, a.isSuper, a.org]
   );
   return rows.length > 0;
 }

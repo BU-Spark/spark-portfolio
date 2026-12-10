@@ -43,12 +43,17 @@ export interface WaitingRow {
   remindAfter: string | null;
 }
 
+export interface SkippedRow { projectId: string; title: string; skippedAt: string; href: string }
+
 export interface HomeData {
   needsYou: HomeRow[];
   needsTeam: HomeRow[];
   waiting: WaitingRow[];
   /** Projects the actor's team can fix that miss any of the seven fields; null if that count failed. */
   missingInfo: number | null;
+  /** "Decide who sees" rows someone answered "Not now" to (Put back clears it).
+   *  Empty on the badge count, which skips it. */
+  skipped: SkippedRow[];
   /** Sources that failed to load ("Part of this list didn't load"). */
   failed: string[];
 }
