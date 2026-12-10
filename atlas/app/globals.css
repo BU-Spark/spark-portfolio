@@ -131,7 +131,7 @@ select[multiple].fld {
 /* Body: sidebar + results grid. */
 .spark-body {
   display: grid;
-  grid-template-columns: 248px 1fr;
+  grid-template-columns: 258px 1fr;
   gap: 44px;
   align-items: start;
 }
@@ -162,7 +162,10 @@ select[multiple].fld {
      moment the list becomes scrollable. */
   padding-left: 4px;
   margin-left: -4px;
-  padding-right: 14px;
+  /* 24px, not 14: macOS overlay scrollbars take no layout space and are ~20px wide
+     while shown (the track appears on hover/scroll), so 14px left the last digits of
+     the counts under it. The column is 10px wider to give the labels that space back. */
+  padding-right: 24px;
   scrollbar-gutter: stable;
 }
 .spark-filters-toggle {

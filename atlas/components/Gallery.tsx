@@ -334,6 +334,9 @@ export default function Gallery({
   );
   const programLabelFor = (label: string) => {
     const codes = formatCourseCodes(codesByLabel.get(label) ?? []);
+    // A bare code with no friendly name ("CS501") reads as its spaced form alone,
+    // not "CS501 (CS 501)".
+    if (codes && codes.replace(/\s+/g, "") === label.replace(/\s+/g, "").toUpperCase()) return codes;
     return codes ? `${label} (${codes})` : label;
   };
 
