@@ -29,6 +29,7 @@ import {
   saveBarError, saveProblem, toContribRows, toEditState, urlOk, type ContribRow, type EditState,
 } from "./form";
 import { historyItems, latestByTerm, viewOf, type Lead } from "./wrapups";
+import type { MergeRecord } from "@/lib/db";
 
 export interface NextMissing {
   key: MissingKey;
@@ -51,6 +52,7 @@ export default function ProjectPage(props: {
   contributors: Contributor[];
   requests: ProjectRequestRow[];
   checks: CompletionCheckRow[];
+  merges: MergeRecord[];
   historyFailed: boolean;
   leads: Lead[];
   clientTypes: string[];
@@ -206,7 +208,7 @@ export default function ProjectPage(props: {
     // Nothing left to guard: let the redirect through.
     setBase(form);
     setContribBase(contribs);
-    router.push("/admin/projects");
+    router.push("/admin/deleted-projects"); // where it can be restored
   };
 
   // ── Derived ───────────────────────────────────────────────────────────────
@@ -216,7 +218,7 @@ export default function ProjectPage(props: {
   const latest = closeouts[0] ? viewOf(closeouts[0], base.runs, leads) : null;
   const byTerm = latestByTerm(closeouts);
   const problems = runProblems(form.runs);
-  const history = historyItems(props.requests, props.checks, base.runs, leads, origin);
+  const history = historyItems(props.requests, props.checks, base.runs, leads, origin, Date.now(), props.merges);
   const visibleToBu = base.visibility === "internal" || base.visibility === "public";
   const publicUrl = origin ? `${origin}/projects/${encodeURIComponent(id)}` : `/projects/${encodeURIComponent(id)}`;
   const orphans = contribs
@@ -515,7 +517,8 @@ export default function ProjectPage(props: {
         />
 
         <Section id="history" title="History">
-          <History items={history} failed={props.historyFailed} onRetry={() => router.refresh()} onChanged={() => router.refresh()} />
+          <History items={history} failed={props.historyFailed} editable={editable} title={base.title}
+            onRetry={() => router.refresh()} onChanged={() => router.refresh()} />
         </Section>
       </fieldset>
 

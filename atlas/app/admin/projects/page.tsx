@@ -442,10 +442,15 @@ export default function ProjectsPage() {
       title: ok.length
         ? `Deleted ${ok.length === 1 ? ok[0].p.title : plural(ok.length, "project")}. ${WORDS.nobodyEmailed}`
         : "Nothing was deleted.",
-      body: failed.length > 0 && (
-        <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-          {failed.map((f) => <li key={f.p.id}><strong>{f.p.title}</strong> was not deleted: {f.error}.</li>)}
-        </ul>
+      body: (
+        <>
+          {ok.length > 0 && <>You can restore {ok.length === 1 ? "it" : "them"} from <Link className="link" href="/admin/deleted-projects">Recently deleted</Link> for 30 days.</>}
+          {failed.length > 0 && (
+            <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+              {failed.map((f) => <li key={f.p.id}><strong>{f.p.title}</strong> was not deleted: {f.error}.</li>)}
+            </ul>
+          )}
+        </>
       ),
     });
     await load();
@@ -766,7 +771,12 @@ export default function ProjectsPage() {
       <PageTitle
         eyebrow={status === "ready" ? plural(projects.length, "project") : "Projects"}
         title="Projects"
-        actions={<Link href="/admin/import" className="btn btn-primary">Add projects</Link>}
+        actions={
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Link href="/admin/deleted-projects" className="btn btn-secondary">Recently deleted</Link>
+            <Link href="/admin/import" className="btn btn-primary">Add projects</Link>
+          </div>
+        }
       />
 
       <div role="tablist" aria-label="Views" style={{ display: "flex", gap: 28, borderBottom: "1px solid var(--line)", marginBottom: 20, flexWrap: "wrap" }}>
@@ -873,7 +883,7 @@ export default function ProjectsPage() {
             </button>
           )}
           <button type="button" className="btn btn-danger" disabled={busy} onClick={() => { setResult(null); setDeleting(selectedProjects); }}>
-            Delete {n} (permanent)…
+            Delete {n}…
           </button>
           <button
             type="button"
@@ -946,8 +956,8 @@ export default function ProjectsPage() {
           open
           danger
           busy={busy}
-          title={deleting.length === 1 ? `Delete ${deleting[0].title} (permanent)?` : `Delete ${deleting.length} projects (permanent)?`}
-          confirmLabel={`Delete ${deleting.length} (permanent)`}
+          title={deleting.length === 1 ? `Delete ${deleting[0].title}?` : `Delete ${deleting.length} projects?`}
+          confirmLabel={`Delete ${deleting.length}`}
           onCancel={() => setDeleting(null)}
           onConfirm={() => runDelete(deleting)}
           body={
@@ -958,7 +968,7 @@ export default function ProjectsPage() {
                 </ul>
               )}
               <p style={{ margin: 0 }}>
-                {deleting.length === 1 ? "Its" : "Their"} semesters, screenshots and wrap-ups are deleted too. This can&rsquo;t be undone. Nobody is emailed.
+                {deleting.length === 1 ? "Its" : "Their"} semesters, screenshots and wrap-ups go with {deleting.length === 1 ? "it" : "them"}. You can restore {deleting.length === 1 ? "it" : "them"} from Recently deleted for 30 days; after that {deleting.length === 1 ? "it is" : "they are"} gone for good. Nobody is emailed.
               </p>
             </>
           }
@@ -977,7 +987,7 @@ export default function ProjectsPage() {
             setResult({
               tone: "neutral",
               title: `Merged into ${survivor.title}. ${WORDS.nobodyEmailed}`,
-              body: <>&ldquo;{absorbed.title}&rdquo; was deleted and is saved under Other names. <Link className="link" href={`/admin/projects/${survivor.id}`}>Open {survivor.title}</Link></>,
+              body: <>&ldquo;{absorbed.title}&rdquo; was folded in and is saved under Other names. To take it back out, use Undo merge in the History of <Link className="link" href={`/admin/projects/${survivor.id}#history`}>{survivor.title}</Link>: for 30 days, and only until {survivor.title} is edited.</>,
             });
             void load();
           }}

@@ -1,7 +1,8 @@
 "use client";
 // Advanced (collapsed): Other names, galleries, owning team (super only), pipeline
 // status (read-only below super), featured, Restricted (confirmed, applied at
-// once like any visibility change) and Delete (permanent) with type-the-title.
+// once like any visibility change) and Delete (to Recently deleted, restorable for
+// 30 days) with type-the-title.
 import { useEffect, useId, useRef, useState } from "react";
 import { ORGS } from "@/lib/authz";
 import { PROJECT_STATUSES, PROJECT_STATUS_SHORT, SURFACES, type ProjectStatus } from "@/lib/data";
@@ -56,7 +57,7 @@ export function Advanced({
       <summary style={{ font: "600 18px var(--display)", cursor: "pointer" }}>
         Advanced{" "}
         <span style={{ font: "400 14px var(--body)", color: "var(--ink-3)", marginLeft: 12 }}>
-          Other names, galleries, owning team, pipeline status, Restricted, Delete (permanent)
+          Other names, galleries, owning team, pipeline status, Restricted, Delete
         </span>
       </summary>
       <div className="pp-adv">
@@ -136,7 +137,7 @@ export function Advanced({
           <>
             <span style={lab}>Delete</span>
             <div>
-              <button type="button" className="btn btn-danger" onClick={() => setDeleting(true)}>Delete (permanent)…</button>
+              <button type="button" className="btn btn-danger" onClick={() => setDeleting(true)}>Delete…</button>
             </div>
           </>
         )}
@@ -208,8 +209,9 @@ function DeleteDialog({ open, title, counts, isPublic, onDelete, onCancel }: {
         style={{ width: "100%", maxWidth: 520, boxSizing: "border-box", background: "#fff", border: "1px solid var(--ink)", borderRadius: 10, padding: 28, boxShadow: "var(--shadow-dialog)" }}>
         <h2 id={headId} style={{ margin: "0 0 8px", font: "600 18px var(--display)" }}>Delete {title}?</h2>
         <p style={{ margin: "0 0 12px", color: "var(--ink-2)" }}>
-          This is permanent. {plural(counts.semesters, "semester")}, {plural(counts.screenshots, "screenshot")} and{" "}
-          {plural(counts.wrapUps, "wrap-up")} go with it.{isPublic ? " It is Public now, so its gallery page will stop working." : ""}
+          {plural(counts.semesters, "semester")}, {plural(counts.screenshots, "screenshot")} and{" "}
+          {plural(counts.wrapUps, "wrap-up")} go with it.{isPublic ? " It is Public now, so its gallery page will stop working." : ""}{" "}
+          You can restore it from Recently deleted under Projects for 30 days; after that it is gone for good. Nobody is emailed.
         </p>
         <label htmlFor={inputId} style={{ fontWeight: 500, display: "block", marginBottom: 6 }}>Type the project title to confirm</label>
         <input ref={inputRef} id={inputId} className="fld" value={typed} onChange={(e) => setTyped(e.target.value)}
@@ -217,7 +219,7 @@ function DeleteDialog({ open, title, counts, isPublic, onDelete, onCancel }: {
         {error && <p role="alert" style={{ margin: "0 0 14px", color: "var(--red-ink)" }}>{error}</p>}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button type="button" className="btn btn-danger" disabled={!ok || busy} onClick={go}>
-            {busy ? "Deleting…" : "Delete (permanent)"}
+            {busy ? "Deleting…" : "Delete"}
           </button>
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={onCancel}>Cancel</button>
           {!ok && <span style={help}>Type the title exactly as shown to turn this on.</span>}

@@ -1,6 +1,7 @@
 "use client";
 // History: wrap-ups, screenshot requests and completion checks, newest first. A
-// wrap-up row opens its review page; an open screenshot link can be copied or cancelled.
+// wrap-up row opens its review page; an open screenshot link can be copied or cancelled;
+// a merge into this project can be undone for 30 days while this project is unchanged.
 import { useState } from "react";
 import Link from "next/link";
 import { ConfirmDialog, CopyLinkButton, LoadState, StatePill } from "@/components/ui";
@@ -15,12 +16,35 @@ const linkBtn: React.CSSProperties = {
   background: "none", border: 0, padding: 0, font: "inherit", fontSize: 12, color: "var(--ink-3)", textDecoration: "underline", cursor: "pointer",
 };
 
-export function History({ items, failed, onRetry, onChanged }: {
-  items: HistoryItem[]; failed: boolean; onRetry: () => void; onChanged: () => void;
+const BLOCKED = {
+  edited: "Can't undo: this project was changed since",
+  taken: "Can't undo: its address is in use again",
+} as const;
+
+export function History({ items, failed, editable, title, onRetry, onChanged }: {
+  items: HistoryItem[]; failed: boolean; editable: boolean; title: string; onRetry: () => void; onChanged: () => void;
 }) {
   const [cancelling, setCancelling] = useState<HistoryItem | null>(null);
+  const [undoing, setUndoing] = useState<HistoryItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const doUndo = async () => {
+    if (!undoing?.merge) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/projects/trash/${undoing.merge.id}`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not undone. Try again.");
+      // A full load, not router.refresh(): this page's form holds the merged values
+      // and would save them straight back over the restored row.
+      window.location.assign(`/admin/projects/${encodeURIComponent(d.projectId)}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Not undone. Try again.");
+      setBusy(false);
+    }
+  };
 
   const doCancel = async () => {
     if (!cancelling?.cancelToken) return;
@@ -66,6 +90,13 @@ export function History({ items, failed, onRetry, onChanged }: {
               ) : it.view ? (
                 <StatePill state={it.view.state} withTags />
               ) : null}
+              {it.merge && (it.merge.blocker
+                ? <span style={{ fontSize: 12, color: "var(--ink-3)" }}>{BLOCKED[it.merge.blocker]}</span>
+                : editable && (
+                  <button type="button" style={linkBtn} onClick={() => { setErr(null); setUndoing(it); }} aria-label={`Undo merge: ${it.text}`}>
+                    Undo merge…
+                  </button>
+                ))}
               {it.copyUrl && <CopyLinkButton value={it.copyUrl} />}
               {it.cancelToken && (
                 <button type="button" style={linkBtn} onClick={() => { setErr(null); setCancelling(it); }}
@@ -88,6 +119,16 @@ export function History({ items, failed, onRetry, onChanged }: {
         error={err ?? undefined}
         onConfirm={doCancel}
         onCancel={() => setCancelling(null)}
+      />
+      <ConfirmDialog
+        open={!!undoing}
+        title={`Undo the merge of ${undoing?.merge?.title}?`}
+        body={`${undoing?.merge?.title} comes back as its own project with the semesters, team, contributors, wrap-ups and screenshot requests it brought in. ${title} goes back to exactly how it was before the merge. Anything added to ${title} since stays here. Nobody is emailed. You'll be taken to ${undoing?.merge?.title}.`}
+        confirmLabel="Undo merge"
+        busy={busy}
+        error={err ?? undefined}
+        onConfirm={doUndo}
+        onCancel={() => setUndoing(null)}
       />
     </LoadState>
   );

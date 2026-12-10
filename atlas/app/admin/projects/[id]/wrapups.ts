@@ -4,6 +4,7 @@ import { wrapUpState, type WrapUpState } from "@/lib/labels";
 import { termsEqual } from "@/lib/semester";
 import type { Run } from "@/lib/types";
 import type { CompletionCheckRow, ProjectRequestRow } from "@/lib/queries/project-page";
+import type { MergeRecord } from "@/lib/db";
 
 export interface Lead { name: string; email: string }
 
@@ -46,6 +47,8 @@ export interface HistoryItem {
   copyUrl?: string;
   /** A screenshot request still with the PM, which an admin may cancel. */
   cancelToken?: string;
+  /** A merge into this project, still inside the 30 days. */
+  merge?: MergeRecord;
 }
 
 const when = (r: ProjectRequestRow) =>
@@ -78,9 +81,10 @@ function checkDetail(c: CompletionCheckRow): string {
   return first?.message ?? "see the project brief";
 }
 
-/** History: wrap-ups, screenshot requests and completion checks, newest first. */
+/** History: wrap-ups, screenshot requests, completion checks and undoable merges, newest first. */
 export function historyItems(
-  rows: ProjectRequestRow[], checks: CompletionCheckRow[], runs: Run[], leads: Lead[], origin: string, now = Date.now()
+  rows: ProjectRequestRow[], checks: CompletionCheckRow[], runs: Run[], leads: Lead[], origin: string, now = Date.now(),
+  merges: MergeRecord[] = []
 ): HistoryItem[] {
   const items: HistoryItem[] = rows.map((r) => {
     const view = viewOf(r, runs, leads);
@@ -99,6 +103,9 @@ export function historyItems(
   });
   for (const c of checks) {
     items.push({ key: `check-${c.at}`, at: c.at, text: c.term ? `Completion check, ${c.term}` : "Completion check", href: null, check: { passed: c.accepted, detail: checkDetail(c) } });
+  }
+  for (const m of merges) {
+    items.push({ key: `merge-${m.id}`, at: m.at, text: `${m.title} merged in${m.by ? ` by ${m.by}` : ""}`, href: null, merge: m });
   }
   return items.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }

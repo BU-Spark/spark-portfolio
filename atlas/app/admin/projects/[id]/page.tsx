@@ -11,6 +11,7 @@ import {
   getProjectAdmin,
   getProjectsForList,
   listContributors,
+  listProjectMerges,
 } from "@/lib/db";
 import { projectCompletionChecks, projectRequests } from "@/lib/queries/project-page";
 import { actor } from "@/lib/actor";
@@ -50,10 +51,11 @@ export default async function AdminProjectPage({
     : null;
 
   let historyFailed = false;
-  const [contributors, requests, checks, leads, settings, dbTerms, people, listed] = await Promise.all([
+  const [contributors, requests, checks, merges, leads, settings, dbTerms, people, listed] = await Promise.all([
     soft(listContributors(id), []),
     projectRequests(id).catch(() => ((historyFailed = true), [])),
     projectCompletionChecks(id).catch(() => ((historyFailed = true), [])),
+    listProjectMerges(id).catch(() => ((historyFailed = true), [])),
     soft(getProgramLeads(), []),
     soft(getGallerySettings(), null),
     soft(getDistinctTerms(), [] as string[]),
@@ -90,6 +92,7 @@ export default async function AdminProjectPage({
       contributors={JSON.parse(JSON.stringify(contributors))}
       requests={editable ? requests : requests.map((r) => ({ ...r, token: "" }))}
       checks={checks}
+      merges={merges}
       historyFailed={historyFailed}
       leads={leads}
       clientTypes={settings?.clientTypes?.length ? settings.clientTypes : SPARK_CLIENT_TYPES}

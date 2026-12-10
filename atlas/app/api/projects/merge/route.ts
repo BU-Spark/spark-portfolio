@@ -1,7 +1,8 @@
 // Admin: merge two projects into one (e.g. the same project recorded separately
 // across two semesters). The absorbed record is folded into the survivor and
 // deleted; per-semester data (runs/roles/PD, contributors, role timeline) combines
-// automatically. Requires an authenticated admin session.
+// automatically. Requires an authenticated admin session. Undoable for 30 days
+// from the survivor's History (POST /api/projects/trash/[undoId]).
 import { revalidateTag } from "next/cache";
 import { requireProjects } from "@/lib/actor";
 import { mergeProjects, type MergeResolution } from "@/lib/db";
@@ -72,5 +73,5 @@ export async function POST(req: Request) {
   }
 
   revalidateTag("projects", { expire: 0 }); // refresh cached public gallery/detail
-  return Response.json({ ok: true, id: survivorId });
+  return Response.json({ ok: true, id: survivorId, undoId: result.undoId });
 }
