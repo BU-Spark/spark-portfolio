@@ -1,18 +1,25 @@
-// /closeout — the ONE permanent link a PM uses to close out their project for the
-// current semester, every semester. Public route (outside the /admin middleware
-// matcher), gated by Google sign-in with a @bu.edu account. Signing in grants no
-// admin access: the session only identifies the PM, and what they get is a
-// close-out form that writes its own draft until their program lead signs off.
+// /wrap-up: the ONE permanent link a PM uses every semester. Public route (outside
+// the /admin middleware matcher), gated by Google sign-in with a @bu.edu account.
+// Signing in grants no admin access: the session only identifies the PM, and all
+// they see is their own wrap-ups ("Your projects this semester").
 //
-// Shows nothing about the org's projects — only the PM's own close-outs.
+// Signed out: what to have ready, and the sign-in button. Signed in: one row per
+// wrap-up with its state, lead, due date and one button. Starting a wrap-up for a
+// project that isn't listed lives at /wrap-up/unlisted. The PM side never says "Atlas".
 import type { Metadata } from "next";
 import Link from "next/link";
-import { listMyCloseouts } from "@/lib/db";
+import { getProgramLeads } from "@/lib/db";
+import { listMyWrapUps, type MyWrapUp } from "@/lib/queries/wrap-up";
 import { actor } from "@/lib/actor";
 import { isAdminActor } from "@/lib/authz";
-import { sessionEmail } from "@/lib/closeout-server";
 import { startTerm, START_LIMITS } from "@/lib/closeout-start";
+import { termsEqual } from "@/lib/semester";
 import { REPLY_TO } from "@/lib/email";
+import { wrapUpState, type WrapUpState } from "@/lib/labels";
+import { PM_ACTION_LABEL, pmAction, shortDate } from "@/lib/wrap-up-pm";
+import { StatePill } from "@/components/ui";
+import { Notice, PmHeader, PmPage, SignedIn, eyebrow } from "./PmChrome";
+import { pmSession } from "./session";
 import DiscardButton from "./DiscardButton";
 
 export const dynamic = "force-dynamic"; // per-session page
@@ -22,124 +29,251 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+// Where /api/closeout/start and /api/closeout/discard send a refusal (?e=).
 const ERRORS: Record<string, string> = {
-  input: `Enter the project name (under ${START_LIMITS.name} characters), and a full https:// link if you add one.`,
-  busy: "Too many close-outs started just now — please wait a little and try again.",
+  input: `Enter the project name (under ${START_LIMITS.name} characters), and a full https:// link for the project brief if you add one.`,
+  busy: "Too many wrap-ups started just now. Wait a few minutes and try again.",
 };
 
-const STATUS: Record<string, string> = { open: "In progress", submitted: "With your program lead", approved: "Signed off" };
+const dueLong = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", timeZone: "America/New_York" });
+const dueShort = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "America/New_York" });
 
-export default async function CloseoutStart({
+export default async function WrapUpHome({
   searchParams,
 }: {
   searchParams: Promise<{ term?: string; e?: string }>;
 }) {
   const sp = await searchParams;
-  const email = await sessionEmail();
+  const me = await pmSession();
   // ?term= only for admins, and only a canonical term; everyone else gets this semester.
-  const term = startTerm(sp.term, email ? isAdminActor(await actor()) : false);
-  const mine = email ? await listMyCloseouts(email) : [];
-  const error = sp.e ? ERRORS[sp.e] : null;
+  const term = startTerm(sp.term, me ? isAdminActor(await actor()) : false);
+  const error = sp.e ? ERRORS[sp.e] ?? null : null;
+  const unlistedHref = `/wrap-up/unlisted${sp.term ? `?term=${encodeURIComponent(term)}` : ""}`;
+
+  if (!me) return <SignedOut term={term} error={error} />;
+
+  let rows: MyWrapUp[] | null = null;
+  let leads: { name: string; email: string }[] = [];
+  try {
+    [rows, leads] = await Promise.all([listMyWrapUps(me.email), getProgramLeads().catch(() => [])]);
+  } catch (e) {
+    console.error("wrap-up list failed:", e);
+  }
+  const leadName = (email?: string | null) =>
+    leads.find((l) => l.email.toLowerCase() === (email ?? "").toLowerCase())?.name ?? null;
+  const withState = (rows ?? []).map((r) => ({
+    ...r,
+    lead: leadName(r.programLead),
+    state: wrapUpState(r, { pm: me.name, lead: leadName(r.programLead) || "your program lead" }),
+  }));
+  const now = withState.filter((r) => termsEqual(r.term, term));
+  const earlier = withState.filter((r) => !termsEqual(r.term, term));
+  const waiting = now.filter((r) => r.state.key === "with_pm" || r.state.key === "not_started");
+  const due = waiting.map((r) => r.expiresAt).filter((d) => Date.parse(d) > Date.now()).sort()[0];
+  const allSet = now.length > 0 && waiting.length === 0;
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f4f5f4", display: "flex", flexDirection: "column", alignItems: "center" }}>
-      <header style={{ width: "100%", maxWidth: 720, padding: "26px 16px 0", display: "flex", alignItems: "baseline", gap: 10 }}>
-        <span style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 19 }}>BU Spark!</span>
-        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "#8a8a8a", letterSpacing: "0.04em" }}>/ semester wrap-up</span>
-      </header>
-      <main
-        className="co-main"
-        style={{ width: "calc(100% - 32px)", maxWidth: 720, margin: "20px 16px 80px", background: "#fff", border: "1px solid #e6e6e6", borderRadius: 14 }}
-      >
-        <div className="page-eyebrow">Semester wrap-up · {term}</div>
-        <h1 className="page" style={{ fontSize: 26 }}>Wrap up your project</h1>
-        <p className="subcopy">
-          PMs: confirm your project&rsquo;s description, links, tech, team and screenshots for {term} and send
-          it to your program lead for sign-off. Nothing changes on the project page until they approve it.
+    <PmPage header={<PmHeader home right={<SignedIn name={me.name} prefix />} />}>
+      <main className="pm-main">
+        <div style={eyebrow}>
+          {term}
+          {due && (
+            <>
+              <span className="pm-desk"> · wrap-ups due {dueLong(due)}</span>
+              <span className="pm-phone"> · due {dueShort(due)}</span>
+            </>
+          )}
+        </div>
+        <h1 className="pm-h1">Your projects this semester</h1>
+        <p className="pm-desk" style={{ margin: "0 0 36px", fontSize: 16, color: "var(--ink-2)", maxWidth: 620 }}>
+          A wrap-up is what goes into the BU Spark! project gallery: a summary, links, tech, screenshots and your
+          team. It takes about ten minutes and saves as you go.
         </p>
 
-        <details className="card co-card wu-guide" style={{ marginTop: 18 }}>
-          <summary>How it works &amp; what to have ready <span className="hint">· about 15 minutes</span></summary>
-          <h3>Have these ready</h3>
-          <ul>
-            <li>Your <strong>PD link</strong>, with General access set to <strong>Anyone with the link</strong> (Viewer). The form checks this.</li>
-            <li>A <strong>2–4 sentence description</strong> of the project. The PD&rsquo;s &ldquo;Project Description&rdquo; section is a good start.</li>
-            <li>The <strong>tech stack</strong>, the <strong>repo link</strong> (and whether the code is public), and the <strong>live site</strong> if there is one.</li>
-            <li>Links to this semester&rsquo;s <strong>final presentation</strong> and <strong>final report</strong>.</li>
-            <li><strong>3–5 screenshots</strong>: the interface, data visualisations, analysis or Figma wireframes.</li>
-            <li>Your <strong>team</strong>: names, GitHub usernames and BU emails.</li>
-            <li>Your <strong>client contacts</strong>: name, email and role.</li>
-            <li>New to Atlas? Projects are named <strong>Client: Project</strong>, e.g. <em>[GOSPEL]: Christian Supremacy Tracker</em>. Enter the client and the project name separately and the form joins them. The client is the <strong>organisation</strong> (e.g. BU Chemistry Department), not your contact person; contacts go in the client contacts section, which is never public.</li>
-          </ul>
-          <h3>Steps</h3>
-          <ol>
-            <li>Sign in with your BU Google account, enter the project name and press Continue.</li>
-            <li>Fill in the form. Press <strong>Save draft</strong> to stop and come back later from &ldquo;Your close-outs&rdquo; on this page (the form stays open for 14 days).</li>
-            <li>Choose your program lead and press <strong>Submit for sign-off</strong>.</li>
-            <li>Your program lead signs it off, or sends it back with a note. If it comes back, fix what they asked and submit again.</li>
-            <li>Once signed off, the project page is updated. Your program lead decides when it goes on the public gallery.</li>
-          </ol>
-          <p className="hint">Continuing next semester? Wrap up again then. Each semester keeps its own presentation, report and team.</p>
-        </details>
+        {error && (
+          <p role="alert" style={{ margin: "0 0 20px", padding: "12px 16px", background: "var(--red-fill)", color: "var(--red-ink)", borderRadius: 8 }}>
+            {error}{" "}
+            <Link className="link" href={unlistedHref}>Try again</Link>
+          </p>
+        )}
 
-        {!email ? (
-          <div style={{ marginTop: 24 }}>
-            <a
-              href={`/login?callbackUrl=${encodeURIComponent("/wrap-up")}`}
-              className="btn btn-dark"
-              style={{ padding: "11px 18px", fontSize: 14, textDecoration: "none", display: "inline-block" }}
-            >
-              Sign in with your BU Google account
-            </a>
-            <p className="hint" style={{ marginTop: 10 }}>Use your @bu.edu account. This does not give access to anything else.</p>
+        {allSet && (
+          <div style={{ marginBottom: 24 }}>
+            <Notice
+              kind="All set"
+              title="You're all set."
+              body="Every project of yours this semester is signed off or with your program lead."
+              action={<a className="btn btn-secondary" href="/">See the BU Spark! project gallery</a>}
+            />
+          </div>
+        )}
+
+        {rows === null ? (
+          <div role="alert" style={{ borderTop: "2px solid var(--ink)", padding: "22px 4px" }}>
+            <p style={{ margin: "0 0 12px", fontWeight: 600 }}>Your wrap-ups didn&rsquo;t load.</p>
+            <a className="btn btn-secondary" href="/wrap-up">Retry</a>
+          </div>
+        ) : now.length === 0 ? (
+          <div style={{ borderTop: "2px solid var(--ink)", padding: "22px 4px", borderBottom: "1px solid var(--line)" }}>
+            <p style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600 }}>No wrap-ups for {term} yet.</p>
+            <p style={{ margin: "0 0 14px", color: "var(--ink-2)" }}>
+              When your program lead sends you a wrap-up link it shows up here. You can also start one yourself.
+            </p>
+            <Link className="btn btn-primary pm-wide-phone" href={unlistedHref}>Start a wrap-up</Link>
           </div>
         ) : (
-          <>
-            <form method="post" action="/api/closeout/start" className="card co-card" style={{ marginTop: 22 }}>
-              <h2>Start a close-out</h2>
-              <p className="co-sub">Signed in as {email}. If your project is new to Spark!, your program lead adds it when they sign off.</p>
-              <input type="hidden" name="term" value={term} />
-              <label className="lab" htmlFor="cs-name">Project name <span className="req">*</span></label>
-              <input id="cs-name" name="name" className="fld" required maxLength={START_LIMITS.name} placeholder="e.g. Food Pantry Finder" />
-              <label className="lab" htmlFor="cs-pd" style={{ marginTop: 14 }}>Project description (PD) link <span style={{ fontWeight: 400, color: "var(--muted)" }}>· optional here, required before you submit</span></label>
-              <input id="cs-pd" name="pdUrl" type="url" inputMode="url" className="fld" maxLength={START_LIMITS.url} placeholder="https://docs.google.com/…" />
-              {error && <div role="alert" style={{ color: "var(--danger)", fontSize: 13.5, marginTop: 10 }}>{error}</div>}
-              <button type="submit" className="btn btn-dark" style={{ padding: "11px 18px", fontSize: 14, marginTop: 16 }}>
-                Continue
-              </button>
-            </form>
-
-            {mine.length > 0 && (
-              <section className="card co-card" style={{ marginTop: 16 }} aria-labelledby="cs-mine">
-                <h2 id="cs-mine">Your close-outs</h2>
-                <ul style={{ listStyle: "none", padding: 0, margin: "10px 0 0", display: "grid", gap: 8 }}>
-                  {mine.map((m) => {
-                    const expired = m.status === "open" && new Date(m.expiresAt).getTime() < Date.now();
-                    return (
-                      <li key={m.token} style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", fontSize: 14 }}>
-                        <Link href={`/contribute/${m.token}`} style={{ color: "var(--teal-deep, #0fa392)", fontWeight: 600, overflowWrap: "anywhere" }}>
-                          {m.title}
-                        </Link>
-                        <span style={{ color: "var(--sec)" }}>
-                          {m.term ?? ""} · {expired ? "Expired — start again above" : STATUS[m.status] ?? m.status}
-                          {m.newProject && m.status !== "approved" ? " · new project" : ""}
-                        </span>
-                        {m.discardable && <DiscardButton token={m.token} title={m.title} />}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            )}
-            <p className="hint" style={{ marginTop: 16 }}>
-              Not you? <a href="/api/auth/signout">Sign out</a>.
-            </p>
-          </>
+          <div style={{ borderTop: "2px solid var(--ink)" }}>
+            {now.map((r) => <Row key={r.token} r={r} />)}
+          </div>
         )}
-        <p style={{ fontSize: 14, color: "#6a6f74", lineHeight: 1.55, margin: "18px 0 0" }}>
-          Questions? Email <a href={`mailto:${REPLY_TO}`} style={{ color: "#0fa392" }}>{REPLY_TO}</a>.
+
+        <p style={{ margin: "28px 0 0", display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          <Link className="link" href={unlistedHref} style={{ minHeight: 48, display: "inline-flex", alignItems: "center", fontSize: 16 }}>
+            My project isn&rsquo;t listed
+          </Link>
+          <span className="pm-desk" style={{ color: "var(--ink-3)" }}>
+            · start its wrap-up here. Your program lead adds it when they sign off.
+          </span>
+        </p>
+
+        {earlier.length > 0 && (
+          <section aria-labelledby="pm-earlier" style={{ marginTop: 48 }}>
+            <h2 id="pm-earlier" style={{ margin: "0 0 10px", font: "600 18px var(--display)" }}>Earlier semesters</h2>
+            <div style={{ borderTop: "2px solid var(--ink)" }}>
+              {earlier.map((r) => <Row key={r.token} r={r} showTerm />)}
+            </div>
+          </section>
+        )}
+
+        <details style={{ marginTop: 48 }}>
+          <summary style={{ cursor: "pointer", font: "600 16px var(--display)", minHeight: 44, display: "flex", alignItems: "center" }}>
+            What to have ready
+          </summary>
+          <Guide term={term} />
+        </details>
+        <p style={{ margin: "24px 0 0", color: "var(--ink-3)" }}>
+          Questions? Email <a className="link" href={`mailto:${REPLY_TO}`}>{REPLY_TO}</a>.
         </p>
       </main>
+    </PmPage>
+  );
+}
+
+type RowData = MyWrapUp & { lead: string | null; state: WrapUpState };
+
+function Row({ r, showTerm = false }: { r: RowData; showTerm?: boolean }) {
+  // A past semester can't be restarted from here (/api/closeout/start uses this
+  // semester for a PM), so its expired link just opens its notice.
+  const action = showTerm && pmAction(r.state) === "start_again" ? "view" : pmAction(r.state);
+  const expired = r.state.tags.includes("link_expired");
+  const meta = [
+    showTerm ? r.term : null,
+    r.lead ? `Lead: ${r.lead}` : null,
+    r.state.key === "with_lead"
+      ? `Sent ${shortDate(r.submittedAt)} · Nothing for you to do`
+      : r.state.key === "signed_off"
+        ? `Signed off ${shortDate(r.reviewedAt)}`
+        : expired
+          ? `Link expired ${shortDate(r.expiresAt)}`
+          : `Due ${shortDate(r.expiresAt)}`,
+  ].filter(Boolean).join(" · ");
+  const primary = action !== "view";
+  return (
+    <div className="pm-row">
+      <div style={{ minWidth: 0 }}>
+        <h2>{r.title}</h2>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", color: "var(--ink-2)" }}>
+          <StatePill state={{ ...r.state, tags: r.state.tags.filter((t) => t !== "started_by_pm") }} withTags />
+          <span>{meta}</span>
+          {r.discardable && <DiscardButton token={r.token} title={r.title} images={r.imageCount} />}
+        </div>
+        {r.state.tags.includes("sent_back") && r.reviewNote && (
+          <p style={{ margin: "10px 0 0", paddingLeft: 12, borderLeft: "2px solid var(--amber-ink)", color: "var(--ink-2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {r.lead ?? "Your program lead"}: &ldquo;{r.reviewNote}&rdquo;
+          </p>
+        )}
+      </div>
+      {action === "start_again" ? (
+        // Same door as "My project isn't listed": an expired draft this PM started is
+        // revived with its edits; an emailed one is replaced by a fresh link.
+        <form method="post" action="/api/closeout/start">
+          <input type="hidden" name="name" value={r.startName || r.title} />
+          {r.term && <input type="hidden" name="term" value={r.term} /> /* honoured for admins only */}
+          <button type="submit" className="btn btn-primary">Start again</button>
+        </form>
+      ) : (
+        <Link className={`btn ${primary ? "btn-primary" : "btn-secondary"}`} href={`/contribute/${r.token}`}>
+          {PM_ACTION_LABEL[action]}
+        </Link>
+      )}
     </div>
+  );
+}
+
+function Guide({ term }: { term: string }) {
+  const h3 = { margin: "20px 0 6px", font: "600 15px var(--display)" } as const;
+  const list = { margin: 0, paddingLeft: 20, lineHeight: 1.6 } as const;
+  return (
+    <div style={{ color: "var(--ink)" }}>
+      <h3 style={h3}>Have these ready <span style={{ font: "400 13px var(--body)", color: "var(--ink-3)" }}>· about 15 minutes</span></h3>
+      <ul style={list}>
+        <li>Your <strong>project brief (PD)</strong> link, with General access set to <strong>Anyone with the link</strong> (Viewer). The form checks this.</li>
+        <li>A <strong>public summary</strong> of 2 to 4 sentences. The brief&rsquo;s &ldquo;Project Description&rdquo; section is a good start.</li>
+        <li>The <strong>tech</strong>, the <strong>repository</strong> link (and whether the code is public), and the <strong>live site</strong> if there is one.</li>
+        <li>Links to the {term} <strong>final presentation</strong> and <strong>final report</strong>.</li>
+        <li>Up to <strong>4 screenshots</strong>: the interface, charts, analysis results or Figma wireframes.</li>
+        <li>Your <strong>team</strong>: names, GitHub usernames and BU emails. Staff only; never in the gallery.</li>
+        <li>Your <strong>client contacts</strong>: name, email and role. Private; never shown publicly.</li>
+        <li>
+          Projects are named <strong>Client: Project</strong>, for example <em>City of Boston: Bus Equity</em>. The client
+          organisation is the organisation, not your contact person.
+        </li>
+      </ul>
+      <h3 style={h3}>How it works</h3>
+      <ol style={list}>
+        <li>Sign in with your BU Google account and open your project, or start one if it isn&rsquo;t listed.</li>
+        <li>Fill in the form. It saves as you go, so you can stop and come back from this page.</li>
+        <li>Choose your program lead and press <strong>Submit for sign-off</strong>.</li>
+        <li>Your program lead signs it off, or sends it back with a note. If it comes back, fix what they asked and send it again.</li>
+        <li>Once it is signed off, your program lead decides when it appears in the BU Spark! project gallery.</li>
+      </ol>
+      <p style={{ margin: "14px 0 0", color: "var(--ink-3)" }}>
+        Continuing next semester? Wrap up again then. Each semester keeps its own presentation, report and team.
+      </p>
+    </div>
+  );
+}
+
+function SignedOut({ term, error }: { term: string; error: string | null }) {
+  return (
+    <PmPage header={<PmHeader home />}>
+      <main className="pm-main">
+        <div style={eyebrow}>{term} wrap-up</div>
+        <h1 className="pm-h1">Wrap up your project</h1>
+        <p style={{ margin: "0 0 28px", fontSize: 16, color: "var(--ink-2)", maxWidth: 620 }}>
+          PMs: confirm your project&rsquo;s summary, links, tech, team and screenshots for {term} and send it to your
+          program lead for sign-off. Nothing changes in the BU Spark! project gallery until they approve it.
+        </p>
+        {error && (
+          <p role="alert" style={{ margin: "0 0 20px", padding: "12px 16px", background: "var(--red-fill)", color: "var(--red-ink)", borderRadius: 8 }}>
+            {error}
+          </p>
+        )}
+        <a className="btn btn-primary pm-wide-phone" href={`/login?callbackUrl=${encodeURIComponent("/wrap-up")}`}>
+          Sign in with your BU Google account
+        </a>
+        <p style={{ margin: "10px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
+          Use your @bu.edu account. This does not give access to anything else.
+        </p>
+        <section className="pm-section" style={{ marginTop: 40 }} aria-label="What to have ready">
+          <Guide term={term} />
+        </section>
+        <p style={{ margin: "24px 0 0", color: "var(--ink-3)" }}>
+          Questions? Email <a className="link" href={`mailto:${REPLY_TO}`}>{REPLY_TO}</a>.
+        </p>
+      </main>
+    </PmPage>
   );
 }
