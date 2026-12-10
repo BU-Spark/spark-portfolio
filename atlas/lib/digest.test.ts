@@ -1,173 +1,138 @@
 import { describe, it, expect } from "vitest";
-import { buildDigest, closeoutLeadLines, hasActionableWork, type DigestInput } from "./digest";
+import { buildDigest, leadLines, hasActionableWork, type DigestInput } from "./digest";
+
+const NOW = Date.parse("2026-12-14T14:00:00Z");
+const daysAgo = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
 
 const base: DigestInput = {
   orgLabel: "Spark!",
-  waiting: { screenshots: 0, nudge: 0, inbox: 0, draft: 0, suggestion: 0 },
-  readyToPublish: 0,
-  oldestDays: 0,
-  backlog: [],
+  homeUrl: "https://atlas.test/admin",
+  leads: [],
+  team: 0,
+  withPms: 0,
+  expired: 0,
+  since: [],
+  now: NOW,
 };
-
 const input = (over: Partial<DigestInput>): DigestInput => ({ ...base, ...over });
 
 describe("hasActionableWork", () => {
-  // The load-bearing behaviour of the whole feature. Real prod numbers today: zero
-  // upload requests, zero pending inbox rows, nothing created in 30 days, and 100%
-  // of projects missing images. If a non-empty backlog counted as actionable, the
-  // digest would fire every week with a byte-identical message and get muted.
-  it("does not fire on backlog alone", () => {
-    expect(
-      hasActionableWork(
-        input({ backlog: [{ label: "Images", now: 170, was: 170 }] })
-      )
-    ).toBe(false);
+  // The load-bearing behaviour: the "since" half is near-static, so it must never
+  // make the digest post on its own, or the same message goes out every week.
+  it("does not fire on the running counts alone", () => {
+    expect(hasActionableWork(input({ since: [{ label: "Missing info", unit: "projects", now: 38, was: 43 }] }))).toBe(false);
   });
 
-  it("fires on any single waiting item", () => {
-    for (const k of ["screenshots", "nudge", "inbox", "draft", "suggestion"] as const) {
-      expect(hasActionableWork(input({ waiting: { ...base.waiting, [k]: 1 } }))).toBe(true);
-    }
-  });
-
-  it("does not fire when nothing at all is pending", () => {
+  it("is silent when every waiting count is zero", () => {
     expect(hasActionableWork(base)).toBe(false);
+  });
+
+  it("fires on any one waiting count", () => {
+    expect(hasActionableWork(input({ leads: [{ name: "M. Chen", count: 1, oldest: daysAgo(1) }] }))).toBe(true);
+    expect(hasActionableWork(input({ team: 1 }))).toBe(true);
+    expect(hasActionableWork(input({ withPms: 1 }))).toBe(true);
+    expect(hasActionableWork(input({ expired: 1 }))).toBe(true);
   });
 });
 
 describe("buildDigest", () => {
-  it("omits zero rows entirely rather than listing them", () => {
-    const text = buildDigest(input({ waiting: { ...base.waiting, inbox: 2 } }));
-    expect(text).toContain("2 tracker rows to triage");
-    // A list of zeroes reads as "nothing to do" and pushes real items below the fold.
-    expect(text).not.toContain("screenshot set");
-    expect(text).not.toContain("upload link");
-  });
-
-  it("lists pending community suggestions", () => {
-    const text = buildDigest(input({ waiting: { ...base.waiting, suggestion: 3 } }));
-    expect(text).toContain("3 community suggestions to review");
-  });
-
-  it("separates publishable drafts from blocked ones", () => {
-    const text = buildDigest(
-      input({ waiting: { ...base.waiting, draft: 30 }, readyToPublish: 23 })
-    );
-    expect(text).toContain("23 drafts ready to publish now");
-    // 30 total - 23 ready = 7 blocked; the two need different work, so one combined
-    // "30 drafts" line would hide the fact that 23 are one click from done.
-    expect(text).toContain("7 drafts blocked");
-  });
-
-  it("never emits a negative blocked count when every draft is publishable", () => {
-    const text = buildDigest(
-      input({ waiting: { ...base.waiting, draft: 5 }, readyToPublish: 5 })
-    );
-    expect(text).toContain("5 drafts ready to publish now");
-    expect(text).not.toMatch(/-\d+ drafts blocked/);
-    expect(text).not.toContain("0 drafts blocked");
-  });
-
-  it("renders a downward delta as a decrease, not a sentiment", () => {
+  it("renders the mockup's message", () => {
     const text = buildDigest(
       input({
-        waiting: { ...base.waiting, inbox: 1 },
-        backlog: [{ label: "GitHub repo", now: 24, was: 26 }],
-      })
-    );
-    expect(text).toContain("↓2");
-    expect(text).toContain("1 moved since last week");
-  });
-
-  it("marks an unchanged backlog as unchanged", () => {
-    const text = buildDigest(
-      input({
-        waiting: { ...base.waiting, inbox: 1 },
-        backlog: [{ label: "Images", now: 170, was: 170 }],
-      })
-    );
-    expect(text).toContain("unchanged since last week");
-    expect(text).toContain("—");
-  });
-
-  // First ever run has no snapshot to diff against. It must still render, without
-  // implying a delta of zero — "170 → 170" on week one would be a lie, and so would
-  // calling it "unchanged since last week" when there was no last week.
-  it("omits the was-column on the first run and does not claim it is unchanged", () => {
-    const text = buildDigest(
-      input({
-        waiting: { ...base.waiting, inbox: 1 },
-        backlog: [{ label: "Images", now: 170, was: null }],
-      })
-    );
-    expect(text).toContain("no images");
-    expect(text).toContain("first digest");
-    expect(text).not.toContain("unchanged since last week");
-    expect(text).not.toContain("→");
-    expect(text).not.toContain("↓");
-    expect(text).not.toContain("↑");
-  });
-
-  it("leaves no trailing whitespace inside the code block", () => {
-    const text = buildDigest(
-      input({
-        waiting: { ...base.waiting, inbox: 1 },
-        backlog: [
-          { label: "Images", now: 170, was: null },
-          { label: "GitHub repo", now: 24, was: 26 },
+        leads: [
+          { name: "J. Okafor", count: 5, oldest: daysAgo(8) },
+          { name: "M. Chen", count: 3, oldest: daysAgo(3) },
+        ],
+        team: 4,
+        withPms: 9,
+        expired: 2,
+        since: [
+          { label: "Signed off", now: 14, was: 8 },
+          { label: "Missing info", unit: "projects", now: 38, was: 43 },
+          { label: "Needs matching", unit: "rows", now: 4, was: 0 },
         ],
       })
     );
-    for (const line of text.split("\n")) {
-      expect(line).toBe(line.trimEnd());
-    }
+    expect(text).toBe(
+      [
+        "*Waiting on people this week*",
+        "> J. Okafor: *5* need you · oldest 8 days",
+        "> M. Chen: *3* need you · oldest 3 days",
+        "> Spark! team: *4* need the team",
+        "> 9 wrap-ups are with PMs · 2 links expired",
+        "*Since last Monday*",
+        "> Signed off: 14 (+6)",
+        "> Missing info: 38 projects (−5)",
+        "> Needs matching: 4 rows (+4)",
+        "<https://atlas.test/admin|Open Home>",
+      ].join("\n")
+    );
   });
 
-  it("calls out a stale oldest item only past a fortnight", () => {
-    const stale = buildDigest(input({ waiting: { ...base.waiting, draft: 1 }, oldestDays: 60 }));
-    expect(stale).toContain("60 days");
-    const fresh = buildDigest(input({ waiting: { ...base.waiting, draft: 1 }, oldestDays: 3 }));
-    expect(fresh).not.toContain("Oldest item");
+  it("leaves out zero lines and uses the singular", () => {
+    const text = buildDigest(
+      input({
+        leads: [{ name: "M. Chen", count: 1, oldest: daysAgo(0) }],
+        expired: 1,
+        since: [{ label: "Missing info", unit: "projects", now: 1, was: 1 }],
+      })
+    );
+    expect(text).toContain("> M. Chen: *1* needs you · oldest today");
+    expect(text).not.toContain("team:");
+    expect(text).toContain("> 1 link expired");
+    expect(text).not.toContain("with PM");
+    expect(text).toContain("> Missing info: 1 project (no change)");
+  });
+
+  it("shows no delta on a first run", () => {
+    expect(buildDigest(input({ team: 1, since: [{ label: "Signed off", now: 3, was: null }] }))).toContain("> Signed off: 3\n");
+  });
+
+  it("escapes Slack control characters in names", () => {
+    expect(buildDigest(input({ leads: [{ name: "A <b> & C", count: 2, oldest: daysAgo(1) }] }))).toContain("A &lt;b&gt; &amp; C");
   });
 });
 
-describe("close-outs waiting on a lead", () => {
+describe("leadLines", () => {
   const leads = [
-    { name: "Alex Example", email: "alex@example.edu" },
-    { name: "Sam Sample", email: "sam@example.edu" },
+    { name: "M. Chen", email: "mchen@bu.edu" },
+    { name: "J. Okafor", email: "jo@bu.edu" },
   ];
 
-  it("maps lead emails to names, merges case variants, most waiting first", () => {
-    expect(
-      closeoutLeadLines(
-        [
-          { lead: "alex@example.edu", count: 1 },
-          { lead: "SAM@example.edu", count: 2 },
-          { lead: "sam@example.edu", count: 1 },
-        ],
-        leads
-      )
-    ).toEqual([
-      { name: "Sam Sample", count: 3 },
-      { name: "Alex Example", count: 1 },
-    ]);
+  it("maps emails to names, most waiting first, and never outputs an address", () => {
+    const { lines, unassigned } = leadLines(
+      [
+        { lead: "MChen@bu.edu", count: 2, oldest: daysAgo(3) },
+        { lead: "jo@bu.edu", count: 5, oldest: daysAgo(8) },
+      ],
+      leads
+    );
+    expect(lines.map((l) => [l.name, l.count])).toEqual([["J. Okafor", 5], ["M. Chen", 2]]);
+    expect(unassigned).toBe(0);
+    expect(JSON.stringify(lines)).not.toContain("@");
   });
 
-  it("never falls back to the email for a lead missing from Settings", () => {
-    const out = closeoutLeadLines([{ lead: "gone@example.edu", count: 2 }, { lead: null, count: 1 }], leads);
-    expect(JSON.stringify(out)).not.toContain("@");
-    expect(out.map((l) => l.name)).toEqual(["a lead not in Settings", "no lead chosen"]);
+  it("wrap-ups with no lead, or a lead not on the Settings list, go to the team", () => {
+    const { lines, unassigned } = leadLines(
+      [
+        { lead: null, count: 1, oldest: daysAgo(1) },
+        { lead: "gone@bu.edu", count: 2, oldest: daysAgo(1) },
+        { lead: "jo@bu.edu", count: 0, oldest: daysAgo(1) },
+      ],
+      leads
+    );
+    expect(lines).toEqual([]);
+    expect(unassigned).toBe(3);
   });
 
-  it("renders one line per lead and counts as actionable on its own", () => {
-    const inp = input({ closeoutsByLead: [{ name: "Sam Sample", count: 2 }, { name: "Alex <Example>", count: 1 }] });
-    expect(hasActionableWork(inp)).toBe(true);
-    const text = buildDigest(inp);
-    expect(text).toContain("• 2 close-outs waiting on Sam Sample");
-    expect(text).toContain("• 1 close-out waiting on Alex &lt;Example&gt;");
-  });
-
-  it("an empty list stays silent", () => {
-    expect(hasActionableWork(input({ closeoutsByLead: [] }))).toBe(false);
+  it("two rows for one lead merge and keep the older start", () => {
+    const { lines } = leadLines(
+      [
+        { lead: "jo@bu.edu", count: 1, oldest: daysAgo(2) },
+        { lead: "JO@bu.edu ", count: 1, oldest: daysAgo(9) },
+      ],
+      leads
+    );
+    expect(lines).toEqual([{ name: "J. Okafor", count: 2, oldest: daysAgo(9) }]);
   });
 });
