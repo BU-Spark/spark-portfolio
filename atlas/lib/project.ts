@@ -3,6 +3,7 @@
 import { semesterRank } from "./semester";
 import { courseLabel } from "./data";
 import type { Project, Run } from "./types";
+import { requiredToLeaveDraft } from "./missing-info";
 
 function uniq(xs: string[]): string[] {
   return [...new Set(xs.filter(Boolean))];
@@ -91,9 +92,12 @@ export function missingTeam(p: Project): string[] {
   return out;
 }
 
-/** The missingInfo() labels the projects page offers as gap filter chips. */
+/** The missingInfo() labels the projects page offers as gap filter chips.
+ *  @deprecated Legacy labels for unconverted screens (and their saved ?gap= URLs).
+ *  New code uses MISSING_FIELDS / missingFields() from lib/missing-info.ts. */
 export const GAP_FIELDS = ["Course", "Tech stack", "GitHub repo", "Description", "Images", "Topics", "Contributors"] as const;
 
+/** @deprecated Legacy gap labels; new code uses missingFields() (lib/missing-info.ts). */
 export function missingInfo(p: Project): string[] {
   const out: string[] = [];
   if (!p.runs.some((r) => r.course?.trim())) out.push("Course");
@@ -120,13 +124,12 @@ export function reviewFlags(p: Project): string[] {
   return out;
 }
 
-// Fields a draft must have before it can be published (publish gate).
-// Returns the blockers as human-readable strings; empty array = ready to publish.
-export function publishBlockers(p: Pick<Project, "blurb" | "runs">): string[] {
-  const out: string[] = [];
-  if (!p.blurb?.trim()) out.push("description");
-  if (!p.runs.some((r) => r.term && r.course?.trim())) out.push("course & term");
-  return out;
+// What stops a project leaving Draft (the server-side gate on every visibility
+// change). Thin wrapper over requiredToLeaveDraft() in lib/missing-info.ts, which
+// owns the rule: Public summary, Client organisation, and a semester with course
+// and term. Empty array = may leave Draft.
+export function publishBlockers(p: Pick<Project, "blurb" | "partner" | "runs">): string[] {
+  return requiredToLeaveDraft(p);
 }
 
 // ── Title aliases ────────────────────────────────────────────────────────────

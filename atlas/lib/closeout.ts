@@ -9,6 +9,7 @@
 //   mergeClientContacts — the PM's client contacts onto projects.contacts
 import { syncHolds } from "./pd-check";
 import { publishBlockers } from "./project";
+import { LEAVE_DRAFT_SEMESTER } from "./missing-info";
 import type { ProjectContact, Run } from "./types";
 
 // Where a PM asks for a fix nobody can make from the form. Not "reply to the email":
@@ -238,9 +239,11 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
     block("pdPublic", "Confirm the PD is shared as \"Anyone with the link\" can view.");
   }
   const runs = ctx.newProject ? [{ term: ctx.newProject.term, course: d.course, discipline: "", students: [] }] : ctx.runs;
-  for (const b of publishBlockers({ blurb: d.blurb, runs })) {
-    if (b === "description") block("blurb", "Add a description of the project.");
-    else if (!ctx.newProject) block("project", `This project has no ${b} on record. Email ${CONTACT_EMAIL} with the project name and we'll fix it.`);
+  for (const b of publishBlockers({ blurb: d.blurb, partner: d.partner, runs })) {
+    if (b === "Public summary") block("blurb", "Add a description of the project.");
+    // Client organisation is the lead's to fix at sign-off for an existing project,
+    // and a new one is already blocked on it above, so it never blocks the PM here.
+    else if (b === LEAVE_DRAFT_SEMESTER && !ctx.newProject) block("project", `This project has no course & term on record. Email ${CONTACT_EMAIL} with the project name and we'll fix it.`);
   }
 
   if (d.tech.length > LIMITS.techTags) block("tech", `At most ${LIMITS.techTags} technologies.`);

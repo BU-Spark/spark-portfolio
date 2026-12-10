@@ -117,7 +117,7 @@ export async function POST(req: Request) {
       ? "internal"
       : "hidden";
   if (storedVisibility !== "hidden") {
-    const blockers = publishBlockers({ blurb: project.blurb, runs });
+    const blockers = publishBlockers({ blurb: project.blurb, partner: project.partner, runs });
     if (blockers.length) {
       return Response.json(
         { error: `Cannot publish: missing ${blockers.join(", ")}. Add it, or set Visibility to Draft.` },

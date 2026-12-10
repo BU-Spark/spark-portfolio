@@ -79,26 +79,32 @@ a.btn, a.btn-sm, a.tab { text-decoration: none; }
 .fld {
   width: 100%;
   box-sizing: border-box;
-  padding: 11px 13px;
+  height: var(--input-h);
+  padding: 0 10px;
   border: 1px solid var(--field);
-  border-radius: 7px;
-  font-size: 14.5px;
-  font-family: var(--body);
+  border-radius: var(--r-input);
+  font: 400 14px var(--body);
   background: #fff;
   color: var(--ink);
-  outline: none;
-  transition: border-color 0.15s;
 }
 .fld:focus {
-  border-color: var(--accent);
+  border-color: var(--teal-deep);
+}
+.fld[aria-invalid="true"] {
+  border-color: var(--red-ink);
 }
 textarea.fld {
+  height: auto;
   min-height: 84px;
-  line-height: 1.5;
+  padding: 8px 10px;
+  line-height: 1.45;
   resize: vertical;
 }
+select[multiple].fld {
+  height: auto;
+}
 .fld::placeholder {
-  color: #aeaeae;
+  color: var(--ink-4);
 }
 
 /* ── Gallery responsive layout ──────────────────────────────────────────────
@@ -449,27 +455,97 @@ textarea.fld {
    classes instead of repeating inline styles.
    ============================================================ */
 :root {
-  --accent-d: #0a7d70;
-  --ink: #16191c;
-  --sec: #6a6f74;
-  --muted: #8a8a8a;
-  --faint: #9a9a9a;
-  --line: #e6e6e6;
-  --rowsep: #f1f1f1;
-  --field: #d8d8d8;
-  --bg: #f4f5f4;
-  --dark: #0e1211;
-  --amber-ink: #9a6a00;
-  --amber-bg: #fdf3dd;
-  --amber-bg2: #fbf0d6;
-  --amber-line: #f3e2b3;
-  --ok-ink: #1f7a4d;
-  --ok-bg: #e4f4ec;
-  --ok-line: #bfe6cf;
+  /* ── Redesign tokens (atlas-design-screens README "Design tokens") ── */
+  --teal: #0fb6a0;        /* primary fill, rail badge, progress */
+  --teal-deep: #0a8576;   /* links, focus ring, text actions, BU-visible label */
+  --teal-ink: #063e37;    /* rail, Public label, text on teal */
+  --rail-tile: #042b26;
+  --rail-text: #d6e6e2;
+  --ink: #10201d;
+  --ink-2: #3a4744;
+  --ink-3: #677470;
+  --ink-4: #93a09b;
+  --field: #cfd6d1;
+  --line: #e3e7e3;
+  --line-soft: #eef1ee;
+  --page: #fbfaf7;
+  --hover: #f1f5f2;
+  --teal-tint: #eaf6f3;
+  --teal-tint-2: #d9f3ee;
+  --amber-ink: #7a4d00;
+  --amber-fill: #fbf1d9;
+  --red-ink: #9b2219;
+  --red-fill: #fbe9e7;
   --danger: #b3261e;
+
+  /* type scale */
+  --fs-hero: 64px;          /* public hero */
+  --fs-public-title: 56px;  /* public project title */
+  --fs-title: 44px;         /* page title (40px detail, 30px phone) */
+  --fs-title-detail: 40px;
+  --fs-title-phone: 30px;
+  --fs-section: 18px;
+  --fs-row: 16px;
+  --fs-body: 14px;
+  --fs-help: 13px;
+  --fs-mono: 11px;
+
+  /* shape */
+  --r-btn: 6px;
+  --r-input: 6px;
+  --r-card: 8px;
+  --r-dialog: 10px;
+  --r-chip: 4px;
+  --r-tag: 3px;
+  --r-pill: 999px;
+  --shadow-dialog: 0 12px 40px rgba(16, 32, 29, .18);
+  --btn-h: 36px;
+  --input-h: 36px;
+
+  /* Legacy names unconverted screens still read, mapped onto the new palette.
+     --accent itself stays #0fa392 above: the public gallery's focus ring and
+     selection use it and must not change. */
+  --accent-d: var(--teal-deep);
+  --sec: var(--ink-2);
+  --muted: var(--ink-3);
+  --faint: var(--ink-4);
+  --rowsep: var(--line-soft);
+  --bg: var(--page);
+  --dark: var(--teal-ink);
+  --amber-bg: var(--amber-fill);
+  --amber-bg2: var(--amber-fill);
+  --amber-line: #efdcae;
+  --ok-ink: var(--teal-ink);
+  --ok-bg: var(--teal-tint);
+  --ok-line: var(--teal-tint-2);
   --col: 1080px;
 }
+@media (max-width: 1100px) { :root { --btn-h: 44px; } }
+@media (max-width: 600px) { :root { --btn-h: 48px; --input-h: 48px; } }
+
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* Redesigned surfaces. Admin pages sit under .spark-control (app/admin/layout);
+   every other redesigned page (PM, public project page, sign-in, not-found) wraps
+   its root in .atlas. The public gallery (/) and /cds wear neither, so nothing
+   here reaches them. */
+.atlas {
+  --accent: var(--teal-deep);
+  min-height: 100vh;
+  background: var(--page);
+  color: var(--ink);
+  font: 400 var(--fs-body)/1.45 var(--body);
+}
+.spark-control { --accent: var(--teal-deep); }
+.atlas :focus-visible,
+.spark-control :focus-visible { outline: 2px solid var(--teal-deep); outline-offset: 2px; }
+/* Text link: teal-deep, ink-teal on hover. */
+.link { color: var(--teal-deep); font-weight: 500; }
+.link:hover { color: var(--teal-ink); }
+/* Whole-row links (queue rows, list rows): hover tint, focus ring inside the row. */
+.row-hover:hover { background: var(--hover); }
+.row-hover:focus-visible { outline: 2px solid var(--teal-deep); outline-offset: -2px; }
+
 .mono { font-family: var(--mono); }
 
 /* Header chrome */
@@ -504,7 +580,7 @@ h1.page { font-family: var(--display); font-size: 30px; font-weight: 700; letter
 /* Cards & sections */
 .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; }
 .card.inset { background: #fbfbfb; }
-.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+.eyebrow { font: 500 var(--fs-mono) var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .section-label { margin: 0 0 14px; }
 .divider-label { display: flex; align-items: center; gap: 14px; margin: 34px 0 16px; }
 .divider-label .ln { flex: 1; height: 1px; background: var(--line); }
@@ -512,20 +588,40 @@ h1.page { font-family: var(--display); font-size: 30px; font-weight: 700; letter
 .divider-label .tx.neutral { color: var(--faint); }
 
 /* Buttons */
-.btn { display: inline-flex; align-items: center; gap: 9px; cursor: pointer; border: none; border-radius: 7px; white-space: nowrap; font-family: var(--display); font-size: 15px; font-weight: 600; padding: 13px 22px; transition: transform .15s, box-shadow .15s, background .15s; }
-.btn-dark { background: var(--ink); color: #fff; box-shadow: 0 4px 14px rgba(14,18,17,0.12); }
-.btn-dark:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(14,18,17,0.18); }
-.btn-dark[disabled] { background: #cfcfcf; cursor: not-allowed; box-shadow: none; transform: none; }
-.btn-accent { background: var(--accent-d); color: #fff; }
-.btn-accent:hover { transform: translateY(-2px); }
-.btn-ghost { background: #fff; color: #55595e; border: 1px solid var(--field); font-weight: 500; }
-.btn-ghost:hover { border-color: #bdbdbd; }
-.btn .plus { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #08110f; font-size: 18px; line-height: 1; }
-.btn-sm { font-family: var(--mono); font-size: 11.5px; font-weight: 600; padding: 7px 14px; border-radius: 6px; cursor: pointer; border: 1px solid var(--field); background: #fff; color: #55595e; transition: all .15s; white-space: nowrap; }
-.btn-sm:hover { border-color: #bdbdbd; }
-.btn-sm.accent { background: var(--accent-d); color: #fff; border-color: transparent; }
-.btn-sm.teal-out { color: var(--accent); border-color: var(--accent); }
-.tlink { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--accent); cursor: pointer; background: none; border: none; padding: 0; }
+/* One button scale (README "Buttons"): 36px (44 tablet, 48 phone via --btn-h),
+   14px side padding, 6px radius. Use .btn + one of .btn-primary / .btn-secondary
+   (the default) / .btn-danger. The old names below are aliases so unconverted
+   screens pick up the new look without edits:
+     primary   ← .btn-dark .btn-teal .btn-accent .btn-sm.accent .btn-sm.teal
+     secondary ← .btn-ghost .btn-sm .btn-sm.teal-out
+     danger    ← .modal__danger
+   A disabled button always has its reason written beside it. */
+.btn, .btn-sm {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
+  box-sizing: border-box; height: var(--btn-h); padding: 0 14px; border-radius: var(--r-btn);
+  border: 1px solid var(--field); background: #fff; color: var(--ink);
+  font: 500 14px/1 var(--body); white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+.btn:hover, .btn-sm:hover { border-color: var(--ink); }
+.btn-primary, .btn-dark, .btn-teal, .btn-accent, .btn-sm.accent, .btn-sm.teal {
+  background: var(--teal); border-color: var(--teal); color: var(--teal-ink); font-weight: 600;
+}
+.btn-primary:hover, .btn-dark:hover, .btn-teal:hover, .btn-accent:hover, .btn-sm.accent:hover, .btn-sm.teal:hover {
+  background: var(--teal-deep); border-color: var(--teal-deep); color: #fff;
+}
+.btn-danger, .modal__danger, .btn-sm.modal__danger {
+  background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600;
+}
+.btn-danger:hover, .modal__danger:hover, .btn-sm.modal__danger:hover { background: #8f1e18; border-color: #8f1e18; color: #fff; }
+.btn-sm.teal-out { color: var(--teal-deep); }
+.btn:disabled, .btn[aria-disabled="true"], .btn-sm:disabled, .btn-sm[aria-disabled="true"],
+.btn:disabled:hover, .btn-sm:disabled:hover {
+  background: var(--line-soft); border-color: var(--line); color: var(--ink-4); cursor: not-allowed;
+}
+.btn .plus { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--teal-ink); color: #fff; font-size: 15px; line-height: 1; }
+/* Text action (a button that reads as a link). */
+.tlink { font: 500 14px var(--body); color: var(--teal-deep); cursor: pointer; background: none; border: none; padding: 0; min-height: 24px; }
+.tlink:hover { color: var(--teal-ink); }
 .xbtn { border: none; background: none; cursor: pointer; color: #b3b3b3; font-size: 18px; line-height: 1; transition: color .15s; padding: 2px 4px; }
 .xbtn:hover { color: var(--danger); }
 
@@ -584,8 +680,10 @@ select.fld { cursor: pointer; }
 .toast-hidden { display: none; }
 
 /* Skeleton */
-.sk { background: linear-gradient(90deg,#eef0ef 0%,#f6f7f6 50%,#eef0ef 100%); background-size: 200% 100%; border-radius: 6px; animation: shimmer 1.3s ease-in-out infinite; }
-@keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+/* Skeleton pulse (README "Motion"): 1.4s ease-in-out, opacity 1 → .45. */
+.sk { background: var(--line-soft); border-radius: var(--r-tag); animation: sk-pulse 1.4s ease-in-out infinite; }
+@keyframes sk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
 
 /* Tabs */
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; }

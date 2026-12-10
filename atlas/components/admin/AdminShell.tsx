@@ -1,59 +1,53 @@
 "use client";
-// Decides the admin frame based on route. Everything sits under `.spark-control`
-// (so the redesign tokens apply), but /admin/login renders full-bleed with no
-// rail/canvas grid — it has its own dark teal-glow backdrop. Every other route
-// gets the persistent rail + scrolling canvas.
+// Decides the admin frame based on route. Everything sits under `.spark-control`.
+// /admin/login renders full-bleed with no rail; every other route gets the rail
+// and the page canvas.
 //
-// `hasActor` comes from the server layout. When it's false on a non-login route the
-// person holds a session cookie but has no row in `users` — either they were just
-// removed, or the row was deleted while they were signed in. Middleware can't catch
-// that (it only sees the JWT), so we show it here instead of rendering an admin UI
-// whose every API call would 401.
+// `hasActor` comes from the server layout. When it's false on a non-login route
+// the person holds a session but is not an admin: most often a PM or any other
+// BU account that followed an admin link, occasionally an admin whose row was
+// removed mid-session. Middleware can't tell (it only sees the JWT), so the
+// "You don't have access to this" page (design: global.html) is shown here, and
+// the page itself never renders.
 import { usePathname } from "next/navigation";
 import AdminRail from "@/components/admin/AdminRail";
+
+export function NoAccess({ email }: { email: string | null }) {
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "48px 16px", background: "var(--page)" }}>
+      <div style={{ maxWidth: 520, width: "100%", background: "#fff", border: "1px solid var(--line)", borderRadius: 8, padding: 24 }}>
+        <h1 style={{ font: "600 24px var(--display)", margin: "0 0 6px" }}>You don&rsquo;t have access to this.</h1>
+        <p style={{ margin: "0 0 14px", color: "var(--ink-2)" }}>
+          {email ? <>You are signed in as {email}. </> : null}
+          This page is for BU Spark! staff. If you are wrapping up a project, your page is here:
+        </p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <a href="/wrap-up" className="btn btn-primary">Your projects this semester</a>
+          <a href="/" className="btn btn-secondary">Project gallery</a>
+        </div>
+      </div>
+    </main>
+  );
+}
 
 export default function AdminShell({
   children,
   hasActor = true,
+  signedInAs = null,
 }: {
   children: React.ReactNode;
   hasActor?: boolean;
+  /** The session email of a signed-in non-admin, for the no-access page. */
+  signedInAs?: string | null;
 }) {
   const pathname = usePathname() || "";
   if (pathname === "/admin/login") {
     return <div className="spark-control">{children}</div>;
   }
   if (!hasActor) {
-    // Wording deliberately covers BOTH ways to land here, because this component
-    // cannot tell them apart — it only receives a boolean.
-    //
-    //   (a) an admin whose `users` row was deleted mid-session, and
-    //   (b) since sign-in opened to the whole @bu.edu domain, ANY BU account that
-    //       simply navigated to /admin.
-    //
-    // (b) is now by far the common case and it used to be impossible, so the old
-    // copy — "your admin access has been removed" — told students they had lost
-    // something they never had. The route out is the gallery, not a support ticket.
     return (
-      <div className="spark-control" style={{ padding: "80px 24px", textAlign: "center" }}>
-        <h1 style={{ fontFamily: "var(--display)", fontSize: 24, marginBottom: 10 }}>
-          This area is for Spark! staff
-        </h1>
-        <p style={{ color: "var(--sec)", fontSize: 14.5, lineHeight: 1.6 }}>
-          You&rsquo;re signed in, but this account isn&rsquo;t on the admin list.
-          <br />
-          <a href="/" style={{ color: "var(--teal-deep)" }}>
-            Back to the gallery
-          </a>
-          {" · "}
-          <a href="/api/auth/signout" style={{ color: "var(--teal-deep)" }}>
-            Sign out
-          </a>
-          <br />
-          <span style={{ fontSize: 13 }}>
-            If you should have admin access, ask a super admin to add you.
-          </span>
-        </p>
+      <div className="spark-control">
+        <NoAccess email={signedInAs} />
       </div>
     );
   }

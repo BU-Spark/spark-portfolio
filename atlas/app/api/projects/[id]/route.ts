@@ -187,7 +187,8 @@ export async function PATCH(
     if (current) {
       const mergedBlurb = patch.blurb ?? current.blurb ?? "";
       const mergedRuns = patch.runs ?? current.runs ?? [];
-      const blockers = publishBlockers({ blurb: mergedBlurb, runs: mergedRuns });
+      const mergedPartner = patch.partner ?? current.partner ?? "";
+      const blockers = publishBlockers({ blurb: mergedBlurb, partner: mergedPartner, runs: mergedRuns });
       if (blockers.length) {
         return Response.json(
           { error: `Cannot publish: missing ${blockers.join(", ")}` },

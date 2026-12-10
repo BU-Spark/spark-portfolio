@@ -15,6 +15,10 @@ export interface ClientActor {
   email: string;
   org: string;
   isSuper: boolean;
+  /** Display name: the program-lead list's name, else the Google profile name. */
+  name?: string;
+  /** On the program-lead list (Settings), so wrap-ups can be addressed to them. */
+  isLead?: boolean;
 }
 
 const ActorContext = createContext<ClientActor | null>(null);
@@ -35,6 +39,12 @@ export function useActor(): ClientActor | null {
 }
 
 const LABELS: Record<string, string> = { spark: "Spark!", cds: "CDS" };
+
+/** "Super admin" / "Program lead" / "Admin" — the rail footer's role. */
+export function roleLabel(actor: ClientActor | null): string {
+  if (!actor) return "";
+  return actor.isSuper ? "Super admin" : actor.isLead ? "Program lead" : "Admin";
+}
 
 /** Human label for a team key — "Spark!" / "CDS", falling back to the raw key. */
 export function orgLabel(org: string | undefined | null): string {

@@ -207,6 +207,8 @@ Never derive one from another. This has already been the source of one near-miss
   `?dry=1` renders the message without posting or snapshotting.
 - The draft ready/blocked split in `listOpenApprovals` mirrors `publishBlockers()`
   in `lib/project.ts`. Keep the two in step. So does the `publish` kind's filter.
+  The rule itself lives in `requiredToLeaveDraft()` (`lib/missing-info.ts`): Public
+  summary, Client organisation, and a semester with course and term.
 - **`publish` kind ("Ready to publish"):** latest close-out approved, visibility
   `hidden`/`internal` (never `restricted` — that is a deliberate closed choice), no
   publish blockers. Publish goes through `PATCH /api/projects/[id]` so its gate and
@@ -235,8 +237,9 @@ Never derive one from another. This has already been the source of one near-miss
 ## PM-started close-outs (`/wrap-up`, migration 010; `/closeout` redirects)
 - `/wrap-up` is ONE permanent public URL (noindex). A PM signs in with any @bu.edu
   Google account — a session is identity only; admin authority is still `actor()`.
-  A signed-in non-admin is redirected out of every `/admin` page (layout) and gets
-  401/403 from `requireAdmin` (`isAdminActor` in `lib/authz.ts`).
+  A signed-in non-admin gets "You don't have access to this" on every `/admin` page
+  (layout → `AdminShell`; the page never renders) and 401/403 from `requireAdmin`
+  (`isAdminActor` in `lib/authz.ts`).
 - A start binds to an existing project only on an exact/alias match WITH a run this
   term AND the PM's email on file (run PM, term contributor, or a link already sent
   to them) — otherwise any BU account could open a pre-filled form carrying the
@@ -247,6 +250,17 @@ Never derive one from another. This has already been the source of one near-miss
   `coalesce(p.owner_org, u.org)`. Screenshot queries keep the inner join: the
   `upload_requests_project_or_org_chk` CHECK guarantees they always have a project.
 - Env: `CLOSEOUT_ORG` (validated against `ORGS`, default spark).
+
+## Redesign foundation (2026-12)
+- Tokens are on `:root` in `app/globals.css`; admin shell styles in
+  `app/admin/spark-control.css`; shared components in `components/ui/` (documented in
+  its README). Non-admin redesigned pages wrap their root in `.atlas`. The public
+  gallery (`/`) and `/cds` keep their old look: they use neither `.atlas` nor
+  `.spark-control`, and `--accent` on `:root` stays `#0fa392` for their focus ring.
+- Words, visibility labels and `wrapUpState()` live in `lib/labels.ts`; the seven
+  missing-info fields in `lib/missing-info.ts`.
+- Local testing: `ATLAS_DEV_LOGIN=1 npm run dev` adds a typed-email sign-in on `/login`
+  (`lib/auth-providers.ts`); it is dead code in any production build.
 
 ## Conventions worth knowing
 - Image keys are bare S3 keys in a `text[]`; resolve via `imageUrl()` / `/api/img/[...key]`.
