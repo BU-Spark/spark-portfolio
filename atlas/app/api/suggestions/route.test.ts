@@ -23,6 +23,7 @@ const db = {
   listSuggestions: vi.fn<Fn>(),
   getSuggestion: vi.fn<Fn>(async () => suggestion),
   reviewSuggestion: vi.fn<Fn>(async () => true),
+  reopenSuggestion: vi.fn<Fn>(async () => {}),
   // blurb already set, so it is kept; prodUrl and tech are blank, so they are written.
   getProjectAdmin: vi.fn<Fn>(async () => ({ id: "p1", blurb: "Old summary", prodUrl: "", tech: [], topics: [], repoUrl: "", clientDesc: "" })),
   updateProject: vi.fn<Fn>(async () => {}),
@@ -75,6 +76,22 @@ describe("POST /api/suggestions — suggester email", () => {
     email.sendSuggestionNotice.mockResolvedValueOnce({ sent: false, error: "bounced" });
     expect(await review({ id: 7, verdict: "accepted" })).toMatchObject({ ok: true, emailed: false, to: null, reason: "bounced" });
     expect(db.reviewSuggestion).toHaveBeenCalledTimes(2);
+  });
+
+  it("dismiss (notify: false) records a decline and emails nobody", async () => {
+    const r = await review({ id: 7, verdict: "rejected", notify: false });
+    expect(r).toMatchObject({ ok: true, verdict: "rejected", emailed: false, to: null });
+    expect(db.reviewSuggestion).toHaveBeenCalledWith(7, "rejected", "admin@bu.edu", null);
+    expect(email.sendSuggestionNotice).not.toHaveBeenCalled();
+  });
+
+  it("a failed project write puts the suggestion back to pending and emails nobody", async () => {
+    db.updateProject.mockRejectedValueOnce(new Error("db down"));
+    const res = await POST(new Request("https://atlas.test/api/suggestions", { method: "POST", body: JSON.stringify({ id: 7, verdict: "accepted" }) }));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toMatch(/still waiting for review/);
+    expect(db.reopenSuggestion).toHaveBeenCalledWith(7, "admin@bu.edu");
+    expect(email.sendSuggestionNotice).not.toHaveBeenCalled();
   });
 
   it("a suggestion someone else already took emails nobody", async () => {

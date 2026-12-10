@@ -1,7 +1,8 @@
 "use client";
 // Suggested edits from signed-in BU people. Without an id: the list, each row
 // opening one. With an id: the suggestion review (per-field ticks, Accept selected,
-// Decline with a note and a confirmation). The result stays on the page.
+// Decline with a note and a confirmation, or Dismiss without emailing for spam).
+// The result stays on the page.
 //
 // Every proposed field has a tick. Fields the project has empty start ticked, ones
 // it already has start unticked; /api/suggestions writes exactly the ticked ones
@@ -31,7 +32,7 @@ interface Suggestion {
   createdAt: string;
   current?: Record<string, unknown>;
 }
-type Result = { verdict: "accepted" | "rejected"; applied: string[]; skipped: string[]; emailed: boolean | null };
+type Result = { verdict: "accepted" | "rejected"; dismissed: boolean; applied: string[]; skipped: string[]; emailed: boolean | null };
 
 const isEmpty = (v: unknown) =>
   v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0);
@@ -153,6 +154,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
   const [picked, setPicked] = useState<string[]>(() =>
     initial ? APPLIABLE.filter((f) => initial.payload[f] !== undefined && isEmpty(initial.current?.[f])) : []);
   const [asking, setAsking] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
   const [declineNote, setDeclineNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -174,26 +176,29 @@ function One({ s: initial }: { s: Suggestion | null }) {
   const title = s.projectTitle || s.projectId;
   const who = s.submittedBy;
 
-  const review = async (verdict: "accepted" | "rejected") => {
+  // notify=false: dismiss (declined, nobody emailed). Only meaningful on a decline.
+  const review = async (verdict: "accepted" | "rejected", notify = true) => {
     setBusy(true);
     setErr(null);
     try {
       const res = await fetch("/api/suggestions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: s.id, verdict, fields: verdict === "accepted" ? selected : [], note: verdict === "rejected" ? declineNote.trim() || undefined : undefined }),
+        body: JSON.stringify({ id: s.id, verdict, fields: verdict === "accepted" ? selected : [], note: verdict === "rejected" && notify ? declineNote.trim() || undefined : undefined, notify }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || "That didn't work. Nothing was changed.");
       const applied: string[] = Array.isArray(d.applied) ? d.applied : [];
       setResult({
         verdict,
+        dismissed: !notify,
         applied,
         skipped: verdict === "accepted" ? fields.filter((f) => !applied.includes(f)) : [],
         // The route may or may not email the suggester; say only what it reports.
         emailed: typeof d.emailed === "boolean" ? d.emailed : null,
       });
       setAsking(false);
+      setDismissing(false);
     } catch (e) {
       setErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "That didn't work.");
     } finally {
@@ -275,13 +280,15 @@ function One({ s: initial }: { s: Suggestion | null }) {
         <div style={{ marginTop: 28 }}>
           <ResultCard
             tone={result.emailed ? "success" : "neutral"}
-            title={result.verdict === "rejected"
+            title={result.dismissed
+              ? `Dismissed. Nothing was written to ${title}.${told(result)}`
+              : result.verdict === "rejected"
               ? `Declined. Nothing was written to ${title}.${told(result)}`
               : `${result.applied.length === 1 ? "1 change" : `${result.applied.length} changes`} saved to ${title}.${told(result)}`}
           >
             {result.verdict === "accepted" && result.skipped.length > 0 && <div>{names(result.skipped)} {result.skipped.length === 1 ? "was" : "were"} left as {result.skipped.length === 1 ? "it was" : "they were"}.</div>}
             {result.verdict === "accepted" && <div>Who can see the project did not change.</div>}
-            {result.verdict === "rejected" && <div>A declined suggestion can&rsquo;t be reopened.</div>}
+            {result.verdict === "rejected" && <div>A {result.dismissed ? "dismissed" : "declined"} suggestion can&rsquo;t be reopened.</div>}
           </ResultCard>
           <p style={{ margin: "12px 0 0" }}>
             <Link href="/admin" className="btn btn-secondary">Back to Home</Link>
@@ -290,11 +297,12 @@ function One({ s: initial }: { s: Suggestion | null }) {
       ) : (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "28px 0" }}>
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => review("accepted")}>
-            {busy && !asking ? "Saving…" : selected.length ? `Accept selected (${selected.length})` : "Accept, nothing to write"}
+            {busy && !asking && !dismissing ? "Saving…" : selected.length ? `Accept selected (${selected.length})` : "Accept, nothing to write"}
           </button>
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setErr(null); setAsking(true); }}>Decline</button>
-          <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Either way, {who} is emailed. Accepting changes the project but not who can see it.</span>
-          {err && !asking && <p role="alert" style={{ flexBasis: "100%", margin: 0, color: "var(--red-ink)" }}>{err}</p>}
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setErr(null); setDismissing(true); }}>Dismiss without emailing</button>
+          <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Accept or Decline emails {who}. Dismiss is for spam and emails nobody. Accepting changes the project but not who can see it.</span>
+          {err && !asking && !dismissing && <p role="alert" style={{ flexBasis: "100%", margin: 0, color: "var(--red-ink)" }}>{err}</p>}
         </div>
       )}
 
@@ -315,6 +323,17 @@ function One({ s: initial }: { s: Suggestion | null }) {
         error={asking ? err : undefined}
         onConfirm={() => review("rejected")}
         onCancel={() => { setAsking(false); setErr(null); }}
+      />
+      <ConfirmDialog
+        open={dismissing}
+        title="Dismiss this suggested edit?"
+        body={<p style={{ margin: 0 }}>Nothing is written to {title} and {who} is not emailed. Use this for spam or junk. It is recorded as declined and can&rsquo;t be reopened.</p>}
+        confirmLabel="Dismiss"
+        danger
+        busy={busy}
+        error={dismissing ? err : undefined}
+        onConfirm={() => review("rejected", false)}
+        onCancel={() => { setDismissing(false); setErr(null); }}
       />
     </>
   );

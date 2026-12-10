@@ -4147,6 +4147,21 @@ export async function reviewSuggestion(
   return rows.length > 0;
 }
 
+/**
+ * Undo this reviewer's accept when the project write behind it failed, so the
+ * suggestion goes back to pending and can be accepted again. Guarded on the same
+ * reviewer and on 'accepted', so it can only undo the claim this request made.
+ */
+export async function reopenSuggestion(id: number, reviewedBy: string): Promise<void> {
+  await ensureSuggestionsTable();
+  await query(
+    `UPDATE project_suggestions
+        SET status = 'pending', reviewed_at = NULL, reviewed_by = NULL, review_note = NULL
+      WHERE id = $1 AND status = 'accepted' AND reviewed_by = $2`,
+    [id, reviewedBy]
+  );
+}
+
 /** Pending count for the admin rail badge. */
 export async function countPendingSuggestionsAll(
   actor?: { org: string; isSuper: boolean }

@@ -3,7 +3,8 @@
 // GET  — list by status, org-scoped (a worklist, so foreign rows are pure noise;
 //        same rule as /api/upload-requests/bulk, unlike /admin/projects where
 //        foreign rows stay visible so a mis-filed project is noticeable).
-// POST — accept or reject one. Guarded with requireProject, so the reviewer must
+// POST — accept or reject one (`notify: false` on a reject dismisses it without
+//        emailing the suggester, for spam and junk). Guarded with requireProject, so the reviewer must
 //        have edit authority over the project the suggestion targets, not merely
 //        admin-ness somewhere.
 import { auth } from "@/auth";
@@ -12,10 +13,11 @@ import {
   listSuggestions,
   getSuggestion,
   reviewSuggestion,
+  reopenSuggestion,
   getProjectAdmin,
   updateProject,
 } from "@/lib/db";
-import { applicableFields, SUGGESTABLE } from "@/lib/suggest";
+import { applicableFields, SUGGESTABLE, type ApplicableFields } from "@/lib/suggest";
 import { emailConfigured, sendSuggestionNotice } from "@/lib/email";
 import { revalidateTag } from "next/cache";
 
@@ -77,7 +79,7 @@ export async function POST(req: Request) {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
 
-  let body: { id?: unknown; verdict?: unknown; note?: unknown; overwrite?: unknown; fields?: unknown };
+  let body: { id?: unknown; verdict?: unknown; note?: unknown; overwrite?: unknown; fields?: unknown; notify?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -116,16 +118,45 @@ export async function POST(req: Request) {
   }
 
   if (verdict === "rejected") {
+    // Dismiss: spam or junk. Recorded as declined, but the suggester hears nothing.
+    if (body.notify === false) {
+      return Response.json({ ok: true, id, verdict, applied: {}, emailed: false, to: null, reason: "dismissed without emailing" });
+    }
     // The reviewer's name goes under the note; the admin's session name, never an address.
     const reviewer = (await auth().catch(() => null))?.user?.name ?? null;
     const told = await tellSuggester(req, s, verdict, { note, reviewer });
     return Response.json({ ok: true, id, verdict, applied: {}, ...told });
   }
 
+  // The suggestion is claimed as accepted above; if the write behind it fails, put
+  // it back to pending so the values aren't stranded on a closed row.
+  let applied: ApplicableFields;
+  try {
+    applied = await applySuggestion(s, body);
+  } catch (e) {
+    await reopenSuggestion(id, g.actor.email).catch(() => {});
+    console.error("[suggestions] apply failed", id, e);
+    return Response.json(
+      { error: "Couldn't save the changes to the project. Nothing was written and the suggestion is still waiting for review. Try again." },
+      { status: 500 }
+    );
+  }
+  // `applied` can legitimately be empty — e.g. the suggestion was only a
+  // contributorsNote, or the gaps got filled between submission and review. The
+  // suggestion is still accepted; the note is the deliverable.
+  const told = await tellSuggester(req, s, verdict, { applied: Object.keys(applied) });
+  return Response.json({ ok: true, id, verdict, applied: Object.keys(applied), ...told });
+}
+
+/** Write the accepted fields to the project. Throws if the project is gone or the write fails. */
+async function applySuggestion(
+  s: { projectId: string; payload: Record<string, unknown> },
+  body: { overwrite?: unknown; fields?: unknown }
+): Promise<ApplicableFields> {
+  const project = await getProjectAdmin(s.projectId);
+  if (!project) throw new Error("project vanished");
   // Additive by default: only fields that are currently blank are written. An admin
   // who genuinely wants to replace curated content passes `overwrite: ["blurb"]`.
-  const project = await getProjectAdmin(s.projectId);
-  if (!project) return Response.json({ error: "Project vanished." }, { status: 409 });
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : null);
   // `fields` (the review page's ticks): write exactly these, blank or not. Without
   // it (older callers): every blank field, plus the ones named in `overwrite`.
@@ -138,9 +169,5 @@ export async function POST(req: Request) {
     await updateProject(s.projectId, applied);
     revalidateTag("projects", { expire: 0 });
   }
-  // `applied` can legitimately be empty — e.g. the suggestion was only a
-  // contributorsNote, or the gaps got filled between submission and review. The
-  // suggestion is still accepted; the note is the deliverable.
-  const told = await tellSuggester(req, s, verdict, { applied: Object.keys(applied) });
-  return Response.json({ ok: true, id, verdict, applied: Object.keys(applied), ...told });
+  return applied;
 }
