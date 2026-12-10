@@ -175,7 +175,7 @@ function FacetGroup({
  *
  *   yellow  status === "in_review"      — a completion was submitted and bounced
  *   pink    visibility === "restricted" — finished, deliberately closed
- *   grey    visibility === "internal"   — visible to BU, not opted in to the gallery
+ *   amber   visibility === "internal"   — "Not public yet": visible to BU, not opted in
  *   none    public and not in review    — nothing to say
  *
  * `restricted` and `hidden` never reach a viewer's payload, so the pink pill only
@@ -185,7 +185,7 @@ function FacetGroup({
 function StatePills({ project }: { project: Project }) {
   const pills: { label: string; color: string }[] = [];
   if (project.visibility === "restricted") pills.push({ label: "restricted", color: "#be185d" });
-  else if (project.visibility === "internal") pills.push({ label: "not public", color: "#6b7280" });
+  else if (project.visibility === "internal") pills.push({ label: "Not public yet", color: "#7a4d00" });
   if (project.status === "in_review") pills.push({ label: "in review", color: "#b45309" });
   if (!pills.length) return null;
   return (
@@ -1147,6 +1147,33 @@ export default function Gallery({
                   </div>
                 </Link>
               ))}
+            </div>
+          )}
+          {/* Signed-out only: BU-visible projects exist that this visitor can't see. */}
+          {!viewerEmail && (
+            <div
+              style={{
+                marginTop: 40,
+                padding: "20px 24px",
+                background: "#063e37",
+                borderRadius: 8,
+                color: "#fff",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "10px 16px",
+              }}
+            >
+              <span style={{ fontFamily: "var(--display)", fontWeight: 600, fontSize: 18 }}>
+                BU? Sign in to see more projects.
+              </span>
+              <span style={{ color: "#d6e6e2" }}>
+                Some projects are shared with the BU community before they are public.
+              </span>
+              <span style={{ flex: 1 }} />
+              <Link href="/login" className="btn btn-primary">
+                Sign in with BU Google
+              </Link>
             </div>
           )}
         </main>

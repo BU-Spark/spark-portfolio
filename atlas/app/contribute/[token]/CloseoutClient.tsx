@@ -1,142 +1,131 @@
 "use client";
-// The PM's end-of-semester close-out form (a kind='closeout' magic link).
+// The PM's wrap-up form (a kind='closeout' link): one page that saves as you go.
 //
-// Everything here edits a DRAFT stored on the link — the project itself changes
-// only when the chosen program lead signs off in Atlas. The server re-validates on
-// every save and submit (lib/closeout.ts); problems shown here are the server's,
-// so the browser never decides what is allowed. Screenshots reuse the token
-// upload endpoint and <ImageSlot>, exactly like the screenshot-only page.
-import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
+// Everything here edits a DRAFT stored on the link. The project itself changes only
+// when the chosen program lead signs off. The server re-validates every save and
+// submit (lib/closeout.ts): the Required / Heads-up pills come from its answer, so
+// the browser never decides what is allowed. Two extra Heads-ups (summary length,
+// Drive sharing) are browser hints that never block.
+//
+// Autosave: an edit schedules a PUT 1.2s later; saves never overlap, and a save's
+// problems are applied only if nothing was typed since it left. On a 410 (link
+// expired or already sent) the form stays, the draft is kept on this device, and
+// "Start again" brings it back on the new link.
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import ImageSlot from "@/components/ImageSlot";
-import { keyToUrl } from "@/lib/imageClient";
 import { clientTitle } from "@/lib/project-title";
+import { wrapUpState } from "@/lib/labels";
+import { driveHeadsUp, fieldRoot, fieldsWith, shortDate, summaryHeadsUp, PM_FIELDS } from "@/lib/wrap-up-pm";
 import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
+import { FieldPill, ResultCard, StatePill, Tag } from "@/components/ui";
+import { PmLogo, PmStyles, eyebrow } from "../../wrap-up/PmChrome";
+import Shots from "./Shots";
+import WrapUpSummary from "./WrapUpSummary";
 
-const CAP = 4; // screenshots per link (UPLOAD_REQ_CAP)
 const MAX_TEAM = 40; // LIMITS.contributors
 const MAX_CLIENTS = 10; // LIMITS.clientContacts
-
-const SEV = {
-  blocker: { label: "Fix", color: "var(--danger)" },
-  warning: { label: "Check", color: "var(--amber-ink)" },
-} as const;
+const SAVE_DELAY = 1200;
+const RESCUE_KEY = "wrap-up-rescue";
 
 const blankRow = (): CloseoutContributor => ({ firstName: "", lastName: "", githubUsername: "", email: "" });
 const blankClient = (): CloseoutClientContact => ({ name: "", email: "", role: "" });
+const fmtTime = (d: Date) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// ── "Where is this in the PD?" ──────────────────────────────────────────────
-// Look-alikes of the Project Description Google Doc, in HTML/CSS. Every name,
-// organisation and address here is INVENTED placeholder text; the team table's
-// person cells are blurred and hidden from screen readers, so only the Role
-// column reads.
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved"; at: Date }
+  | { kind: "error"; error: string }
+  | { kind: "gone"; kept: boolean };
 
-function PdHint({ children, note }: { children: React.ReactNode; note: string }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
+interface Rescue { token: string; title: string; draft: CloseoutDraft; at: string }
+
+function readRescue(): Rescue | null {
+  try {
+    const r = JSON.parse(localStorage.getItem(RESCUE_KEY) ?? "null");
+    return r && typeof r === "object" && r.draft && typeof r.draft === "object" ? (r as Rescue) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── Field frame: label, pill, input, messages ───────────────────────────────
+function Field({
+  id,
+  label,
+  hint,
+  problems,
+  local,
+  children,
+  help,
+  style,
+}: {
+  id: string;
+  label: ReactNode;
+  hint?: string;
+  problems: Problem[];
+  /** A browser-side Heads-up (never blocks). */
+  local?: string | null;
+  children: (a: { invalid: boolean; describedBy?: string }) => ReactNode;
+  help?: ReactNode;
+  style?: React.CSSProperties;
+}) {
+  const blockers = problems.filter((p) => p.severity === "blocker");
+  const warnings = problems.filter((p) => p.severity === "warning");
+  const pill = blockers.length ? "required" : warnings.length || local ? "heads-up" : null;
+  const msgId = `${id}-msg`;
+  const hasMsg = blockers.length + warnings.length > 0 || !!local || !!help;
   return (
-    <div className="co-pdhint">
-      <button type="button" className="co-pdhint-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <span aria-hidden>{open ? "▾" : "▸"}</span> Where is this in the PD?
-      </button>
-      <div id={id} hidden={!open}>
-        <figure className="co-pd-fig">
-          <div className="co-pd">{children}</div>
-          <figcaption className="co-pd-note">{note}</figcaption>
-        </figure>
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, ...style }}>
+      <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <label htmlFor={id} style={{ fontWeight: 600 }}>
+          {label}
+          {hint && <span style={{ fontWeight: 400, color: "var(--ink-3)" }}> {hint}</span>}
+        </label>
+        {pill && <FieldPill kind={pill} />}
       </div>
+      {children({ invalid: blockers.length > 0, describedBy: hasMsg ? msgId : undefined })}
+      {hasMsg && (
+        <div id={msgId} style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 13 }}>
+          {blockers.map((p, i) => <span key={`b${i}`} style={{ color: "var(--red-ink)" }}>{p.message}</span>)}
+          {warnings.map((p, i) => <span key={`w${i}`} style={{ color: "var(--amber-ink)" }}>{p.message}</span>)}
+          {local && <span style={{ color: "var(--amber-ink)" }}>{local}</span>}
+          {help && <span style={{ color: "var(--ink-3)" }}>{help}</span>}
+        </div>
+      )}
     </div>
   );
 }
 
-const PD_ABOUT = (
-  <>
-    <p className="co-pd-h">Project Description:</p>
-    <p>
-      Example City collects thousands of street-maintenance requests each year, but staff sort them by hand. This
-      project builds a small web tool that groups similar requests, maps where they cluster, and shows a weekly
-      summary, so the maintenance team can plan routes and spot recurring problems sooner.
-    </p>
-  </>
-);
-
-const PD_CLIENT = (
-  <>
-    <p className="co-pd-h">Client Name and Description:</p>
-    <p>
-      Sample Neighborhood Network is a volunteer-run group that connects residents with local food, housing and
-      transport resources. It runs weekly drop-in hours and an online directory, and wants a clearer picture of
-      which services people search for most.
-    </p>
-  </>
-);
-
-const PD_TECH = (
-  <table>
-    <tbody>
-      <tr><th colSpan={2}>Additional Details</th></tr>
-      <tr>
-        <td>Preferred Tech Stack</td>
-        <td>- Python<br />- PostgreSQL<br />- React</td>
-      </tr>
-    </tbody>
-  </table>
-);
-
-const PD_TEAM = (
-  <>
-    <p className="co-pd-h">Contact Information:</p>
-    <table>
-      <thead>
-        <tr><th>Role</th><th>First Name</th><th>Last Name</th><th>Email</th></tr>
-      </thead>
-      <tbody>
-        {["Client", "EIR", "PM", "TPM", "Teammate", "Teammate"].map((role, i) => (
-          <tr key={i}>
-            <td>{role}</td>
-            <td><span className="co-pd-blur" aria-hidden>Firstname</span></td>
-            <td><span className="co-pd-blur" aria-hidden>Lastname</span></td>
-            <td><span className="co-pd-blur" aria-hidden>name@example.org</span></td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </>
-);
-
-function Issues({ list }: { list: Problem[] }) {
+function Messages({ list }: { list: Problem[] }) {
   if (!list.length) return null;
   return (
-    <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0", display: "grid", gap: 4 }}>
+    <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 13 }}>
       {list.map((p, i) => (
-        <li
-          key={i}
-          role={p.severity === "blocker" ? "alert" : undefined}
-          style={{ borderLeft: `2px solid ${SEV[p.severity].color}`, paddingLeft: 10, fontSize: 13, color: "var(--ink)" }}
-        >
-          <span className="mono" style={{ fontSize: 10.5, letterSpacing: "0.1em", textTransform: "uppercase", color: SEV[p.severity].color, marginRight: 8 }}>
-            {SEV[p.severity].label}
-          </span>
-          {p.message}
-        </li>
+        <span key={i} style={{ color: p.severity === "blocker" ? "var(--red-ink)" : "var(--amber-ink)" }}>{p.message}</span>
       ))}
-    </ul>
+    </div>
   );
 }
 
-function Card({ id, title, sub, children }: { id: string; title: string; sub?: string; children: React.ReactNode }) {
+function SectionHead({ id, children, note, pill }: { id?: string; children: ReactNode; note?: ReactNode; pill?: "required" | "heads-up" | null }) {
   return (
-    <section id={id} className="card co-card" aria-labelledby={`${id}-h`}>
-      <h2 id={`${id}-h`}>{title}</h2>
-      {sub ? <p className="co-sub">{sub}</p> : <div style={{ height: 14 }} />}
-      {children}
-    </section>
+    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+      <h2 id={id} className="pm-section-h">
+        {children}
+        {note && <small>{note}</small>}
+      </h2>
+      {pill && <FieldPill kind={pill} />}
+    </div>
   );
 }
 
 export default function CloseoutClient({
   token,
   projectTitle,
+  fixedName,
+  startName,
   term,
   initialDraft,
   initialProblems,
@@ -144,16 +133,23 @@ export default function CloseoutClient({
   topicVocabulary,
   leads,
   reviewNote,
+  reviewedAt,
   initialSubmitted,
   expiresAt,
   replyTo,
+  me,
+  next,
   newProject = false,
 }: {
   token: string;
+  /** The project's title ("Client: Project"), or "New project" for a new one. */
   projectTitle: string;
-  /** A PM-started close-out for a project not in Atlas yet: also asks for its
-   *  name, client/partner, course and PD link. The project is created only when
-   *  the program lead approves. */
+  /** An existing project: its name and client, shown read-only (the lead renames). */
+  fixedName?: { name: string; client: string } | null;
+  /** What "Start again" posts to /api/closeout/start. */
+  startName: string;
+  /** A PM-started wrap-up for a project we don't have yet: also asks for its name,
+   *  client organisation and course. The lead creates it when they sign off. */
   newProject?: boolean;
   term: string;
   initialDraft: CloseoutDraft;
@@ -162,39 +158,155 @@ export default function CloseoutClient({
   topicVocabulary: string[];
   leads: { name: string; email: string }[];
   reviewNote: string | null;
+  reviewedAt?: string | null;
   initialSubmitted: boolean;
   expiresAt: string;
   replyTo: string;
+  /** The signed-in PM's short name, when signed in. */
+  me?: string | null;
+  /** The PM's next wrap-up that needs them, for after Submit. */
+  next?: { token: string; title: string; sentBack: boolean } | null;
 }) {
   const endpoint = `/api/contribute/${token}`;
   const [draft, setDraft] = useState<CloseoutDraft>(initialDraft);
   const [problems, setProblems] = useState<Problem[]>(initialProblems);
   const [images, setImages] = useState<string[]>(initialImages);
   const [techInput, setTechInput] = useState("");
-  const [dirty, setDirty] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const [save, setSave] = useState<SaveState>({ kind: "idle" });
+  const [status, setStatus] = useState<"open" | "submitted">(initialSubmitted ? "submitted" : "open");
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(initialSubmitted);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [leadEmailed, setLeadEmailed] = useState<boolean | null>(null);
   const [reopening, setReopening] = useState(false);
-  const [imgBusy, setImgBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [gone, setGone] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+  const [pulledBack, setPulledBack] = useState(false);
+  const [uploads, setUploads] = useState(0);
+  const [rescue, setRescue] = useState<Rescue | null>(null);
+  const [origin, setOrigin] = useState("");
 
-  // Leaving with unsaved edits loses them; the browser's own prompt is enough.
+  const draftRef = useRef(draft);
+  // The lead the server last confirmed, sent with every save so a lead an admin
+  // picked on the Wrap-ups board isn't overwritten by this form's older copy.
+  const leadBase = useRef(initialDraft.programLead);
+  const [leadNotice, setLeadNotice] = useState<string | null>(null);
+  const takeLead = (data: { lead?: unknown; leadChanged?: unknown }) => {
+    if (typeof data.lead !== "string") return;
+    leadBase.current = data.lead;
+    if (data.leadChanged) {
+      const lead = data.lead;
+      setDraft((d) => ({ ...d, programLead: lead }));
+      draftRef.current = { ...draftRef.current, programLead: lead };
+      setLeadNotice(`BU Spark! staff changed your program lead to ${leads.find((l) => l.email === lead)?.name ?? "someone else"}.`);
+    }
+  };
+  const ver = useRef(0);
+  const savedVer = useRef(0);
+  const inflight = useRef<Promise<void> | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const live = useRef(true); // open and not gone: autosave may run
+  useEffect(() => { draftRef.current = draft; }, [draft]);
+  useEffect(() => { live.current = status === "open" && save.kind !== "gone"; }, [status, save.kind]);
+  useEffect(() => setOrigin(window.location.origin), []);
+
+  const leadName = leads.find((l) => l.email === draft.programLead)?.name ?? null;
+  const lead = leadName ?? "your program lead";
+  const title = newProject ? clientTitle(draft.title, draft.partner) || draft.title || "Your project" : projectTitle;
+  const shortTitle = newProject ? draft.title || "your project" : fixedName?.name || projectTitle;
+
+  // ── Expired mid-edit: keep the draft on this device ──────────────────────
+  const markGone = useCallback(
+    (d: CloseoutDraft) => {
+      let kept = false;
+      try {
+        localStorage.setItem(RESCUE_KEY, JSON.stringify({ token, title: startName, draft: d, at: new Date().toISOString() } satisfies Rescue));
+        kept = true;
+      } catch { /* private mode: the form still holds it */ }
+      live.current = false;
+      setSave({ kind: "gone", kept });
+    },
+    [token, startName]
+  );
+
+  // A rescue from an expired link for this project: offer it back (never silently,
+  // a teammate may have edited the new link since).
   useEffect(() => {
-    if (!dirty) return;
+    if (status !== "open") return;
+    const r = readRescue();
+    if (!r) return;
+    const names = [startName, projectTitle, title].map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (r.token === token || names.includes((r.title ?? "").trim().toLowerCase())) setRescue(r);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Autosave ─────────────────────────────────────────────────────────────
+  const saveNow = useCallback(async (): Promise<void> => {
+    if (timer.current) clearTimeout(timer.current);
+    if (inflight.current) await inflight.current;
+    if (!live.current || ver.current === savedVer.current) return;
+    const v = ver.current;
+    const body = draftRef.current;
+    setSave({ kind: "saving" });
+    const run = (async () => {
+      try {
+        const res = await fetch(`${endpoint}/draft`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ draft: body, leadBase: leadBase.current }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 410) return markGone(body);
+        takeLead(data);
+        if (!res.ok) throw new Error(data.error || `Not saved (error ${res.status}).`);
+        savedVer.current = v;
+        if (ver.current === v && Array.isArray(data.problems)) setProblems(data.problems);
+        setSave({ kind: "saved", at: new Date() });
+      } catch (e) {
+        setSave({ kind: "error", error: e instanceof Error ? e.message : "Not saved." });
+      }
+    })();
+    inflight.current = run;
+    await run;
+    inflight.current = null;
+    // Typed while it was saving: go again.
+    if (live.current && ver.current !== savedVer.current) timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
+  }, [endpoint, markGone]);
+
+  // Leaving (tab close, back, or a link inside the app): send what's unsaved.
+  useEffect(() => {
+    const flush = () => {
+      if (!live.current || ver.current === savedVer.current) return;
+      try {
+        fetch(`${endpoint}/draft`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ draft: draftRef.current, leadBase: leadBase.current }),
+          keepalive: true,
+        });
+      } catch { /* best effort */ }
+    };
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [endpoint]);
+
+  // A failing save is the one case where leaving loses work: ask first.
+  useEffect(() => {
+    if (save.kind !== "error") return;
     const h = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
+  }, [save.kind]);
 
-  // Editing a field clears ITS stale problems; the rest stay until the next save.
+  // Editing a field clears ITS problems; the rest wait for the save's answer.
   const set = useCallback(<K extends keyof CloseoutDraft>(k: K, v: CloseoutDraft[K], clear: string = k) => {
     setDraft((d) => ({ ...d, [k]: v }));
     setProblems((ps) => ps.filter((p) => !(p.field === clear || p.field.startsWith(`${clear}.`))));
-    setDirty(true);
-  }, []);
+    ver.current += 1;
+    if (timer.current) clearTimeout(timer.current);
+    if (live.current) timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
+  }, [saveNow]);
 
   const byField = useMemo(() => {
     const m = new Map<string, Problem[]>();
@@ -202,650 +314,581 @@ export default function CloseoutClient({
     return m;
   }, [problems]);
   const at = (f: string) => byField.get(f) ?? [];
-  const bad = (f: string) => at(f).some((p) => p.severity === "blocker");
-  const blockers = problems.filter((p) => p.severity === "blocker").length;
+  const under = (root: string) => problems.filter((p) => fieldRoot(p.field) === root);
+  const required = fieldsWith(problems, "blocker");
+  const headsUps = fieldsWith(problems, "warning");
 
-  const send = useCallback(
-    async (path: "draft" | "submit") => {
-      const res = await fetch(`${endpoint}/${path}`, {
-        method: path === "draft" ? "PUT" : "POST",
+  const goTo = (anchor: string) => {
+    const el = document.getElementById(anchor);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (el && "focus" in el) (el as HTMLElement).focus({ preventScroll: true });
+  };
+
+  // ── Submit / pull back ───────────────────────────────────────────────────
+  const submit = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (inflight.current) await inflight.current;
+    setSubmitting(true);
+    setSubmitError(null);
+    const v = ver.current;
+    const body = draftRef.current;
+    try {
+      const res = await fetch(`${endpoint}/submit`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft }),
+        body: JSON.stringify({ draft: body, leadBase: leadBase.current }),
       });
       const data = await res.json().catch(() => ({}));
-      // A 410 mid-edit keeps the form mounted (the banner explains); unmounting it
-      // would throw away everything typed since the last save.
-      setGone(res.status === 410);
-      if (Array.isArray(data.problems)) setProblems(data.problems);
-      return { ok: res.ok, error: data.error as string | undefined, status: res.status };
-    },
-    [endpoint, draft]
-  );
-
-  const save = useCallback(async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      const r = await send("draft");
-      if (!r.ok) throw new Error(r.error || "Could not save.");
-      setDirty(false);
-      setSavedAt(new Date());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save.");
-    } finally {
-      setSaving(false);
-    }
-  }, [send]);
-
-  const submit = useCallback(async () => {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const r = await send("submit");
-      if (r.status === 422) {
-        setError(r.error || "Fix the highlighted problems first.");
-        // Bring the first problem into view — on a phone it is usually off-screen.
-        requestAnimationFrame(() => document.querySelector("[data-bad='1']")?.scrollIntoView({ behavior: "smooth", block: "center" }));
+      if (res.status === 410) return markGone(body);
+      takeLead(data);
+      if (res.status === 409 && data.leadChanged) {
+        setSubmitError(data.error || "Your program lead changed. Check it, then submit again.");
+        requestAnimationFrame(() => goTo("f-programLead"));
         return;
       }
-      if (!r.ok) throw new Error(r.error || "Could not submit.");
-      setDirty(false);
-      setSubmitted(true);
+      if (Array.isArray(data.problems) && ver.current === v) setProblems(data.problems);
+      if (res.status === 422) {
+        setSubmitError(data.error || "Fix the Required fields first.");
+        const first = fieldsWith((data.problems ?? []) as Problem[], "blocker")[0];
+        if (first) requestAnimationFrame(() => goTo(first.anchor));
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || `Not sent (error ${res.status}).`);
+      savedVer.current = v;
+      setLeadEmailed(data.leadEmailed === true);
+      setPulledBack(false);
+      setStatus("submitted");
       window.scrollTo({ top: 0 });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not submit.");
+      setSubmitError(e instanceof Error ? e.message : "Not sent.");
     } finally {
       setSubmitting(false);
     }
-  }, [send]);
+  }, [endpoint, markGone]);
 
-  const reopen = useCallback(async () => {
+  const pullBack = useCallback(async () => {
     setReopening(true);
-    setError(null);
+    setReopenError(null);
     try {
       const res = await fetch(`${endpoint}/reopen`, { method: "POST" });
-      if (!res.ok) {
-        const { error } = await res.json().catch(() => ({ error: "" }));
-        throw new Error(error || "Could not reopen.");
-      }
-      setSubmitted(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Couldn't pull it back.");
+      setStatus("open");
+      setPulledBack(true);
+      setLeadEmailed(null);
+      window.scrollTo({ top: 0 });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not reopen.");
+      setReopenError(e instanceof Error ? e.message : "Couldn't pull it back.");
     } finally {
       setReopening(false);
     }
   }, [endpoint]);
 
-  // Screenshots live on the link, not in the draft: the server's array is truth.
-  const refetchImages = useCallback(async () => {
-    const res = await fetch(endpoint);
-    if (res.status === 410 || res.status === 404) return setGone(true);
-    setGone(false);
-    const data = await res.json().catch(() => null);
-    if (data?.images) setImages(data.images as string[]);
-  }, [endpoint]);
+  // ── Header ────────────────────────────────────────────────────────────────
+  const statusText =
+    save.kind === "saving" ? <span>Saving…</span>
+    : save.kind === "saved" ? <span>✓ Saved {fmtTime(save.at)}</span>
+    : save.kind === "error" ? (
+      <span style={{ color: "var(--red-ink)" }}>
+        Not saved. Your edits are still here.{" "}
+        <button type="button" className="pm-tlink" onClick={() => void saveNow()}>Try again</button>
+      </span>
+    )
+    : save.kind === "gone" ? <span style={{ color: "var(--amber-ink)" }}>{save.kept ? "Saved on this device" : "Not saved"}</span>
+    : <span>Saves as you go</span>;
 
-  const removeImage = useCallback(
-    async (key: string) => {
-      setImgBusy(true);
-      try {
-        const res = await fetch(endpoint, {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ key }),
-        });
-        if (!res.ok && res.status !== 410) throw new Error("Could not remove that image.");
-        await refetchImages();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "Could not remove that image.");
-      } finally {
-        setImgBusy(false);
-      }
-    },
-    [endpoint, refetchImages]
+  const header = (
+    <header className="pm-head">
+      <span className="pm-desk"><PmLogo /></span>
+      <Link href="/wrap-up">
+        <span className="pm-desk">← Your projects this semester</span>
+        <span className="pm-phone" style={{ fontSize: 20, width: 44, textAlign: "center", marginLeft: -12 }}>
+          <span aria-hidden="true">←</span>
+          <span className="pm-sr">Your projects this semester</span>
+        </span>
+      </Link>
+      {status === "open" && <span className="pm-phone" style={{ font: "600 15px var(--display)", overflowWrap: "anywhere" }}>Wrap up {shortTitle}</span>}
+      <span className="pm-right" role="status" style={{ fontSize: 13 }}>
+        {status === "open" ? statusText : me ?? null}
+      </span>
+    </header>
   );
 
-  const leadName = leads.find((l) => l.email === draft.programLead)?.name;
-  const expires = new Date(expiresAt).toLocaleDateString("en-US", { month: "long", day: "numeric" });
-
-  // ── Terminal-ish states ───────────────────────────────────────────────────
-  // (An expired or invalid link on first load is handled by page.tsx.)
-  if (submitted) {
+  // ── Sent: read-only, with Pull back ──────────────────────────────────────
+  if (status === "submitted") {
+    const state = wrapUpState({ status: "submitted", programLead: draft.programLead }, { lead });
     return (
-      <>
-        <div className="page-eyebrow">Semester close-out · {term}</div>
-        <h1 className="page" style={{ fontSize: 26 }}>Sent for sign-off</h1>
-        <p className="subcopy">
-          Thanks — the close-out for <strong>{newProject ? draft.title || projectTitle : projectTitle}</strong> is with{" "}
-          <strong>{leadName ?? "your program lead"}</strong>. Nothing on the project page changes until
-          they approve it. If they ask for changes, you&rsquo;ll get an email with this same link.
-        </p>
-        <ol className="co-steps" aria-label="Progress">
-          <li><b>✓</b>Review</li>
-          <li><b>✓</b>Submit</li>
-          <li className="on"><b>3</b>Program lead signs off</li>
-        </ol>
-        <div className="card inset" style={{ padding: "16px 18px", marginTop: 24 }}>
-          <div style={{ fontSize: 14, color: "var(--ink)", fontWeight: 600 }}>Need to change something?</div>
-          <p style={{ fontSize: 13.5, color: "var(--sec)", margin: "4px 0 12px", lineHeight: 1.5 }}>
-            You can pull it back while it&rsquo;s waiting, edit, and submit again.
+      <div className="atlas">
+        <PmStyles />
+        {header}
+        <main className="pm-main tight" style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+          <div>
+            <ResultCard
+              title={
+                <span style={{ font: "600 22px/1.2 var(--display)" }}>
+                  {leadEmailed === true ? `Sent to ${lead}. They have been emailed.` : leadEmailed === false ? `Sent to ${lead}. Nobody was emailed.` : `Sent to ${lead}.`}
+                </span>
+              }
+              link={leadEmailed === false && origin ? `${origin}/admin/closeout/${encodeURIComponent(token)}` : undefined}
+            >
+              <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", marginTop: 4 }}>
+                <span>
+                  You&rsquo;ll get an email when they sign it off or send it back. Nothing appears in the BU Spark! project
+                  gallery until then. Spotted a mistake?
+                </span>
+                <button type="button" className="btn btn-secondary" onClick={pullBack} disabled={reopening}>
+                  {reopening ? "Pulling back…" : "Pull back to edit"}
+                </button>
+              </div>
+            </ResultCard>
+            <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--ink-3)" }}>
+              Pull back to edit returns it to you. It works until {lead} approves it.
+            </p>
+            {reopenError && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)" }}>{reopenError}</p>}
+          </div>
+          <div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+              <h1 style={{ margin: 0, font: "600 30px/1.15 var(--display)", overflowWrap: "anywhere" }}>{title}</h1>
+              <StatePill state={state} />
+            </div>
+            <p style={{ margin: "0 0 18px", color: "var(--ink-2)" }}>You can still read what you sent.</p>
+            <WrapUpSummary draft={draft} images={images} newProject={newProject} />
+          </div>
+          {next && (
+            <div style={{ paddingTop: 20, borderTop: "2px solid var(--ink)", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 16 }}>
+                <strong style={{ fontWeight: 600 }}>Next:</strong> {next.title} {next.sentBack ? "was sent back with a note." : "is waiting for you."}
+              </span>
+              <Link className="btn btn-primary pm-wide-phone" href={`/contribute/${next.token}`}>
+                {next.sentBack ? "See note and fix" : "Continue"}
+              </Link>
+            </div>
+          )}
+          <p style={{ margin: 0, color: "var(--ink-3)" }}>
+            Questions? Email <a className="link" href={`mailto:${replyTo}`}>{replyTo}</a>.
           </p>
-          <button type="button" className="btn btn-ghost" onClick={reopen} disabled={reopening} style={{ padding: "10px 16px", fontSize: 14 }}>
-            {reopening ? "Reopening…" : "Edit my submission"}
-          </button>
-          {error && <div role="alert" style={{ color: "var(--danger)", fontSize: 13.5, marginTop: 10 }}>{error}</div>}
-        </div>
-      </>
+        </main>
+      </div>
     );
   }
 
   // ── The form ──────────────────────────────────────────────────────────────
   const addTech = (raw: string) => {
-    const next = raw.split(",").map((t) => t.trim()).filter(Boolean);
-    if (!next.length) return;
-    set("tech", [...new Set([...draft.tech, ...next])]);
+    const add = raw.split(",").map((t) => t.trim()).filter(Boolean);
+    if (!add.length) return;
+    set("tech", [...new Set([...draft.tech, ...add])]);
     setTechInput("");
   };
   const setRow = (i: number, k: keyof CloseoutContributor, v: string) =>
     set("contributors", draft.contributors.map((c, j) => (j === i ? { ...c, [k]: v } : c)), `contributors.${i}.${k === "firstName" || k === "lastName" ? "name" : k}`);
-  const removeRow = (i: number) =>
-    // Row indexes shift, so every per-row problem is stale after a removal.
-    set("contributors", draft.contributors.filter((_, j) => j !== i), "contributors");
+  const setContact = (i: number, k: keyof CloseoutClientContact, v: string) =>
+    set("clientContacts", draft.clientContacts.map((c, j) => (j === i ? { ...c, [k]: v } : c)), `clientContacts.${i}.${k}`);
+
+  const sentBack = !!reviewNote;
+  const gone = save.kind === "gone";
+  const canSubmit = !gone && !submitting && uploads === 0 && required.length === 0;
+  const anchorList = (fs: typeof PM_FIELDS[number][]) =>
+    fs.map((f, i) => (
+      <span key={f.root}>
+        {i > 0 && ", "}
+        <a className="link" href={`#${f.anchor}`} onClick={(e) => { e.preventDefault(); goTo(f.anchor); }}>{f.label}</a>
+      </span>
+    ));
+  const summary = draft.blurb.trim();
 
   return (
-    <>
-      <div className="page-eyebrow">Semester close-out · {term}</div>
-      <h1 className="page" style={{ fontSize: 26, overflowWrap: "anywhere" }}>{newProject ? draft.title || projectTitle : projectTitle}</h1>
-      <p className="subcopy">
-        Check what we have on file, fix anything that&rsquo;s off, and send it to your program lead.
-        Nothing on the project page changes until they sign off. You can save and come back any time
-        before {expires}, and share this link with a teammate.
-      </p>
-      <ol className="co-steps" aria-label="Progress">
-        <li className="on"><b>1</b>Review</li>
-        <li><b>2</b>Submit</li>
-        <li><b>3</b>Program lead signs off</li>
-      </ol>
+    <div className="atlas">
+      <PmStyles />
+      {header}
 
-      {reviewNote && (
-        <div role="status" style={{ marginTop: 22, background: "var(--amber-bg)", border: "1px solid var(--amber-line)", borderRadius: 10, padding: "14px 16px" }}>
-          <div className="mono" style={{ fontSize: 10.5, letterSpacing: "0.12em", textTransform: "uppercase", color: "var(--amber-ink)" }}>
-            Changes requested
+      {gone && (
+        <div role="alert" style={{ background: "var(--red-fill)", color: "var(--ink)" }}>
+          <div style={{ maxWidth: 1160, margin: "0 auto", padding: "16px 20px", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ flex: "1 1 280px" }}>
+              <strong style={{ fontWeight: 600 }}>Your link expired.</strong> Everything you typed is still here. Start again to sign in and keep going.
+            </span>
+            <form method="post" action="/api/closeout/start" style={{ flex: "0 1 auto" }} className="pm-wide-phone">
+              <input type="hidden" name="name" value={startName} />
+              {/^https?:\/\//i.test(draft.pdUrl) && <input type="hidden" name="pdUrl" value={draft.pdUrl} />}
+              <button type="submit" className="btn btn-secondary pm-wide-phone" style={{ borderColor: "var(--ink)", fontWeight: 600 }}>Start again</button>
+            </form>
           </div>
-          <div style={{ fontSize: 14, color: "var(--ink)", marginTop: 4, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{reviewNote}</div>
         </div>
       )}
 
-      <Issues list={at("project")} />
-
-      {newProject && (
-        <Card id="project" title="The project" sub="This project isn't in Atlas yet. Your program lead adds it when they sign off.">
-          <div className="co-grid2">
-            {(
-              [
-                ["title", "Project name (without the client)", "e.g. Christian Supremacy Tracker", true, 200],
-                ["partner", "Client organisation (not your contact person)", "e.g. [GOSPEL], City of Boston, BU CFA", true, 200],
-                ["course", "Course", "e.g. DS519", true, 40],
-              ] as const
-            ).map(([k, lab, ph, req, max]) => (
-              <div key={k} style={{ minWidth: 0 }}>
-                <label className="lab" htmlFor={`co-${k}`}>
-                  {lab} {req ? <span className="req">*</span> : null}
-                </label>
-                <input
-                  id={`co-${k}`}
-                  type="text"
-                  maxLength={max}
-                  className={`fld${bad(k) ? " co-bad" : ""}`}
-                  data-bad={bad(k) ? "1" : undefined}
-                  value={draft[k]}
-                  onChange={(e) => set(k, e.target.value)}
-                  placeholder={ph}
-                />
-                <Issues list={at(k)} />
-              </div>
-            ))}
-          </div>
-          <p className="hint" style={{ marginTop: 10 }}>
-            Atlas names new projects <strong>Client: Project</strong>.{" "}
-            {draft.title.trim() && draft.partner.trim() ? (
-              <>This one will appear as <strong>{clientTitle(draft.title, draft.partner)}</strong>.</>
-            ) : (
-              <>For example, [GOSPEL]: Christian Supremacy Tracker.</>
-            )}
-          </p>
-        </Card>
-      )}
-
-      <Card id="pd" title="Project description (PD)" sub="The Google Doc your team worked from this semester. BU Spark! keeps it on file with the project.">
-        <label className="lab" htmlFor="co-pdUrl">PD link <span className="req">*</span></label>
-        <input
-          id="co-pdUrl"
-          type="url"
-          inputMode="url"
-          maxLength={500}
-          className={`fld${bad("pdUrl") ? " co-bad" : ""}`}
-          data-bad={bad("pdUrl") ? "1" : undefined}
-          value={draft.pdUrl}
-          onChange={(e) => set("pdUrl", e.target.value)}
-          placeholder="https://docs.google.com/document/d/…"
-        />
-        <div className="hint">We check the sharing setting when you save.</div>
-        <Issues list={at("pdUrl")} />
-        <label data-bad={bad("pdPublic") ? "1" : undefined} style={{ color: bad("pdPublic") ? "var(--danger)" : undefined, display: "flex", gap: 10, alignItems: "flex-start", marginTop: 14, fontSize: 14, lineHeight: 1.45, cursor: "pointer" }}>
-          <input type="checkbox" checked={draft.pdPublic} onChange={(e) => set("pdPublic", e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            I confirm the PD&rsquo;s General access is set to <strong>Anyone with the link</strong> &middot; <em>Anyone on the internet with the link can view</em>.
-            <span className="hint" style={{ display: "block", marginTop: 2 }}>In the doc: Share &rarr; General access &rarr; Anyone with the link &rarr; Viewer.</span>
-          </span>
-        </label>
-        <Issues list={at("pdPublic")} />
-      </Card>
-
-      <Card id="about" title="About the project" sub="Shown on the public project page once published.">
-        <label className="lab" htmlFor="co-blurb">Description <span className="req">*</span></label>
-        <textarea
-          id="co-blurb"
-          className={`fld${bad("blurb") ? " co-bad" : ""}`}
-          data-bad={bad("blurb") ? "1" : undefined}
-          rows={6}
-          value={draft.blurb}
-          onChange={(e) => set("blurb", e.target.value)}
-          placeholder="What the project does, who it is for, and what the team built."
-        />
-        <div className="hint" style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-          <span>Two to four sentences, third person. No emails or meeting logistics.</span>
-        </div>
-        <Issues list={at("blurb")} />
-        <PdHint note="Copy the description paragraph under this heading.">{PD_ABOUT}</PdHint>
-
-        <div style={{ marginTop: 20 }}>
-          <label className="lab" htmlFor="co-tech">Tech stack</label>
-          <div className={`taginput${bad("tech") ? " co-bad" : ""}`} data-bad={bad("tech") ? "1" : undefined}>
-            {draft.tech.map((t) => (
-              <span key={t} className="tag">
-                {t}
-                <button type="button" aria-label={`Remove ${t}`} onClick={() => set("tech", draft.tech.filter((x) => x !== t))}>×</button>
-              </span>
-            ))}
-            <input
-              id="co-tech"
-              value={techInput}
-              onChange={(e) => setTechInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === ",") {
-                  e.preventDefault();
-                  addTech(techInput);
-                } else if (e.key === "Backspace" && !techInput && draft.tech.length) {
-                  set("tech", draft.tech.slice(0, -1));
-                }
-              }}
-              onBlur={() => addTech(techInput)}
-              placeholder={draft.tech.length ? "Add another…" : "React, PostgreSQL, …"}
-            />
-          </div>
-          <div className="hint">Press Enter or comma after each one.</div>
-          <Issues list={at("tech")} />
-          <PdHint note="The tools listed here.">{PD_TECH}</PdHint>
-        </div>
-
-        <div style={{ marginTop: 20 }}>
-          <span className="lab" id="co-topics-l">Topics</span>
-          <div className="co-topics" role="group" aria-labelledby="co-topics-l" data-bad={bad("topics") ? "1" : undefined}>
-            {topicVocabulary.map((t) => {
-              const on = draft.topics.includes(t);
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  className="co-topic"
-                  aria-pressed={on}
-                  onClick={() => set("topics", on ? draft.topics.filter((x) => x !== t) : [...draft.topics, t])}
-                >
-                  {t}
-                </button>
-              );
-            })}
-            {/* A topic dropped from the list since it was saved blocks submit, so it
-                must stay visible and removable here. */}
-            {draft.topics
-              .filter((t) => !topicVocabulary.includes(t))
-              .map((t) => (
-                <button
-                  key={`stale-${t}`}
-                  type="button"
-                  className="co-topic"
-                  aria-pressed
-                  aria-label={`Remove ${t}, no longer listed`}
-                  onClick={() => set("topics", draft.topics.filter((x) => x !== t))}
-                >
-                  {t} (no longer listed) ×
-                </button>
-              ))}
-          </div>
-          <Issues list={at("topics")} />
-        </div>
-      </Card>
-
-      <Card id="links" title="Links" sub="Full addresses, starting with https://. All optional, and shown on the public project page.">
-        <div className="co-grid2">
-          {(
-            [
-              ["repoUrl", "Repository", "https://github.com/…"],
-              ["prodUrl", "Live site or demo", "https://…"],
-              ["presentationUrl", `Final presentation${term ? ` (${term})` : ""}`, "https://docs.google.com/presentation/…"],
-              ["reportUrl", `Final report${term ? ` (${term})` : ""}`, "https://…"],
-            ] as const
-          ).map(([k, lab, ph]) => (
-            <div key={k} style={{ minWidth: 0 }}>
-              <label className="lab" htmlFor={`co-${k}`}>{lab}</label>
-              <input
-                id={`co-${k}`}
-                type="url"
-                inputMode="url"
-                className={`fld${bad(k) ? " co-bad" : ""}`}
-                data-bad={bad(k) ? "1" : undefined}
-                value={draft[k]}
-                onChange={(e) => set(k, e.target.value)}
-                placeholder={ph}
-              />
-              <Issues list={at(k)} />
+      <main className="pm-grid pm-form">
+        <form id="pm-top" tabIndex={-1} onSubmit={(e) => e.preventDefault()} style={{ display: "flex", flexDirection: "column", gap: 28, minWidth: 0 }} noValidate>
+          <div>
+            <div style={eyebrow}>
+              {term} wrap-up · {sentBack ? title : `goes to ${lead}`} · due {shortDate(expiresAt)}
             </div>
-          ))}
-        </div>
-        <fieldset className="co-radios" style={{ marginTop: 20 }}>
-          <legend className="lab">Is the code public?</legend>
-          {(
-            [
-              ["yes", "Yes"],
-              ["no", "No — private repo"],
-            ] as const
-          ).map(([v, lab]) => (
-            <label key={v}>
-              <input type="radio" name="co-codePublic" checked={draft.codePublic === v} onChange={() => set("codePublic", v)} />
-              {lab}
-            </label>
-          ))}
-          <div className="hint">If it&rsquo;s private, the project page says &ldquo;code available on request&rdquo; instead of linking the repo.</div>
-        </fieldset>
-      </Card>
+            <h1 className="pm-h1 detail pm-desk">{sentBack ? "Fix and send again" : `Wrap up ${shortTitle}`}</h1>
+            <h1 className="pm-h1 detail pm-phone" style={{ fontSize: 24 }}>{sentBack ? `${shortTitle}: fix and send again` : `Wrap up ${shortTitle}`}</h1>
+          </div>
 
-      <Card
-        id="team"
-        title="Team & contributors"
-        sub={`Students on the team in ${term || "this semester"}. Emails stay private to BU Spark! staff.`}
-      >
-        {draft.contributors.length > 0 && (
-          <table className="co-team">
-            <thead>
-              <tr>
-                <th className="lab">First name</th>
-                <th className="lab">Last name</th>
-                <th className="lab">GitHub</th>
-                <th className="lab">BU email</th>
-                <th className="x" aria-label="Remove" />
-              </tr>
-            </thead>
-            <tbody>
+          {pulledBack && (
+            <ResultCard title="Pulled back. It's with you again.">
+              {lead} can&rsquo;t sign it off until you send it again. Nobody was emailed.
+            </ResultCard>
+          )}
+
+          {rescue && (
+            <div role="status" className="pm-card" style={{ borderColor: "var(--amber-ink)" }}>
+              <p style={{ margin: "0 0 10px" }}>
+                Your edits from the expired link ({new Date(rescue.at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}) are still on this device.
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    setDraft((d) => ({ ...d, ...rescue.draft }));
+                    ver.current += 1;
+                    try { localStorage.removeItem(RESCUE_KEY); } catch { /* ignore */ }
+                    setRescue(null);
+                    timer.current = setTimeout(() => void saveNow(), 50);
+                  }}
+                >
+                  Put them back
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    try { localStorage.removeItem(RESCUE_KEY); } catch { /* ignore */ }
+                    setRescue(null);
+                  }}
+                >
+                  Discard them
+                </button>
+              </div>
+            </div>
+          )}
+
+          {sentBack && (
+            <div role="status" style={{ padding: "16px 20px", background: "var(--amber-fill)", borderRadius: 8 }}>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                <Tag kind="sent_back" />
+                <strong style={{ fontWeight: 600 }}>Note from {lead}{reviewedAt ? `, ${shortDate(reviewedAt)}` : ""}</strong>
+              </div>
+              <p style={{ margin: 0, fontSize: 16, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>&ldquo;{reviewNote}&rdquo;</p>
+              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--ink-2)" }}>
+                {required.length + headsUps.length > 0 ? (
+                  <>
+                    {plural(new Set([...required, ...headsUps].map((f) => f.root)).size, "field")} to look at:{" "}
+                    {anchorList(PM_FIELDS.filter((f) => required.includes(f) || headsUps.includes(f)))}. Everything else is as you left it.
+                  </>
+                ) : (
+                  "Everything else is as you left it."
+                )}
+              </p>
+            </div>
+          )}
+
+          <Messages list={at("project")} />
+
+          {/* Name and client organisation */}
+          <div className="pm-2col">
+            {newProject ? (
+              <>
+                <Field id="f-title" label="Project name" problems={at("title")}>
+                  {({ invalid, describedBy }) => (
+                    <input id="f-title" className="fld" maxLength={200} value={draft.title} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("title", e.target.value)} placeholder="e.g. Food Pantry Finder" />
+                  )}
+                </Field>
+                <Field id="f-partner" label="Client organisation" hint="not your contact person" problems={at("partner")}>
+                  {({ invalid, describedBy }) => (
+                    <input id="f-partner" className="fld" maxLength={200} value={draft.partner} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("partner", e.target.value)} placeholder="e.g. City of Boston, BU Chemistry Department" />
+                  )}
+                </Field>
+                <Field id="f-course" label="Course" hint="this semester" problems={at("course")}>
+                  {({ invalid, describedBy }) => (
+                    <input id="f-course" className="fld" maxLength={40} value={draft.course} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("course", e.target.value)} placeholder="e.g. DS519" />
+                  )}
+                </Field>
+              </>
+            ) : (
+              <>
+                <Field id="f-title" label="Project name" problems={[]} help="Your program lead can rename it when they sign off.">
+                  {() => <input id="f-title" className="fld" value={fixedName?.name || projectTitle} disabled />}
+                </Field>
+                <Field id="f-partner" label="Client organisation" hint="not your contact person" problems={[]}>
+                  {() => <input id="f-partner" className="fld" value={fixedName?.client || "Not set yet. Your program lead adds it."} disabled />}
+                </Field>
+              </>
+            )}
+          </div>
+
+          {/* Project brief */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <Field id="f-pdUrl" label="Project brief (PD)" hint="the Google Doc link" problems={at("pdUrl")}>
+              {({ invalid, describedBy }) => (
+                <input id="f-pdUrl" type="url" inputMode="url" maxLength={500} className="fld mono" value={draft.pdUrl} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("pdUrl", e.target.value)} placeholder="https://docs.google.com/document/d/…" />
+              )}
+            </Field>
+            <label style={{ display: "flex", gap: 10, alignItems: "flex-start", minHeight: 44, color: at("pdPublic").some((p) => p.severity === "blocker") ? "var(--red-ink)" : undefined }}>
+              <input id="f-pdPublic" type="checkbox" checked={draft.pdPublic} onChange={(e) => set("pdPublic", e.target.checked)} style={{ width: 20, height: 20, margin: "1px 0 0", accentColor: "var(--teal-deep)", flex: "none" }} />
+              <span>
+                Its General access is <strong>Anyone with the link</strong> (Viewer).
+                <span style={{ display: "block", fontSize: 13, color: "var(--ink-3)" }}>In the doc: Share → General access → Anyone with the link → Viewer.</span>
+              </span>
+            </label>
+            <Messages list={at("pdPublic")} />
+          </div>
+
+          {/* Public summary */}
+          <Field id="f-blurb" label="Public summary" hint="2 to 4 sentences" problems={at("blurb")} local={summaryHeadsUp(draft.blurb)}>
+            {({ invalid, describedBy }) => (
+              <textarea id="f-blurb" rows={4} className="fld" value={draft.blurb} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("blurb", e.target.value)} placeholder="What the project does, who uses it, and what the team built." />
+            )}
+          </Field>
+
+          {/* Links */}
+          <fieldset className="pm-section">
+            <legend className="pm-section-h" style={{ float: "left", width: "100%", marginBottom: 4 }}>Links</legend>
+            <div className="pm-2col" style={{ clear: "both" }}>
+              {(
+                [
+                  ["repoUrl", "Repository", "https://github.com/BU-Spark/…", null],
+                  ["prodUrl", "Live site or demo", "https://…", null],
+                  ["presentationUrl", "Final presentation", "https://docs.google.com/presentation/…", driveHeadsUp(draft.presentationUrl)],
+                  ["reportUrl", "Final report", "https://…", driveHeadsUp(draft.reportUrl)],
+                ] as const
+              ).map(([k, label, ph, local]) => (
+                <Field key={k} id={`f-${k}`} label={label} problems={at(k)} local={local}>
+                  {({ invalid, describedBy }) => (
+                    <input id={`f-${k}`} type="url" inputMode="url" maxLength={500} className="fld mono" value={draft[k]} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set(k, e.target.value)} placeholder={ph} />
+                  )}
+                </Field>
+              ))}
+            </div>
+            <label style={{ display: "flex", gap: 10, alignItems: "center", minHeight: 44 }}>
+              <input
+                type="checkbox"
+                checked={draft.codePublic === "no"}
+                onChange={(e) => set("codePublic", e.target.checked ? "no" : "yes")}
+                style={{ width: 20, height: 20, margin: 0, accentColor: "var(--teal-deep)", flex: "none" }}
+              />
+              Code is private, available on request
+            </label>
+          </fieldset>
+
+          {/* Tech and topics */}
+          <div className="pm-section pm-2col" style={{ display: "grid" }}>
+            <div id="f-tech" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <label htmlFor="f-tech-in" style={{ fontWeight: 600 }}>Tech</label>
+                {at("tech").some((p) => p.severity === "blocker") && <FieldPill kind="required" />}
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {draft.tech.map((t) => (
+                  <span key={t} className="pm-chip">
+                    {t}
+                    <button type="button" className="pm-tlink" style={{ minHeight: 0, fontSize: 14 }} aria-label={`Delete ${t}`} onClick={() => set("tech", draft.tech.filter((x) => x !== t))}>×</button>
+                  </span>
+                ))}
+                <input
+                  id="f-tech-in"
+                  className="pm-chip add"
+                  style={{ width: 140, cursor: "text", height: "auto" }}
+                  value={techInput}
+                  onChange={(e) => setTechInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addTech(techInput); }
+                    else if (e.key === "Backspace" && !techInput && draft.tech.length) set("tech", draft.tech.slice(0, -1));
+                  }}
+                  onBlur={() => addTech(techInput)}
+                  placeholder="+ add"
+                  aria-describedby="f-tech-h"
+                />
+              </div>
+              <span id="f-tech-h" style={{ fontSize: 13, color: "var(--ink-3)" }}>Press Enter after each one.</span>
+              <Messages list={at("tech")} />
+            </div>
+            <div id="f-topics" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <span id="f-topics-l" style={{ fontWeight: 600 }}>Topics <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>from the list</span></span>
+                {at("topics").some((p) => p.severity === "blocker") && <FieldPill kind="required" />}
+              </div>
+              <div role="group" aria-labelledby="f-topics-l" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {topicVocabulary.map((t) => {
+                  const on = draft.topics.includes(t);
+                  return (
+                    <button key={t} type="button" className="pm-chip" aria-pressed={on} onClick={() => set("topics", on ? draft.topics.filter((x) => x !== t) : [...draft.topics, t])}>
+                      {on ? `✓ ${t}` : t}
+                    </button>
+                  );
+                })}
+                {/* A topic dropped from the list since it was saved blocks sending, so it
+                    stays visible and removable. */}
+                {draft.topics.filter((t) => !topicVocabulary.includes(t)).map((t) => (
+                  <span key={`stale-${t}`} className="pm-chip" style={{ borderStyle: "dashed" }}>
+                    {t}
+                    <button type="button" className="pm-tlink" style={{ minHeight: 0 }} aria-label={`Delete topic ${t}`} onClick={() => set("topics", draft.topics.filter((x) => x !== t))}>×</button>
+                  </span>
+                ))}
+              </div>
+              {draft.topics.filter((t) => !topicVocabulary.includes(t)).map((t) => (
+                <span key={`n-${t}`} style={{ fontSize: 13, color: "var(--ink-3)" }}>&ldquo;{t}&rdquo; is no longer on the list. It stays until you take it off.</span>
+              ))}
+              <Messages list={at("topics")} />
+            </div>
+          </div>
+
+          {/* Screenshots */}
+          <section id="f-screenshots" className="pm-section" aria-labelledby="f-screenshots-h">
+            <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <SectionHead id="f-screenshots-h" note={`Up to 4 · ${images.length} of 4 · the first is the cover`} pill={images.length ? null : "heads-up"}>Screenshots</SectionHead>
+            </div>
+            {!images.length && <span style={{ fontSize: 13, color: "var(--amber-ink)" }}>Add at least one. The interface, a chart, analysis results or a Figma wireframe. No personal data or logins.</span>}
+            <Shots endpoint={endpoint} images={images} onImages={setImages} onGone={() => markGone(draftRef.current)} onBusy={setUploads} locked={gone} />
+          </section>
+
+          {/* Team */}
+          <section id="f-contributors" tabIndex={-1} className="pm-section" aria-labelledby="f-team-h">
+            <SectionHead id="f-team-h" note="Staff only. Names and emails never appear in the gallery." pill={under("contributors").some((p) => p.severity === "blocker") ? "required" : under("contributors").length ? "heads-up" : null}>
+              Team &amp; contributors
+            </SectionHead>
+            <div className="pm-card" style={{ padding: 0 }}>
               {draft.contributors.map((c, i) => {
                 const f = `contributors.${i}`;
                 const rowIssues = [...at(`${f}.name`), ...at(`${f}.githubUsername`), ...at(`${f}.email`)];
-                const cell = (k: keyof CloseoutContributor, field: string, ph: string, type = "text") => (
-                  <td>
-                    <input
-                      className={`fld${bad(field) ? " co-bad" : ""}`}
-                      data-bad={bad(field) ? "1" : undefined}
-                      type={type}
-                      aria-label={`${ph}, row ${i + 1}`}
-                      placeholder={ph}
-                      value={c[k]}
-                      onChange={(e) => setRow(i, k, e.target.value)}
-                    />
-                  </td>
+                const cell = (k: keyof CloseoutContributor, field: string, ph: string, type = "text", cls = "fld") => (
+                  <input
+                    className={cls}
+                    type={type}
+                    aria-label={`${ph}, teammate ${i + 1}`}
+                    aria-invalid={at(field).some((p) => p.severity === "blocker") || undefined}
+                    placeholder={ph}
+                    value={c[k]}
+                    onChange={(e) => setRow(i, k, e.target.value)}
+                  />
                 );
                 return (
-                  <Fragment key={i}>
-                  <tr>
-                    {cell("firstName", `${f}.name`, "First name")}
-                    {cell("lastName", `${f}.name`, "Last name")}
-                    {cell("githubUsername", `${f}.githubUsername`, "GitHub username")}
-                    {cell("email", `${f}.email`, "name@bu.edu", "email")}
-                    <td className="x">
-                      <button type="button" className="xbtn" aria-label={`Remove row ${i + 1}`} onClick={() => removeRow(i)}>×</button>
-                    </td>
-                  </tr>
-                  {rowIssues.length > 0 && (
-                    <tr>
-                      <td colSpan={5} style={{ gridColumn: "1 / -1", paddingTop: 0 }}>
-                        <Issues list={rowIssues} />
-                      </td>
-                    </tr>
-                  )}
-                  </Fragment>
+                  <div key={i} style={{ padding: "10px 16px", borderBottom: "1px solid var(--line-soft)" }}>
+                    <div className="pm-team-row">
+                      {cell("firstName", `${f}.name`, "First name")}
+                      {cell("lastName", `${f}.name`, "Last name")}
+                      {cell("email", `${f}.email`, "name@bu.edu", "email")}
+                      {cell("githubUsername", `${f}.githubUsername`, "GitHub", "text", "fld mono")}
+                      <button type="button" className="btn btn-secondary" style={{ width: 40, padding: 0 }} aria-label={`Delete teammate ${i + 1}`} onClick={() => set("contributors", draft.contributors.filter((_, j) => j !== i), "contributors")}>×</button>
+                    </div>
+                    <Messages list={rowIssues} />
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        )}
-        <button
-          type="button"
-          className="btn-sm teal-out"
-          style={{ marginTop: draft.contributors.length ? 6 : 0 }}
-          disabled={draft.contributors.length >= MAX_TEAM}
-          onClick={() => set("contributors", [...draft.contributors, blankRow()], "contributors")}
-        >
-          + Add contributor
-        </button>
-        <span className="hint" style={{ marginLeft: 10 }}>{draft.contributors.length}/{MAX_TEAM}</span>
-        <Issues list={at("contributors")} />
-        <PdHint note="Your teammates are the Teammate rows; the Client row goes in Client contacts below.">{PD_TEAM}</PdHint>
-      </Card>
+              <div style={{ padding: "8px 16px", display: "flex", gap: 10, alignItems: "center" }}>
+                <button type="button" className="pm-tlink" style={{ minHeight: 36 }} disabled={draft.contributors.length >= MAX_TEAM} onClick={() => set("contributors", [...draft.contributors, blankRow()], "contributors")}>
+                  + Add a teammate
+                </button>
+                <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{draft.contributors.length}/{MAX_TEAM}</span>
+              </div>
+            </div>
+            <Messages list={at("contributors")} />
+          </section>
 
-      <Card
-        id="clients"
-        title="Client contacts"
-        sub="The people you worked with on the client side. Kept on file for BU Spark! staff; never shown publicly."
-      >
-        {draft.clientContacts.length > 0 && (
-          <table className="co-team">
-            <thead>
-              <tr>
-                <th className="lab">Name</th>
-                <th className="lab">Email</th>
-                <th className="lab">Role or title</th>
-                <th className="x" aria-label="Remove" />
-              </tr>
-            </thead>
-            <tbody>
+          {/* Client organisation details */}
+          <fieldset className="pm-section">
+            <legend className="pm-section-h" style={{ float: "left", width: "100%", marginBottom: 4 }}>
+              Client organisation <small>The organisation, not your contact person</small>
+            </legend>
+            <div className="pm-2col" style={{ clear: "both" }}>
+              <Field id="f-clientUrl" label="Client website" problems={at("clientUrl")}>
+                {({ invalid, describedBy }) => (
+                  <input id="f-clientUrl" type="url" inputMode="url" className="fld mono" value={draft.clientUrl} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("clientUrl", e.target.value)} placeholder="https://organisation.org" />
+                )}
+              </Field>
+              <Field id="f-clientDesc" label="About the client" hint="1 or 2 sentences" problems={at("clientDesc")} help="Shown publicly. Describe the organisation, not the people in it.">
+                {({ invalid, describedBy }) => (
+                  <textarea id="f-clientDesc" rows={2} className="fld" style={{ minHeight: 0 }} value={draft.clientDesc} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("clientDesc", e.target.value)} placeholder="What the organisation does and who it serves." />
+                )}
+              </Field>
+            </div>
+            <div id="f-clientContacts" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 600 }}>Client contacts</span>
+                <Tag tone="neutral">Private · staff only</Tag>
+              </div>
               {draft.clientContacts.map((c, i) => {
                 const f = `clientContacts.${i}`;
-                const rowIssues = [...at(`${f}.name`), ...at(`${f}.email`), ...at(`${f}.role`)];
-                const cell = (k: keyof CloseoutClientContact, ph: string, type = "text") => (
-                  <td>
-                    <input
-                      className={`fld${bad(`${f}.${k}`) ? " co-bad" : ""}`}
-                      data-bad={bad(`${f}.${k}`) ? "1" : undefined}
-                      type={type}
-                      aria-label={`${ph}, client contact ${i + 1}`}
-                      placeholder={ph}
-                      value={c[k]}
-                      onChange={(e) =>
-                        set("clientContacts", draft.clientContacts.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)), `${f}.${k}`)
-                      }
-                    />
-                  </td>
-                );
+                const bad = (k: string) => at(`${f}.${k}`).some((p) => p.severity === "blocker") || undefined;
                 return (
-                  <Fragment key={i}>
-                    <tr>
-                      {cell("name", "Full name")}
-                      {cell("email", "name@organization.org", "email")}
-                      {cell("role", "Role (optional)")}
-                      <td className="x">
-                        <button
-                          type="button"
-                          className="xbtn"
-                          aria-label={`Remove client contact ${i + 1}`}
-                          onClick={() => set("clientContacts", draft.clientContacts.filter((_, j) => j !== i), "clientContacts")}
-                        >
-                          ×
-                        </button>
-                      </td>
-                    </tr>
-                    {rowIssues.length > 0 && (
-                      <tr>
-                        <td colSpan={4} style={{ gridColumn: "1 / -1", paddingTop: 0 }}>
-                          <Issues list={rowIssues} />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
+                  <div key={i} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div className="pm-contact-row">
+                      <input className="fld" aria-label={`Client contact ${i + 1} name`} placeholder="Full name" value={c.name} aria-invalid={bad("name")} onChange={(e) => setContact(i, "name", e.target.value)} />
+                      <input className="fld" type="email" aria-label={`Client contact ${i + 1} email`} placeholder="name@organisation.org" value={c.email} aria-invalid={bad("email")} onChange={(e) => setContact(i, "email", e.target.value)} />
+                      <input className="fld" aria-label={`Client contact ${i + 1} role`} placeholder="Role (optional)" value={c.role} aria-invalid={bad("role")} onChange={(e) => setContact(i, "role", e.target.value)} />
+                      <button type="button" className="btn btn-secondary" style={{ width: 40, padding: 0 }} aria-label={`Delete ${c.name || `client contact ${i + 1}`}`} onClick={() => set("clientContacts", draft.clientContacts.filter((_, j) => j !== i), "clientContacts")}>×</button>
+                    </div>
+                    <Messages list={[...at(`${f}.name`), ...at(`${f}.email`), ...at(`${f}.role`)]} />
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        )}
-        <button
-          type="button"
-          className="btn-sm teal-out"
-          style={{ marginTop: draft.clientContacts.length ? 6 : 0 }}
-          disabled={draft.clientContacts.length >= MAX_CLIENTS}
-          onClick={() => set("clientContacts", [...draft.clientContacts, blankClient()], "clientContacts")}
-        >
-          + Add client contact
-        </button>
-        <span className="hint" style={{ marginLeft: 10 }}>{draft.clientContacts.length}/{MAX_CLIENTS}</span>
-        <Issues list={at("clientContacts")} />
-      </Card>
-
-      <Card id="client" title="About the client" sub="The organisation you built this for.">
-        <label className="lab" htmlFor="co-clientUrl">Client website</label>
-        <input
-          id="co-clientUrl"
-          type="url"
-          inputMode="url"
-          className={`fld${bad("clientUrl") ? " co-bad" : ""}`}
-          data-bad={bad("clientUrl") ? "1" : undefined}
-          value={draft.clientUrl}
-          onChange={(e) => set("clientUrl", e.target.value)}
-          placeholder="https://organization.org"
-        />
-        <Issues list={at("clientUrl")} />
-
-        <div style={{ marginTop: 20 }}>
-          <label className="lab" htmlFor="co-clientDesc">About the client</label>
-          <p className="co-warn" id="co-clientDesc-w">
-            Shown publicly. Describe the organisation and its work in one or two sentences — leave out personal
-            details about individuals.
-          </p>
-          <textarea
-            id="co-clientDesc"
-            aria-describedby="co-clientDesc-w"
-            className={`fld${bad("clientDesc") ? " co-bad" : ""}`}
-            data-bad={bad("clientDesc") ? "1" : undefined}
-            rows={3}
-            value={draft.clientDesc}
-            onChange={(e) => set("clientDesc", e.target.value)}
-            placeholder="What the organisation does and who it serves."
-          />
-          <Issues list={at("clientDesc")} />
-          <PdHint note="Start from the paragraph under this heading.">{PD_CLIENT}</PdHint>
-        </div>
-      </Card>
-
-      <Card id="shots" title="Screenshots" sub={`Up to ${CAP}. PNG, JPEG or WebP.`}>
-        <div className="co-shotguide">
-          <p>Good screenshots show:</p>
-          <ul>
-            <li><b>The final product</b> — the app, website or dashboard interface, if the project has a frontend</li>
-            <li><b>Data visualisations</b> — charts, maps or dashboards the team made</li>
-            <li><b>Analysis results</b> — a notebook output, model results or a key table</li>
-            <li><b>Design work</b> — Figma wireframes or mockups</li>
-          </ul>
-          <p>Full-window, at least 1600px wide. No personal data, logins or client-confidential numbers.</p>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))", gap: 12 }}>
-          {images.map((key) => (
-            <div key={key} style={{ position: "relative", aspectRatio: "4 / 3", borderRadius: 8, overflow: "hidden", background: "#000" }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={keyToUrl(key)} alt="Screenshot" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-              <button
-                type="button"
-                onClick={() => removeImage(key)}
-                disabled={imgBusy}
-                style={{
-                  position: "absolute", top: 8, right: 8, border: 0, borderRadius: 6, padding: "5px 10px",
-                  cursor: imgBusy ? "not-allowed" : "pointer", background: "rgba(0,0,0,0.65)", color: "#fff", font: "11px/1 var(--body)",
-                }}
-              >
-                Remove
+              <button type="button" className="pm-tlink" style={{ alignSelf: "flex-start", minHeight: 36 }} disabled={draft.clientContacts.length >= MAX_CLIENTS} onClick={() => set("clientContacts", [...draft.clientContacts, blankClient()], "clientContacts")}>
+                + Add a contact
               </button>
+              <Messages list={at("clientContacts")} />
             </div>
-          ))}
-          {images.length < CAP && (
-            <ImageSlot
-              value={null}
-              endpoint={endpoint}
-              max={CAP - images.length}
-              onChange={(key) => { if (key) refetchImages(); }}
-              placeholder={images.length ? "Add more" : "Add screenshots"}
-              aspectRatio="4 / 3"
-            />
-          )}
-        </div>
-        <div className="hint">Screenshots save as soon as they upload. Your lead chooses which ones go on the page.</div>
-      </Card>
+          </fieldset>
 
-      <Card id="signoff" title="Sign-off" sub="Your program lead reviews this close-out and approves it.">
-        <label className="lab" htmlFor="co-lead">Program lead <span className="req">*</span></label>
-        <select
-          id="co-lead"
-          className={`fld${bad("programLead") ? " co-bad" : ""}`}
-          data-bad={bad("programLead") ? "1" : undefined}
-          value={draft.programLead}
-          onChange={(e) => set("programLead", e.target.value)}
-          style={{ maxWidth: 360 }}
-        >
-          <option value="">Choose your program lead…</option>
-          {leads.map((l) => (
-            <option key={l.email} value={l.email}>{l.name}</option>
-          ))}
-        </select>
-        <Issues list={at("programLead")} />
-      </Card>
-
-      <div className="co-foot">
-        {gone && (
-          <div role="alert" style={{ flexBasis: "100%", fontSize: 13.5, lineHeight: 1.5, color: "var(--ink)", background: "var(--amber-bg)", border: "1px solid var(--amber-line)", borderRadius: 8, padding: "10px 12px" }}>
-            <strong>This wrap-up link is no longer open, so your latest changes were not saved.</strong>{" "}
-            It may have expired, or a teammate already submitted it. Your edits are still in the form below: copy
-            anything you need, then <button type="button" className="co-pdhint-btn" style={{ display: "inline", padding: 0, font: "inherit" }} onClick={() => window.location.reload()}>reload this page</button>{" "}
-            to see where it stands, or start again at <Link href="/wrap-up">/wrap-up</Link>. Questions? Email{" "}
-            <a href={`mailto:${replyTo}`}>{replyTo}</a>.
+          {/* Program lead */}
+          <div className="pm-section" style={{ maxWidth: 360 }}>
+            <Field
+              id="f-programLead"
+              label={<span style={{ font: "600 18px var(--display)" }}>Program lead</span>}
+              problems={at("programLead")}
+              help={initialDraft.programLead ? "The BU Spark! staff member who signs off your wrap-up. Not sure? Leave it as it is." : "The BU Spark! staff member who signs off your wrap-up."}
+            >
+              {({ invalid, describedBy }) => (
+                <select id="f-programLead" className="fld" value={draft.programLead} aria-invalid={invalid || undefined} aria-describedby={describedBy} onChange={(e) => set("programLead", e.target.value)}>
+                  <option value="">Choose your program lead…</option>
+                  {leads.map((l) => <option key={l.email} value={l.email}>{l.name}</option>)}
+                </select>
+              )}
+            </Field>
+            {leadNotice && <p role="status" style={{ fontSize: 13.5, color: "var(--ink)", margin: "8px 0 0" }}>{leadNotice}</p>}
           </div>
-        )}
-        <div className="status" aria-live="polite">
-          {error ? (
-            <span style={{ color: "var(--danger)" }}>{error}</span>
-          ) : saving ? (
-            "Saving…"
-          ) : dirty ? (
-            <span style={{ color: "var(--amber-ink)" }}>● Unsaved changes</span>
-          ) : savedAt ? (
-            `Draft saved ${savedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-          ) : blockers ? (
-            `${blockers} thing${blockers === 1 ? "" : "s"} to fix before submitting`
-          ) : (
-            "Ready to submit"
-          )}
-        </div>
-        <button type="button" className="btn btn-ghost" onClick={save} disabled={saving || submitting || !dirty} style={{ padding: "11px 18px", fontSize: 14 }}>
-          Save draft
-        </button>
-        <button type="button" className="btn btn-dark" onClick={submit} disabled={saving || submitting} style={{ padding: "11px 18px", fontSize: 14 }}>
-          {submitting ? "Submitting…" : "Submit for sign-off"}
-        </button>
-      </div>
-    </>
+
+          <p style={{ margin: 0, color: "var(--ink-3)" }}>
+            Questions? Email <a className="link" href={`mailto:${replyTo}`}>{replyTo}</a>. You can share this link with a teammate.
+          </p>
+        </form>
+
+        <aside className="pm-aside" aria-label="Preview and send">
+          <div className="pm-card pm-preview" aria-live="polite">
+            <div style={eyebrow}>This is how it will appear</div>
+            <div style={{ font: "600 22px/1.2 var(--display)", margin: "8px 0", overflowWrap: "anywhere" }}>{title}</div>
+            <p style={{ margin: 0, fontSize: 13, color: "var(--ink-2)", overflowWrap: "anywhere" }}>
+              {summary ? (summary.length > 280 ? `${summary.slice(0, 277)}…` : summary) : "Your public summary shows here."}
+            </p>
+          </div>
+          <div className="pm-card pm-submit" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <button type="button" className="btn btn-primary" style={{ height: 44, fontSize: 15 }} disabled={!canSubmit} onClick={submit}>
+              {submitting ? "Sending…" : "Submit for sign-off"}
+            </button>
+            <div style={{ fontSize: 13, color: "var(--ink-2)" }}>
+              {gone ? (
+                "This link has expired. Start again at the top of the page."
+              ) : uploads > 0 ? (
+                `Waiting for ${plural(uploads, "upload")} to finish.`
+              ) : required.length > 0 ? (
+                <>
+                  <span className="pm-phone">{plural(required.length, "Required field")} left</span>
+                  <span className="pm-desk">
+                    {plural(required.length, "Required field")} left: {anchorList(required)}. Heads-ups won&rsquo;t stop you sending.
+                  </span>
+                </>
+              ) : (
+                <>
+                  {sentBack ? `Goes back to ${lead}.` : `Goes to ${lead} for sign-off.`}
+                  {headsUps.length > 0 && " Heads-ups won't stop you sending."}
+                </>
+              )}
+            </div>
+            {submitError && <p role="alert" style={{ margin: 0, fontSize: 13, color: "var(--red-ink)" }}>{submitError}</p>}
+          </div>
+        </aside>
+      </main>
+    </div>
   );
 }

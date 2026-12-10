@@ -197,7 +197,10 @@ Never derive one from another. This has already been the source of one near-miss
 - The digest **stays silent when nothing is waiting on a person.** That's the
   anti-noise mechanism: the backlog half is near-static, so a digest that fired
   regardless would send a near-identical message weekly and get muted.
-- `digest_snapshots` stores each run's counts so the backlog renders as a delta.
+- The digest (`lib/digest.ts`, reads in `lib/queries/digest.ts`) lists what waits
+  per named lead, the team, and wrap-ups with PMs; lead emails never reach Slack.
+- `digest_snapshots` stores each run's counts ("Signed off · {term}", "Missing info",
+  "Needs matching") so "Since last Monday" renders as a delta.
   Snapshots are written on a successful post *and* on a silent week, but **not** on a
   failed Slack post — recording that would make the next diff silently swallow a week.
 - Env: `DIGEST_TOKEN` (bearer secret), `SLACK_WEBHOOK_URL`, `DIGEST_ORG`

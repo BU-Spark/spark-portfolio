@@ -1,67 +1,90 @@
-// Change program lead: who may be picked, the 400/409 answers, and the
-// "You're now the program lead" email (claimed once, never blocking).
+// Change program lead: only to a listed lead, never after sign-off, and the new
+// lead is told (best-effort) without a resubmit telling them again.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose mocks; the route is the typed side
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose mocks; the routes are the typed side
 type Fn = (...a: any[]) => any;
+import { coerceDraft } from "@/lib/closeout";
 
 const loadCloseout = vi.fn<Fn>();
 vi.mock("@/lib/closeout-review", () => ({ loadCloseout: (t: string) => loadCloseout(t) }));
-const db = { claimLeadNotice: vi.fn<Fn>(async () => true) };
+vi.mock("@/auth", () => ({ auth: async () => ({ user: { name: "Session Name" } }) }));
+const db = {
+  claimLeadNotice: vi.fn<Fn>(async () => true),
+  getProgramLeads: vi.fn<Fn>(async () => [
+    { name: "M. Chen", email: "mchen@bu.edu" },
+    { name: "J. Okafor", email: "jo@bu.edu" },
+  ]),
+};
 vi.mock("@/lib/db", () => db);
-const q = { setWrapUpLead: vi.fn<Fn>(async () => true) };
-vi.mock("@/lib/queries/review", () => q);
+const setCloseoutLead = vi.fn<Fn>(async () => "submitted");
+vi.mock("@/lib/queries/closeout-lead", () => ({ setCloseoutLead: (...a: unknown[]) => setCloseoutLead(...a) }));
 const email = { emailConfigured: vi.fn<Fn>(() => true), sendWrapUpNotice: vi.fn<Fn>(async () => ({ sent: true })) };
 vi.mock("@/lib/email", () => email);
 
 const { POST } = await import("./route");
-
-const leads = [{ email: "old@bu.edu", name: "Old Lead" }, { email: "new@bu.edu", name: "New Lead" }, { email: "me@bu.edu", name: "Me Admin" }];
-const closeout = () => ({
-  actor: { email: "me@bu.edu" },
-  leads,
-  project: { title: "Client: App" },
-  draft: { title: "App" },
-  request: { programLead: "old@bu.edu", term: "Fall 2026", submittedBy: "pm@bu.edu", emailedTo: null, recipient: null },
-});
-const post = async (body: unknown) => {
-  const res = (await POST(new Request("https://atlas.test/x", { method: "POST", body: JSON.stringify(body) }), { params: Promise.resolve({ token: "T" }) }))!;
-  return { status: res.status, j: await res.json() };
+const change = async (body: unknown) => {
+  const res = (await POST(new Request("https://atlas.test/x", { method: "POST", body: JSON.stringify(body) }), {
+    params: Promise.resolve({ token: "T" }),
+  }))!;
+  return { status: res.status, body: await res.json() };
+};
+const closeout = {
+  actor: { email: "mchen@bu.edu" },
+  request: { programLead: "old@bu.edu", term: "Fall 2026", recipient: "pm@bu.edu" },
+  project: { title: "Fenway Cares: Volunteer Map", runs: [{ term: "Fall 2026", pm: "G. Mensah" }] },
+  draft: coerceDraft({}),
 };
 
 describe("POST /api/closeout/[token]/lead", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    loadCloseout.mockResolvedValue(closeout());
-    q.setWrapUpLead.mockResolvedValue(true);
-    db.claimLeadNotice.mockResolvedValue(true);
+    loadCloseout.mockResolvedValue(closeout);
     email.emailConfigured.mockReturnValue(true);
-    email.sendWrapUpNotice.mockResolvedValue({ sent: true });
   });
 
-  it("refuses someone not on the Settings list, and the current lead (400)", async () => {
-    expect((await post({ lead: "stranger@bu.edu" })).status).toBe(400);
-    expect((await post({ lead: " OLD@bu.edu " })).status).toBe(400);
-    expect((await post("not json")).status).toBe(400);
-    expect(q.setWrapUpLead).not.toHaveBeenCalled();
+  it("changes the lead and emails them that the wrap-up is waiting", async () => {
+    const r = await change({ lead: " JO@bu.edu " });
+    expect(r).toEqual({ status: 200, body: { ok: true, programLead: "jo@bu.edu", leadName: "J. Okafor", emailed: true, to: "jo@bu.edu" } });
+    expect(setCloseoutLead).toHaveBeenCalledWith("T", "jo@bu.edu");
+    expect(db.claimLeadNotice).toHaveBeenCalledWith("T");
+    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({
+      kind: "leadChanged",
+      to: "jo@bu.edu",
+      url: "https://atlas.test/admin/closeout/T",
+      toName: "J. Okafor",
+      fromName: "M. Chen",
+      pmName: "G. Mensah",
+      waiting: true,
+    });
   });
 
-  it("409 when the wrap-up is no longer waiting on sign-off", async () => {
-    q.setWrapUpLead.mockResolvedValue(false);
-    expect((await post({ lead: "new@bu.edu" })).status).toBe(409);
+  it("refuses anyone not on the program-lead list", async () => {
+    expect((await change({ lead: "rando@bu.edu" })).status).toBe(400);
+    expect((await change({})).status).toBe(400);
+    expect(setCloseoutLead).not.toHaveBeenCalled();
+  });
+
+  it("refuses after sign-off", async () => {
+    setCloseoutLead.mockResolvedValueOnce(null);
+    expect((await change({ lead: "jo@bu.edu" })).status).toBe(409);
     expect(email.sendWrapUpNotice).not.toHaveBeenCalled();
   });
 
-  it("emails the new lead the 'now the program lead' notice, naming who changed it", async () => {
-    const { status, j } = await post({ lead: "new@bu.edu" });
-    expect(status).toBe(200);
-    expect(j).toMatchObject({ ok: true, emailed: true, lead: { name: "New Lead" }, url: "https://atlas.test/admin/closeout/T" });
-    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ kind: "lead", to: "new@bu.edu", by: "Me Admin", pm: "pm@bu.edu" });
+  it("still with the PM: emails without claiming the notice (submit claims it)", async () => {
+    setCloseoutLead.mockResolvedValueOnce("open");
+    await change({ lead: "jo@bu.edu" });
+    expect(db.claimLeadNotice).not.toHaveBeenCalled();
+    expect(email.sendWrapUpNotice.mock.calls[0][0]).toMatchObject({ waiting: false });
   });
 
-  it("a second click finds the notice already claimed and does not email again", async () => {
-    db.claimLeadNotice.mockResolvedValue(false);
-    expect((await post({ lead: "new@bu.edu" })).j).toMatchObject({ ok: true, emailed: false });
-    expect(email.sendWrapUpNotice).not.toHaveBeenCalled();
+  it("the same lead is a no-op; email off still changes it", async () => {
+    expect((await change({ lead: "old@bu.edu" })).status).toBe(400); // not a listed lead
+    loadCloseout.mockResolvedValue({ ...closeout, request: { ...closeout.request, programLead: "jo@bu.edu" } });
+    expect((await change({ lead: "jo@bu.edu" })).body).toMatchObject({ unchanged: true, emailed: false });
+    loadCloseout.mockResolvedValue(closeout);
+    email.emailConfigured.mockReturnValue(false);
+    expect((await change({ lead: "jo@bu.edu" })).body).toMatchObject({ ok: true, emailed: false, reason: "email is not configured" });
+    expect(setCloseoutLead).toHaveBeenCalledTimes(1);
   });
 });

@@ -266,7 +266,9 @@ export default function ReviewClient({ token }: { token: string }) {
       if (res?.status === 409) void load(true);
       return;
     }
-    setLeadResult({ name: res.j.lead.name, emailed: !!res.j.emailed, url: res.j.url });
+    // The route answers { programLead, leadName, emailed, to }. When the new lead
+    // wasn't emailed, the link to hand them is this review page.
+    setLeadResult({ name: res.j.leadName ?? res.j.programLead, emailed: !!res.j.emailed, url: window.location.href.split("#")[0] });
     await load(true);
   };
 

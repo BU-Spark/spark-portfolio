@@ -6,6 +6,7 @@
 // POST — accept or reject one. Guarded with requireProject, so the reviewer must
 //        have edit authority over the project the suggestion targets, not merely
 //        admin-ness somewhere.
+import { auth } from "@/auth";
 import { requireAdmin, requireProject } from "@/lib/actor";
 import {
   listSuggestions,
@@ -13,13 +14,57 @@ import {
   reviewSuggestion,
   getProjectAdmin,
   updateProject,
-  getPeopleMap,
-  type ProjectSuggestion,
 } from "@/lib/db";
-import { applicableFields, SUGGESTABLE, type SuggestionPayload } from "@/lib/suggest";
-import { emailConfigured, sendSuggestionVerdict } from "@/lib/email";
-import { fieldLabel } from "@/lib/review";
+import { applicableFields, SUGGESTABLE } from "@/lib/suggest";
+import { emailConfigured, sendSuggestionNotice } from "@/lib/email";
 import { revalidateTag } from "next/cache";
+
+// The app's words for the suggestable fields, for the suggester's email.
+const FIELD_LABEL: Record<(typeof SUGGESTABLE)[number], string> = {
+  blurb: "Public summary",
+  repoUrl: "Repository",
+  prodUrl: "Live site or demo",
+  tech: "Tech",
+  topics: "Topics",
+  clientDesc: "About the client",
+};
+
+function baseUrl(req: Request): string {
+  const explicit = process.env.NEXT_PUBLIC_BASE_URL;
+  if (explicit) return explicit.replace(/\/$/, "");
+  return new URL(req.url).origin;
+}
+
+/**
+ * Tell the suggester what happened. Best-effort: the decision has landed, so a
+ * send that fails or never happens only changes what the response reports.
+ */
+async function tellSuggester(
+  req: Request,
+  s: { submittedBy: string; projectId: string; projectTitle?: string; payload: Record<string, unknown> },
+  verdict: "accepted" | "rejected",
+  o: { applied?: string[]; note?: string | null; reviewer?: string | null }
+): Promise<{ emailed: boolean; to: string | null; reason?: string }> {
+  const to = s.submittedBy?.trim();
+  if (!to || !to.includes("@")) return { emailed: false, to: null, reason: "no email for the person who suggested it" };
+  if (!emailConfigured()) return { emailed: false, to: null, reason: "email is not configured" };
+  const proposed = SUGGESTABLE.filter((k) => {
+    const v = s.payload[k];
+    return Array.isArray(v) ? v.length > 0 : typeof v === "string" && v.trim() !== "";
+  });
+  const applied = new Set(o.applied ?? []);
+  const r = await sendSuggestionNotice({
+    verdict,
+    to,
+    url: `${baseUrl(req)}/projects/${encodeURIComponent(s.projectId)}`,
+    projectTitle: s.projectTitle || "a project",
+    changed: proposed.filter((k) => applied.has(k)).map((k) => FIELD_LABEL[k]),
+    kept: proposed.filter((k) => !applied.has(k)).map((k) => FIELD_LABEL[k]),
+    note: o.note,
+    fromName: o.reviewer,
+  });
+  return r.sent ? { emailed: true, to } : { emailed: false, to: null, reason: r.error || "send failed" };
+}
 
 export async function GET(req: Request) {
   const g = await requireAdmin();
@@ -71,8 +116,10 @@ export async function POST(req: Request) {
   }
 
   if (verdict === "rejected") {
-    const told = await tellSuggester(req, s, { verdict, note, reviewer: g.actor.email });
-    return Response.json({ ok: true, id, verdict, applied: [], ...told });
+    // The reviewer's name goes under the note; the admin's session name, never an address.
+    const reviewer = (await auth().catch(() => null))?.user?.name ?? null;
+    const told = await tellSuggester(req, s, verdict, { note, reviewer });
+    return Response.json({ ok: true, id, verdict, applied: {}, ...told });
   }
 
   // Additive by default: only fields that are currently blank are written. An admin
@@ -94,40 +141,6 @@ export async function POST(req: Request) {
   // `applied` can legitimately be empty — e.g. the suggestion was only a
   // contributorsNote, or the gaps got filled between submission and review. The
   // suggestion is still accepted; the note is the deliverable.
-  const proposed = SUGGESTABLE.filter((f) => (s.payload as SuggestionPayload)[f] !== undefined);
-  const told = await tellSuggester(req, s, {
-    verdict,
-    changed: Object.keys(applied).map(fieldLabel),
-    kept: proposed.filter((f) => !(f in applied)).map(fieldLabel),
-    url: project.visibility === "public" ? `${baseUrl(req)}/projects/${encodeURIComponent(s.projectId)}` : null,
-  });
+  const told = await tellSuggester(req, s, verdict, { applied: Object.keys(applied) });
   return Response.json({ ok: true, id, verdict, applied: Object.keys(applied), ...told });
-}
-
-/** Email the suggester. Best-effort: the verdict is already committed, so a send
- *  that fails or never happens only changes what the response reports. */
-async function tellSuggester(
-  req: Request,
-  s: ProjectSuggestion,
-  v: { verdict: "accepted" | "rejected"; changed?: string[]; kept?: string[]; note?: string | null; reviewer?: string; url?: string | null }
-): Promise<{ emailed: boolean; to: string | null }> {
-  const to = s.submittedBy.includes("@") ? s.submittedBy : null;
-  if (!to || !emailConfigured()) return { emailed: false, to: null };
-  let reviewer: string | null = null;
-  if (v.reviewer && v.note) {
-    // A name, never the reviewer's address; no name on file means no attribution.
-    const people = await getPeopleMap().catch(() => null);
-    reviewer = people ? [...people.values()].find((p) => (p.email ?? "").toLowerCase() === v.reviewer!.toLowerCase())?.name ?? null : null;
-  }
-  const r = await sendSuggestionVerdict({
-    to, projectTitle: s.projectTitle || "the project", verdict: v.verdict,
-    changed: v.changed, kept: v.kept, note: v.note, reviewer, url: v.url,
-  });
-  return { emailed: r.sent, to: r.sent ? to : null };
-}
-
-function baseUrl(req: Request): string {
-  const explicit = process.env.NEXT_PUBLIC_BASE_URL;
-  if (explicit) return explicit.replace(/\/$/, "");
-  return new URL(req.url).origin;
 }

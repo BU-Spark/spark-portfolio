@@ -1,7 +1,7 @@
-// Per-semester final presentation / final report, one compact row per semester,
-// newest first. Shared by the public project page and the admin Overview. Renders
-// ONLY term, public course label and the two links — never anything admin-only,
-// even when handed an admin-projection run. Server component.
+// "By semester": one row per semester with its final presentation and final report,
+// newest first (design: public-project.html). Shared by the public project page and
+// the admin Overview. Renders ONLY term, public course label and the two links —
+// never anything admin-only, even when handed an admin-projection run. Server component.
 import { courseLabel } from "@/lib/data";
 import { deliverableRuns } from "@/lib/runs";
 import type { Run } from "@/lib/types";
@@ -13,59 +13,57 @@ export interface DeliverablesPalette {
   bg: string;
 }
 
-export default function SemesterDeliverables({ runs, palette: c }: { runs: Run[]; palette: DeliverablesPalette }) {
+export default function SemesterDeliverables({
+  runs,
+}: {
+  runs: Run[];
+  // ponytail: still accepted so the admin page's existing call compiles; the
+  // redesign has one look, drawn from the CSS tokens.
+  palette?: DeliverablesPalette;
+}) {
   const rows = deliverableRuns(runs);
   if (!rows.length) return null;
-  const link: React.CSSProperties = {
-    display: "inline-flex",
-    alignItems: "center",
-    padding: "7px 13px",
-    border: `1px solid ${c.ink}`,
-    borderRadius: 4,
-    color: c.ink,
-    textDecoration: "none",
-    fontFamily: "var(--display)",
-    fontSize: 13.5,
-    fontWeight: 600,
-    whiteSpace: "nowrap",
-  };
+  // Two courses in one semester would read as a duplicated row; name the course then.
+  const perTerm = new Map<string, number>();
+  for (const r of rows) perTerm.set(r.term, (perTerm.get(r.term) ?? 0) + 1);
+  const missing = { color: "var(--ink-3)" } as const;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
+    <div>
       {rows.map((r, i) => (
         <div
           key={`${r.term}-${r.course}-${i}`}
           style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "10px 16px",
-            padding: "12px 14px",
-            border: `1px solid ${c.line}`,
-            borderRadius: 6,
-            background: c.bg,
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 160px) minmax(0, 1fr)",
+            gap: 16,
+            padding: "14px 0",
+            borderBottom: "1px solid var(--line)",
           }}
         >
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: c.ink }}>{r.term || "Semester"}</div>
-            {r.course && (
-              <div style={{ fontSize: 14, color: c.muted, marginTop: 2, overflowWrap: "anywhere" }}>
+          <strong style={{ fontWeight: 600 }}>
+            {r.term || "Semester"}
+            {r.course && (perTerm.get(r.term) ?? 0) > 1 && (
+              <span style={{ display: "block", fontWeight: 400, fontSize: 13, color: "var(--ink-3)" }}>
                 {courseLabel(r.course)}
-              </div>
+              </span>
             )}
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {r.presentationUrl && (
-              <a href={r.presentationUrl} target="_blank" rel="noopener noreferrer" style={link}>
-                Final presentation →
+          </strong>
+          <span style={{ display: "flex", flexWrap: "wrap", gap: "6px 20px" }}>
+            {r.presentationUrl ? (
+              <a className="link" href={r.presentationUrl} target="_blank" rel="noopener noreferrer">
+                Final presentation ↗
               </a>
+            ) : (
+              <span style={missing}>Final presentation: not yet</span>
             )}
-            {r.reportUrl && (
-              <a href={r.reportUrl} target="_blank" rel="noopener noreferrer" style={link}>
-                Final report →
+            {r.reportUrl ? (
+              <a className="link" href={r.reportUrl} target="_blank" rel="noopener noreferrer">
+                Final report ↗
               </a>
+            ) : (
+              <span style={missing}>Final report: not yet</span>
             )}
-          </div>
+          </span>
         </div>
       ))}
     </div>

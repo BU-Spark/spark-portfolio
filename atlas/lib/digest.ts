@@ -1,148 +1,125 @@
-// Weekly digest: turns the escalation queue into a Slack message.
+// Monday Slack digest (design: emails.html, "Weekly Slack digest"):
 //
-// Kept out of the route handler so the message shape is testable without a DB or an
-// HTTP round trip — everything here is pure, and digest.test.ts covers the parts
-// that actually decide behaviour (whether to send at all, and how deltas render).
+//   *Waiting on people this week*
+//   > M. Chen: *3* need you · oldest 3 days
+//   > Spark! team: *4* need the team
+//   > 9 wrap-ups are with PMs · 2 links expired
+//   *Since last Monday*
+//   > Signed off: 14 (+6)
+//   > Missing info: 38 projects (−5)
+//   > Needs matching: 4 rows (+4)
+//   <https://…/admin|Open Home>
 //
-// NO `import "server-only"` here, deliberately: it throws under vitest, which is the
-// same constraint that split lib/authz.ts (pure, tested) from lib/actor.ts (session +
-// DB, untested). Nothing in this file touches a request, so it costs nothing to keep
-// it importable by the test runner.
+// Pure, so the message shape is testable without a DB or an HTTP round trip. NO
+// `import "server-only"`: it throws under vitest (same split as lib/authz.ts vs
+// lib/actor.ts). Lead EMAILS never reach this file's output: Slack gets names only,
+// and the workflow that calls the route logs on a public repo.
+import { ageLabel } from "./labels";
 
-/** One line of the standing-backlog table, with movement since the last digest. */
-export interface BacklogLine {
+/** A running count with its value at the last digest (null on the first run). */
+export interface SinceLine {
   label: string;
+  /** "projects", "rows"; omitted for a bare number. Singular is derived by dropping the "s". */
+  unit?: string;
   now: number;
   was: number | null;
 }
 
+export interface LeadLine {
+  name: string;
+  count: number;
+  /** ISO time the oldest of them started waiting. */
+  oldest: string;
+}
+
 export interface DigestInput {
   orgLabel: string;
-  /** Counts of the things waiting on a person, keyed by ApprovalKind. */
-  waiting: { screenshots: number; nudge: number; inbox: number; draft: number; suggestion: number };
-  /** Drafts that would publish right now — a subset of `waiting.draft`. */
-  readyToPublish: number;
-  /** Submitted close-outs per program lead NAME (never an email — this goes to Slack). */
-  closeoutsByLead?: { name: string; count: number }[];
-  /** Days the oldest waiting item has waited. */
-  oldestDays: number;
-  backlog: BacklogLine[];
+  /** Absolute link to /admin. */
+  homeUrl: string;
+  /** Wrap-ups waiting for a named lead who is on the Settings list. */
+  leads: LeadLine[];
+  /** Everything else the team can clear (screenshots, publish decisions, tracker rows, suggestions, wrap-ups with no known lead). */
+  team: number;
+  /** This season's wrap-ups with PMs, and how many of those links expired. */
+  withPms: number;
+  expired: number;
+  since: SinceLine[];
+  /** For "oldest N days"; defaults to Date.now(). */
+  now?: number;
 }
 
 /**
- * True when at least one thing is waiting on a person.
- *
- * The digest stays SILENT otherwise, which is the whole anti-noise mechanism: the
- * backlog half is near-static (today 100% of projects have no images and nothing has
- * been created in 30 days), so a digest that fires regardless would send a
- * near-identical message every week and be muted by week three. Silence needs no
- * extra storage to implement, unlike suppressing on "nothing changed".
+ * True when something is waiting on a person. The digest posts NOTHING otherwise:
+ * the "Since last Monday" half is near-static, and a digest that fired on it alone
+ * would send a near-identical message every week and be muted by week three.
  */
 export function hasActionableWork(input: DigestInput): boolean {
-  const w = input.waiting;
-  const closeouts = (input.closeoutsByLead ?? []).reduce((n, l) => n + l.count, 0);
-  return w.screenshots + w.nudge + w.inbox + w.draft + w.suggestion + closeouts > 0;
+  const leads = input.leads.reduce((n, l) => n + l.count, 0);
+  return leads + input.team + input.withPms + input.expired > 0;
 }
 
 /**
- * Submitted-close-out counts keyed by lead email → lines keyed by lead NAME, most
- * waiting first. The email never leaves this function: a lead missing from the
- * Settings list (renamed or removed since the PM picked them) is reported without
- * one rather than by address.
+ * Waiting-wrap-up rows keyed by lead email → lines keyed by lead NAME (most waiting
+ * first), plus how many have no lead on the Settings list. Those go to the team
+ * line: nobody named can clear them. The email never leaves this function.
  */
-export function closeoutLeadLines(
-  rows: { lead: string | null; count: number }[],
+export function leadLines(
+  rows: { lead: string | null; count: number; oldest: string }[],
   leads: { name: string; email: string }[]
-): { name: string; count: number }[] {
-  const byEmail = new Map(leads.map((l) => [l.email.trim().toLowerCase(), l.name]));
-  const out = new Map<string, number>();
+): { lines: LeadLine[]; unassigned: number } {
+  const byEmail = new Map(leads.map((l) => [l.email.trim().toLowerCase(), l.name.trim()]));
+  const out = new Map<string, LeadLine>();
+  let unassigned = 0;
   for (const r of rows) {
     if (r.count <= 0) continue;
-    const name = r.lead ? byEmail.get(r.lead.trim().toLowerCase()) ?? "a lead not in Settings" : "no lead chosen";
-    out.set(name, (out.get(name) ?? 0) + r.count);
-  }
-  return [...out].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-}
-
-function delta(line: BacklogLine): string {
-  if (line.was === null) return "";
-  const d = line.now - line.was;
-  if (d === 0) return "  —";
-  // Down is good for a backlog, so the arrow tracks the count, not sentiment.
-  return d < 0 ? `  ↓${Math.abs(d)}` : `  ↑${d}`;
-}
-
-/** Pads to a fixed width so the counts line up inside Slack's code block. */
-function pad(s: string, n: number): string {
-  return s.length >= n ? s : s + " ".repeat(n - s.length);
-}
-
-/**
- * Slack mrkdwn. Deliberately a code block for the backlog table: Slack has no
- * table primitive and proportional text makes columns of numbers unreadable.
- */
-export function buildDigest(input: DigestInput): string {
-  const { waiting: w } = input;
-  const lines: string[] = [];
-
-  lines.push(`*Spark! Showcase — ${input.orgLabel} · weekly digest*`);
-  lines.push("");
-  lines.push("*Waiting on a person*");
-
-  // Only non-zero rows: a list of zeroes reads as "nothing to do" and pushes the
-  // real items below the fold.
-  if (w.screenshots) {
-    lines.push(`• ${w.screenshots} screenshot set${w.screenshots === 1 ? "" : "s"} to approve`);
-  }
-  for (const l of input.closeoutsByLead ?? []) {
-    lines.push(`• ${l.count} close-out${l.count === 1 ? "" : "s"} waiting on ${l.name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}`);
-  }
-  if (w.inbox) {
-    lines.push(`• ${w.inbox} tracker row${w.inbox === 1 ? "" : "s"} to triage`);
-  }
-  if (w.suggestion) {
-    lines.push(`• ${w.suggestion} community suggestion${w.suggestion === 1 ? "" : "s"} to review`);
-  }
-  if (w.nudge) {
-    lines.push(`• ${w.nudge} upload link${w.nudge === 1 ? "" : "s"} with no response — worth a nudge`);
-  }
-  if (input.readyToPublish) {
-    lines.push(`• ${input.readyToPublish} draft${input.readyToPublish === 1 ? "" : "s"} ready to publish now — nothing blocking`);
-  }
-  const blocked = w.draft - input.readyToPublish;
-  if (blocked > 0) {
-    lines.push(`• ${blocked} draft${blocked === 1 ? "" : "s"} blocked — needs a description or course & term`);
-  }
-
-  if (input.oldestDays >= 14) {
-    lines.push("");
-    lines.push(`:hourglass: Oldest item has been waiting *${input.oldestDays} days*.`);
-  }
-
-  const moved = input.backlog.filter((b) => b.was !== null && b.now !== b.was);
-  // "unchanged since last week" would be a lie on the first ever run, where there is
-  // no previous snapshot to be unchanged from.
-  const firstRun = input.backlog.length > 0 && input.backlog.every((b) => b.was === null);
-  if (input.backlog.length) {
-    lines.push("");
-    lines.push(
-      firstRun
-        ? "*Data gaps* (first digest — nothing to compare against yet)"
-        : moved.length
-        ? `*Data gaps* (${moved.length} moved since last week)`
-        : "*Data gaps* (unchanged since last week)"
-    );
-    lines.push("```");
-    for (const b of [...input.backlog].sort((a, b2) => b2.now - a.now)) {
-      const was = b.was === null ? "" : `${pad(String(b.was), 4)}→ `;
-      // trimEnd: padding the count leaves trailing spaces on every row without a
-      // delta, which Slack renders as ragged whitespace inside the code block.
-      lines.push(
-        `${pad("no " + b.label.toLowerCase(), 18)}${was}${pad(String(b.now), 4)}${delta(b)}`.trimEnd()
-      );
+    const name = r.lead ? byEmail.get(r.lead.trim().toLowerCase()) : undefined;
+    if (!name) {
+      unassigned += r.count;
+      continue;
     }
-    lines.push("```");
+    const prev = out.get(name);
+    const oldest = new Date(r.oldest).toISOString();
+    out.set(name, prev ? { name, count: prev.count + r.count, oldest: prev.oldest < oldest ? prev.oldest : oldest } : { name, count: r.count, oldest });
   }
+  const lines = [...out.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return { lines, unassigned };
+}
 
-  return lines.join("\n");
+// Slack mrkdwn treats &, < and > as control characters; names are user text.
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function delta(l: SinceLine): string {
+  if (l.was === null) return "";
+  const d = l.now - l.was;
+  if (d === 0) return " (no change)";
+  return d > 0 ? ` (+${d})` : ` (−${-d})`;
+}
+
+function sinceText(l: SinceLine): string {
+  const unit = l.unit ? ` ${l.now === 1 ? l.unit.replace(/s$/, "") : l.unit}` : "";
+  return `${l.label}: ${l.now}${unit}${delta(l)}`;
+}
+
+export function buildDigest(input: DigestInput): string {
+  const now = input.now ?? Date.now();
+  const out: string[] = ["*Waiting on people this week*"];
+
+  for (const l of input.leads) {
+    out.push(`> ${esc(l.name)}: *${l.count}* ${l.count === 1 ? "needs" : "need"} you · oldest ${ageLabel(l.oldest, now).toLowerCase()}`);
+  }
+  if (input.team) {
+    out.push(`> ${esc(input.orgLabel)} team: *${input.team}* ${input.team === 1 ? "needs" : "need"} the team`);
+  }
+  const pms = input.withPms
+    ? `${input.withPms} wrap-up${input.withPms === 1 ? " is with a PM" : "s are with PMs"}`
+    : "";
+  const expired = input.expired ? `${input.expired} link${input.expired === 1 ? "" : "s"} expired` : "";
+  if (pms || expired) out.push(`> ${[pms, expired].filter(Boolean).join(" · ")}`);
+
+  if (input.since.length) {
+    out.push("*Since last Monday*");
+    for (const l of input.since) out.push(`> ${sinceText(l)}`);
+  }
+  out.push(`<${input.homeUrl}|Open Home>`);
+  return out.join("\n");
 }

@@ -85,4 +85,40 @@ describe.skipIf(!URL_)("close-out SQL (real Postgres)", () => {
     await db.submitCloseout(token, {}, "lead2@bu.edu");
     expect(await db.claimLeadNotice(token)).toBe(true);
   });
+
+  it("setCloseoutLead: open rows change program_lead and the draft; a row that moved on is untouched", async () => {
+    const { setCloseoutLead } = await import("./queries/wrapups");
+    const row = async (t: string) =>
+      (await db.query<{ program_lead: string | null; draft: { programLead?: string; title?: string } | null }>(
+        `SELECT program_lead, draft FROM upload_requests WHERE token = $1`, [t]))[0];
+
+    const token = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    await db.saveCloseoutDraft(token, { title: "Kept", programLead: "old@bu.edu" });
+    expect(await setCloseoutLead(token, "new@bu.edu", "open")).toBe(true);
+    let r = await row(token);
+    expect(r.program_lead).toBe("new@bu.edu");
+    expect(r.draft).toMatchObject({ title: "Kept", programLead: "new@bu.edu" });
+
+    // "" clears the column (NULL) and the draft's choice.
+    expect(await setCloseoutLead(token, "", "open")).toBe(true);
+    r = await row(token);
+    expect(r.program_lead).toBeNull();
+    expect(r.draft?.programLead).toBe("");
+
+    // Submitted since the board loaded: the "open" write is refused (stale).
+    await db.submitCloseout(token, { title: "Kept", programLead: "lead@bu.edu" }, "lead@bu.edu");
+    expect(await setCloseoutLead(token, "new@bu.edu", "open")).toBe(false);
+    expect((await row(token)).program_lead).toBe("lead@bu.edu");
+
+    // Submitted: only program_lead moves; the submitted draft is the PM's record.
+    expect(await setCloseoutLead(token, "new@bu.edu", "submitted")).toBe(true);
+    r = await row(token);
+    expect(r.program_lead).toBe("new@bu.edu");
+    expect(r.draft?.programLead).toBe("lead@bu.edu");
+
+    // A fresh link with no draft yet gets a draft holding only the lead.
+    const fresh = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    expect(await setCloseoutLead(fresh, "new@bu.edu", "open")).toBe(true);
+    expect((await row(fresh)).draft).toEqual({ programLead: "new@bu.edu" });
+  });
 });

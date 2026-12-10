@@ -43,7 +43,7 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug } = await params;
   const p = await readProject(slug);
-  if (!p) return { title: "Project — BU Spark! Project Gallery" };
+  if (!p) return { title: "Project · BU Spark! project gallery" };
   const cover = p.images?.[0];
   const description = metaDescription(p.blurb);
   return {
@@ -65,7 +65,8 @@ export default async function ProjectPage({
 }) {
   const { slug } = await params;
   const [session, settings] = await Promise.all([auth(), getGallerySettings()]);
-  const signedIn = !!session?.user?.email;
+  const viewerEmail = session?.user?.email ?? null;
+  const signedIn = !!viewerEmail;
   const project = await readProject(slug);
   if (!project) {
     // Slug may belong to a record that was merged away — 308 to the survivor.
@@ -98,18 +99,23 @@ export default async function ProjectPage({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: jsonLdHtml }}
       />
-      {/* The full-height white page lives here, not inside ProjectView, so the
-          suggest card sits right under the project instead of a screen below it. */}
-      <div style={{ minHeight: "100vh", background: "#fff" }}>
-      <ProjectView project={project} />
-      {/* Signed-in @bu.edu viewers can propose the missing metadata. Mounted server-
-          side on the session so an anonymous visitor never receives the form at all
-          — the API re-checks the session regardless, this just avoids shipping UI
-          that could only fail. */}
-      {signedIn && (
-        <SuggestEdit project={project} topicVocabulary={settings.topics ?? []} />
-      )}
-      </div>
+      <ProjectView
+        project={project}
+        viewerEmail={viewerEmail}
+        // Signed-in @bu.edu viewers can suggest a correction. Mounted server-side on
+        // the session so an anonymous visitor never receives the form at all; the
+        // API re-checks the session regardless. Only id + title cross to the client.
+        suggest={
+          viewerEmail ? (
+            <SuggestEdit
+              projectId={project.id}
+              projectTitle={project.title}
+              email={viewerEmail}
+              topicVocabulary={settings.topics ?? []}
+            />
+          ) : null
+        }
+      />
     </>
   );
 }

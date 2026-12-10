@@ -1,294 +1,341 @@
 "use client";
-// Admin dashboard — the landing page for /admin. The hero is a six-segment
-// circular "process wheel" (recreated from the Claude Design handoff) with the
-// BU Spark! logo at its center; each wedge + numbered callout links to an admin
-// section and shows a live count where we have one. Below the wheel, a compact
-// "Needs attention" list surfaces projects missing info. /admin/* is gated, so
-// the project list is safe to fetch client-side. Shared shell (topbar + nav +
-// bg) comes from app/admin/layout.tsx.
-import { useCallback, useEffect, useState } from "react";
+// Home, /admin: the only queue (design: home.html, home-empty.html). Three sections:
+// Needs you, Needs your team, Waiting on someone else; rows read "{Verb} {object}
+// from {who}", oldest first, and open the item. Waiting rows carry the wrap-up state
+// and Remind / Resend, whose results stay under the row. Data: /api/approvals
+// (lib/queries/home.ts); row targets: lib/approval-links.ts.
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
-import { primaryDiscipline, latestTerm, missingInfo } from "@/lib/project";
-import { useActor, canEditHere } from "@/components/admin/ActorContext";
-import type { Project } from "@/lib/types";
-import HomeTodo from "@/components/admin/HomeTodo";
-import DashboardWheel, { type WheelSegment } from "@/components/admin/DashboardWheel";
+import { useActor, orgLabel } from "@/components/admin/ActorContext";
+import { SectionHeading, StatePill, Tag, ResultCard, Skeleton, LoadState, PartialLoad } from "@/components/ui";
+import { ageLabel } from "@/lib/labels";
+import { currentTerm } from "@/lib/semester";
+import { HOME_HREF } from "@/lib/approval-links";
+import { shortName, whenAgain, type HomeData, type HomeRow, type WaitingRow } from "@/lib/home";
 
-const ACCENT = "#0fa392";
-const PROJECTS_CACHE_KEY = "spark:admin:projects:v1";
+type Result =
+  | { kind: "reminded"; at: string; to: string; who: string }
+  | { kind: "resent"; to: string; who: string; at: string }
+  | { kind: "link"; url: string; why?: string }
+  | { kind: "error"; text: string };
 
-// Every admin destination — rendered as a flat, always-visible grid on the
-// dashboard so nothing (e.g. "Manage admins") is buried only inside a dropdown.
-// `superOnly` entries are filtered out for scoped admins, matching AdminRail:
-// /admin/settings is requireSuper at the API, so leaving it linked here would hand
-// a CDS or Spark admin a dead end. (/admin/users is open to every admin for adding
-// to their own team; removal there stays super-only.)
+const mono: CSSProperties = { font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" };
+const ageStyle: CSSProperties = { font: "500 12px var(--mono)", letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-2)", textAlign: "right" };
+const rowLine: CSSProperties = { borderBottom: "1px solid var(--line)" };
+const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
-export default function AdminDashboardPage() {
-  const actor = useActor();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  // A failed counter must not render as a real zero — see refreshCounts.
-  const [countsError, setCountsError] = useState(false);
-  const [inboxCount, setInboxCount] = useState(0);
-  const [pendingUploads, setPendingUploads] = useState(0);
-  const [peopleCount, setPeopleCount] = useState<number | null>(null);
-  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
-  const [focusedRow, setFocusedRow] = useState<string | null>(null);
+async function post(url: string, body: unknown) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { ok: r.ok, status: r.status, d: await r.json().catch(() => ({})) };
+}
 
-  const refresh = useCallback(async () => {
-    setLoadError(false);
-    setLoading(true);
-    try {
-      const res = await fetch("/api/projects");
-      if (!res.ok) {
-        setLoadError(true);
-        setLoading(false);
-        return;
-      }
-      const data = await res.json();
-      setTotal(data.total ?? 0);
-      setProjects(data.projects ?? []);
-      try {
-        sessionStorage.setItem(
-          PROJECTS_CACHE_KEY,
-          JSON.stringify({ total: data.total, projects: data.projects ?? [] })
-        );
-      } catch {}
-    } catch {
-      setLoadError(true);
-    }
-    setLoading(false);
-  }, []);
-
-  // Each counter reports its own failure. Previously every one of these swallowed
-  // its error and left the tile at its initial 0, so a DB blip looked exactly like
-  // an empty queue — on the page whose job is telling you what needs attention.
-  // refresh() above already got this right; these three never did.
-  const refreshCounts = useCallback(async () => {
-    const results = await Promise.allSettled([
-      fetch("/api/inbox")
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((d) => {
-          if (d?.count != null) setInboxCount(d.count);
-        }),
-      fetch("/api/upload-requests?status=submitted")
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((d) => setPendingUploads(d?.requests?.length ?? 0)),
-      fetch("/api/people")
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-        .then((d) => setPeopleCount(d?.people?.length ?? 0)),
-    ]);
-    setCountsError(results.some((r) => r.status === "rejected"));
-  }, []);
-
-  useEffect(() => {
-    try {
-      const cached = sessionStorage.getItem(PROJECTS_CACHE_KEY);
-      if (cached) {
-        const data = JSON.parse(cached);
-        setTotal(data.total ?? 0);
-        setProjects(data.projects ?? []);
-        setLoading(false);
-      }
-    } catch {}
-    refresh();
-    refreshCounts();
-  }, [refresh, refreshCounts]);
-
-  // --- stats derived client-side from the admin project list ----------------
-  // Own-team only, unlike /admin/projects. This is a WORK QUEUE: a to-do list full
-  // of items you're not allowed to fix is worse than no list. Cross-team visibility
-  // belongs on the projects page, where the point is noticing mis-filed records.
-  const needsInfo = projects.filter(
-    (p) => missingInfo(p).length > 0 && canEditHere(actor, p.ownerOrg ?? "spark")
-  );
-  const attention = needsInfo.slice(0, 5);
-
-  // ── the six wheel segments (colors + wedge lengths from the handoff spec) ──
-  const segments: WheelSegment[] = [
-    {
-      key: "projects", title: "Projects", href: "/admin/projects",
-      count: total, descriptor: "Total projects", solidR: 124,
-      from: "oklch(0.72 0.13 165)", to: "oklch(0.52 0.13 165)",
-      icon: (<>
-        <rect x={-9} y={-9} width={7.5} height={7.5} rx={1} />
-        <rect x={1.5} y={-9} width={7.5} height={7.5} rx={1} />
-        <rect x={-9} y={1.5} width={7.5} height={7.5} rx={1} />
-        <rect x={1.5} y={1.5} width={7.5} height={7.5} rx={1} />
-      </>),
-    },
-    {
-      key: "people", title: "People", href: "/admin/people",
-      count: peopleCount, descriptor: "In directory", solidR: 141,
-      from: "oklch(0.70 0.13 255)", to: "oklch(0.50 0.14 255)",
-      icon: (<>
-        <circle cx={0} cy={-5} r={3.2} />
-        <path d="M-6 7 a6 6 0 0 1 12 0" />
-        <circle cx={-9} cy={-2} r={2.4} />
-        <circle cx={9} cy={-2} r={2.4} />
-        <path d="M-13 8 a4.5 4.5 0 0 1 4 -4" />
-        <path d="M13 8 a4.5 4.5 0 0 0 -4 -4" />
-      </>),
-    },
-    {
-      key: "inbox", title: "Inbox", href: "/admin/inbox",
-      count: inboxCount, descriptor: "Pending triage", solidR: 130,
-      from: "oklch(0.73 0.12 205)", to: "oklch(0.53 0.13 205)",
-      icon: (<>
-        <path d="M-10 -7 H10 V7 H-10 Z" />
-        <path d="M-10 1 H-4 L-2 4 H2 L4 1 H10" />
-      </>),
-    },
-    {
-      key: "uploads", title: "Uploads", href: "/admin/approvals",
-      count: pendingUploads, descriptor: "Awaiting review", solidR: 143,
-      from: "oklch(0.68 0.15 305)", to: "oklch(0.48 0.16 305)",
-      icon: (<>
-        <rect x={-10} y={-8} width={20} height={16} rx={2} />
-        <circle cx={-4} cy={-2} r={2.2} />
-        <path d="M-10 6 L-3 -1 L10 8" />
-      </>),
-    },
-    {
-      key: "bulk", title: "Bulk uploads", href: "/admin/uploads?tab=bulk",
-      count: null, descriptor: "Outreach links", solidR: 130,
-      from: "oklch(0.70 0.15 25)", to: "oklch(0.52 0.16 25)",
-      icon: (<>
-        <path d="M-2 2 a4.5 4.5 0 0 0 6.4 0 l3 -3 a4.5 4.5 0 0 0 -6.4 -6.4 l-1.6 1.6" />
-        <path d="M2 -2 a4.5 4.5 0 0 0 -6.4 0 l-3 3 a4.5 4.5 0 0 0 6.4 6.4 l1.6 -1.6" />
-      </>),
-    },
-    {
-      key: "settings", title: "Settings", href: "/admin/settings",
-      count: null, descriptor: "Taxonomy & facets", solidR: 140,
-      from: "oklch(0.78 0.14 75)", to: "oklch(0.60 0.15 75)",
-      icon: (<>
-        <circle cx={0} cy={0} r={4} />
-        <path d="M0 -10 V-6 M0 6 V10 M-10 0 H-6 M6 0 H10 M-7 -7 L-4.2 -4.2 M7 7 L4.2 4.2 M-7 7 L-4.2 4.2 M7 -7 L4.2 -4.2" />
-      </>),
-    },
-  ].filter((s) => s.key !== "settings" || actor?.isSuper);
-
+function Sentence({ row }: { row: Pick<HomeRow, "verb" | "text" | "note" | "tag"> }) {
   return (
-    <div className="wrap">
-      {/* ── Title row ── */}
-      <div className="titlerow">
-        <div>
-          <div className="page-eyebrow">Overview</div>
-          <h1 className="page">Dashboard</h1>
-          <p className="subcopy">
-            An overview of the Spark! project gallery. Pick a section from the
-            wheel — everything you publish here is saved to the shared live
-            database and visible to every visitor immediately.
-          </p>
-        </div>
-        <Link href="/admin/new" className="btn btn-dark" style={{ textDecoration: "none", flexShrink: 0 }}>
-          <span className="plus">+</span> Add a project
-        </Link>
-      </div>
+    <>
+      <strong style={{ fontWeight: 600 }}>{row.verb}</strong>
+      {row.text}
+      {row.note && <span style={{ color: "var(--ink-3)" }}> · {row.note}</span>}
+      {row.tag && <span style={{ marginLeft: 6 }}><Tag tone="neutral">{row.tag}</Tag></span>}
+    </>
+  );
+}
 
-      <HomeTodo />
-
-      {(loadError || countsError) && (
-        <div
-          className="card"
-          style={{
-            marginBottom: 22, padding: "16px 20px", display: "flex", alignItems: "center", gap: 14,
-            flexWrap: "wrap", borderColor: "var(--amber-line)", background: "var(--amber-bg)",
-          }}
-        >
-          <div style={{ flex: 1, minWidth: 200, color: "var(--amber-ink)", fontSize: 13.5 }}>
-            {loadError
-              ? "Couldn't load the catalog — the list and its counts may be stale."
-              : "Couldn't load some counts — the tiles showing 0 may not really be 0."}
-          </div>
-          <button type="button" onClick={() => { refresh(); refreshCounts(); }} className="btn btn-dark" style={{ flexShrink: 0 }}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* ── Wheel hero — no card; breaks out of the 1080px column and scales up 1.5×.
-          Negative margins crop the wheel's large transparent top/bottom dead space. ── */}
-      <div style={{ width: "min(1540px, 94vw)", marginLeft: "50%", transform: "translateX(-50%)", marginTop: "clamp(-90px, -5vw, -20px)", marginBottom: "clamp(-80px, -4.5vw, -16px)", pointerEvents: "none" }}>
-        <DashboardWheel segments={segments} loading={loading} />
-      </div>
-
-      {/* ── Needs attention ── */}
-      <section className="card" style={{ overflow: "hidden" }}>
-        <div style={{ padding: "16px 22px 13px", borderBottom: "1px solid var(--rowsep)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-          <div style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", gap: 10 }}>
-            Needs attention
-            {!loading && needsInfo.length > 0 && <span className="countpill">{needsInfo.length}</span>}
-            {/* Own-team only, while "Manage all" lists every team's gaps. */}
-            {actor && !actor.isSuper && (
-              <span style={{ fontFamily: "var(--mono)", fontSize: 12, fontWeight: 400, opacity: 0.6 }}>
-                your team
-              </span>
-            )}
-          </div>
-          <Link href="/admin/projects?tab=needsInfo" style={{ fontFamily: "var(--mono)", fontSize: 12, color: ACCENT, textDecoration: "none" }}>
-            Manage all →
-          </Link>
-        </div>
-
-        {loading ? (
-          [58, 64, 50, 70, 54].map((w, i) => (
-            <div key={i} style={{ display: "flex", alignItems: "center", gap: 14, padding: "16px 22px", borderBottom: "1px solid var(--rowsep)" }}>
-              <div className="sk" style={{ width: 9, height: 9, borderRadius: "50%", flexShrink: 0 }} />
-              <div style={{ flex: 1 }}>
-                <div className="sk" style={{ height: 13, width: `${w}%` }} />
-                <div className="sk" style={{ height: 10, width: `${w - 18}%`, marginTop: 8 }} />
-              </div>
-              <div className="sk" style={{ height: 11, width: 34 }} />
-            </div>
-          ))
-        ) : attention.length === 0 ? (
-          <div style={{ textAlign: "center", padding: "40px 30px 44px" }}>
-            <div style={{ width: 56, height: 56, borderRadius: "50%", margin: "0 auto 16px", display: "grid", placeItems: "center", background: `color-mix(in oklab, ${ACCENT} 14%, #fff)`, color: ACCENT, border: `1px solid color-mix(in oklab, ${ACCENT} 28%, #fff)` }}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-            </div>
-            <h3 style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 18, margin: "0 0 8px" }}>Everything&apos;s in order</h3>
-            <p style={{ fontSize: 13.5, lineHeight: 1.55, color: "var(--sec)", maxWidth: 360, margin: "0 auto" }}>
-              Every project has its description, tech stack, repo, and images. Nothing to fix right now.
-            </p>
-          </div>
-        ) : (
-          attention.map((p) => {
-            const missing = missingInfo(p);
-            const arrowVisible = hoveredRow === p.id || focusedRow === p.id;
-            return (
-              <Link
-                key={p.id}
-                href={`/admin/projects/${p.id}`}
-                onMouseEnter={() => setHoveredRow(p.id)}
-                onMouseLeave={() => setHoveredRow((cur) => (cur === p.id ? null : cur))}
-                onFocus={() => setFocusedRow(p.id)}
-                onBlur={() => setFocusedRow((cur) => (cur === p.id ? null : cur))}
-                className="spark-row"
-                style={{ display: "flex", alignItems: "center", gap: 14, padding: "14px 22px", borderBottom: "1px solid var(--rowsep)", cursor: "pointer", textDecoration: "none", transition: "background .12s" }}
-              >
-                <span title={`Missing: ${missing.join(", ")}`} style={{ width: 9, height: 9, borderRadius: "50%", background: "#fbbf24", flexShrink: 0, boxShadow: "0 0 0 3px var(--amber-bg2)", display: "inline-block" }} />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontFamily: "var(--display)", fontWeight: 600, fontSize: 14.5, display: "flex", alignItems: "center", gap: 9 }}>
-                    {p.title}
-                    {p.published === false && <span className="badge badge-draft">Draft</span>}
-                  </div>
-                  <div style={{ fontFamily: "var(--mono)", fontSize: 11, color: "var(--faint)", marginTop: 5 }}>
-                    {primaryDiscipline(p)} · {latestTerm(p)} · <span style={{ color: "var(--amber-ink)" }}>missing {missing.join(", ").toLowerCase()}</span>
-                  </div>
-                </div>
-                <span style={{ fontFamily: "var(--mono)", fontSize: 11.5, color: ACCENT, flexShrink: 0, opacity: arrowVisible ? 1 : 0, transform: arrowVisible ? "translateX(0)" : "translateX(-4px)", transition: "all .15s" }}>
-                  Edit →
-                </span>
-              </Link>
-            );
-          })
-        )}
-      </section>
+function Empty({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div style={{ padding: "20px 4px 36px" }}>
+      <p style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 500 }}>{title}</p>
+      <p style={{ margin: 0, color: "var(--ink-2)" }}>{children}</p>
     </div>
   );
 }
+
+export default function HomePage() {
+  const actor = useActor();
+  const [data, setData] = useState<HomeData | null>(null);
+  const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
+  const [today, setToday] = useState("");
+  const [results, setResults] = useState<Record<string, Result>>({});
+  const [dismissed, setDismissed] = useState<HomeRow[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setStatus("loading");
+    try {
+      const r = await fetch("/api/approvals");
+      if (!r.ok) throw new Error(String(r.status));
+      setData(await r.json());
+      setStatus("ready");
+    } catch {
+      if (!quiet) setStatus("error");
+    }
+  }, []);
+
+  useEffect(() => {
+    // Client-only, so the server's clock and time zone never reach the markup.
+    setToday(`${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} · ${currentTerm()}`);
+    load();
+  }, [load]);
+
+  const setResult = (key: string, r: Result) => setResults((m) => ({ ...m, [key]: r }));
+  // Resend mints a new token for an expired link, so results follow the project.
+  const resultKey = (w: WaitingRow) => (w.projectId ? `p:${w.projectId}` : w.key);
+
+  async function remind(w: WaitingRow) {
+    setBusy(w.key);
+    try {
+      const { ok, status: code, d } = await post("/api/closeout/remind", { token: w.token });
+      if (ok && d.emailed) {
+        setResult(resultKey(w), { kind: "reminded", at: d.at, to: d.to, who: w.who });
+        // Once per 24 hours per PM: every row of this PM turns to "Reminded".
+        setData((cur) => cur && {
+          ...cur,
+          waiting: cur.waiting.map((x) => (x.to && w.to && x.to.toLowerCase() === w.to.toLowerCase() ? { ...x, remindAfter: d.remindAfter } : x)),
+        });
+      } else if (d.url) {
+        setResult(resultKey(w), { kind: "link", url: d.url, why: d.error ?? "Email is not set up here." });
+      } else {
+        if (code === 429 && d.remindAfter) {
+          setData((cur) => cur && { ...cur, waiting: cur.waiting.map((x) => (x.key === w.key ? { ...x, remindAfter: d.remindAfter } : x)) });
+        }
+        setResult(resultKey(w), { kind: "error", text: `Not sent: ${d.error ?? "something went wrong"}` });
+      }
+    } catch {
+      setResult(resultKey(w), { kind: "error", text: "Not sent: the connection dropped. Try again." });
+    }
+    setBusy(null);
+  }
+
+  async function resend(w: WaitingRow) {
+    setBusy(w.key);
+    try {
+      const { ok, d } = await post("/api/closeout", { term: w.term, projectIds: [w.projectId] });
+      const r = d.results?.[0];
+      if (ok && r?.sent) setResult(resultKey(w), { kind: "resent", to: r.to, who: w.who, at: new Date().toISOString() });
+      else if (r?.url) setResult(resultKey(w), { kind: "link", url: r.url, why: r.reason });
+      else setResult(resultKey(w), { kind: "error", text: `Not sent: ${r?.reason ?? d.error ?? "something went wrong"}` });
+      // The new link replaces the expired one: reload so the row shows it.
+      await load(true);
+    } catch {
+      setResult(resultKey(w), { kind: "error", text: "Not sent: the connection dropped. Try again." });
+    }
+    setBusy(null);
+  }
+
+  async function notNow(row: HomeRow) {
+    if (!row.projectId) return;
+    setBusy(row.key);
+    try {
+      const { ok, d } = await post("/api/approvals", { action: "dismiss-publish", projectId: row.projectId });
+      if (ok) {
+        setDismissed((l) => [...l, row]);
+        window.dispatchEvent(new Event("atlas:queue-changed"));
+      } else setResult(row.key, { kind: "error", text: `Not changed: ${d.error ?? "something went wrong"}` });
+    } catch {
+      setResult(row.key, { kind: "error", text: "Not changed: the connection dropped. Try again." });
+    }
+    setBusy(null);
+  }
+
+  const eyebrow = <div style={mono}>{today || " "}</div>;
+
+  if (status !== "ready" || !data) {
+    return (
+      <div className="content">
+        <div style={{ maxWidth: 896 }}>
+          {eyebrow}
+          <h1 style={titleStyle}>Needs you</h1>
+          <div style={{ marginTop: 36 }}>
+            {status === "error" ? (
+              <LoadState status="error" what="Home" onRetry={() => load()} errorText="Nothing was changed. Check your connection and press Retry." />
+            ) : (
+              <Skeleton lines={4} label="Loading Home…" />
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const gone = new Set(dismissed.map((r) => r.key));
+  const needsYou = data.needsYou.filter((r) => !gone.has(r.key));
+  const needsTeam = data.needsTeam.filter((r) => !gone.has(r.key));
+  const waiting = data.waiting;
+  const n = needsYou.length + needsTeam.length;
+  const missing = data.missingInfo ?? 0;
+  const missingText = `${missing} ${plural(missing, "project is", "projects are")} missing info`;
+  const me = shortName(actor?.name);
+  const partial = data.failed.length > 0 && <PartialLoad what="this list" onRetry={() => load()} />;
+  const notes = (from: HomeRow[]) =>
+    dismissed.filter((d) => from.some((r) => r.key === d.key)).map((d) => (
+      <div key={d.key} style={{ padding: "12px 4px", ...rowLine }}>
+        <ResultCard title={`Not now: ${d.title ?? "this project"} leaves Home until its next wrap-up is signed off.`}>
+          Its visibility did not change. Nobody was emailed.
+        </ResultCard>
+      </div>
+    ));
+  const youNotes = notes(data.needsYou);
+  const teamNotes = notes(data.needsTeam);
+
+  if (n === 0 && waiting.length === 0 && dismissed.length === 0 && !data.failed.length) {
+    return (
+      <div className="content">
+        <div style={{ maxWidth: 896 }}>
+          {eyebrow}
+          <h1 style={titleStyle}>All clear</h1>
+          <p style={{ margin: "6px 0 16px", color: "var(--ink-2)", fontSize: 16 }}>
+            Nothing needs you or your team, and you are not waiting on anyone.
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <Link href="/admin/closeout" className="btn btn-secondary">Open the Wrap-ups board</Link>
+            {missing > 0 && <Link href={HOME_HREF.missingInfo} className="btn btn-secondary">{missingText}</Link>}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const homeRow = (row: HomeRow) => {
+    const r = results[row.key];
+    if (row.kind !== "decide") {
+      return (
+        <Link key={row.key} href={row.href} className="row-hover" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 80px 16px", alignItems: "center", gap: 16, padding: "16px 4px", ...rowLine, textDecoration: "none", color: "var(--ink)", fontSize: 16 }}>
+          <span style={{ minWidth: 0 }}><Sentence row={row} /></span>
+          <span style={ageStyle}>{ageLabel(row.since)}</span>
+          <span style={{ color: "var(--teal-deep)" }} aria-hidden="true">→</span>
+        </Link>
+      );
+    }
+    // "Decide who sees" also offers Not now, so the link is the sentence, not the row.
+    return (
+      <div key={row.key} style={{ padding: "10px 4px", ...rowLine }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto 80px 16px", alignItems: "center", gap: 16 }}>
+          <Link href={row.href} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none", padding: "6px 0" }}>
+            <Sentence row={row} />
+          </Link>
+          <button type="button" className="btn btn-secondary" disabled={busy === row.key} onClick={() => notNow(row)}
+            aria-label={`Not now: ${row.title ?? "this project"}`}>
+            {busy === row.key ? "Saving…" : "Not now"}
+          </button>
+          <span style={ageStyle}>{ageLabel(row.since)}</span>
+          <span style={{ color: "var(--teal-deep)" }} aria-hidden="true">→</span>
+        </div>
+        {r?.kind === "error" && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
+      </div>
+    );
+  };
+
+  const waitingRow = (w: WaitingRow) => {
+    const r = results[resultKey(w)];
+    const expired = w.state.tags.includes("link_expired");
+    let action: ReactNode = <span />;
+    let reason: ReactNode = null;
+    if (w.withLead) {
+      action = <span />;
+    } else if (expired) {
+      action = w.projectId && w.term ? (
+        <button type="button" className="btn btn-secondary" disabled={busy === w.key} onClick={() => resend(w)}>
+          {busy === w.key ? "Sending…" : "Resend"}
+        </button>
+      ) : (
+        <Link href={HOME_HREF.waiting(w.term)} className="btn btn-secondary">Open</Link>
+      );
+    } else if (!w.to) {
+      action = <button type="button" className="btn btn-secondary" disabled>Remind</button>;
+      reason = "No email on file for this PM. Add it on the Wrap-ups board.";
+    } else if (w.remindAfter) {
+      action = <button type="button" className="btn btn-secondary" disabled>Reminded</button>;
+      if (!r) reason = `${w.who} was reminded in the last 24 hours. You can remind again ${whenAgain(w.remindAfter)}.`;
+    } else {
+      action = (
+        <button type="button" className="btn btn-secondary" disabled={busy === w.key} onClick={() => remind(w)}>
+          {busy === w.key ? "Sending…" : "Remind"}
+        </button>
+      );
+    }
+    return (
+      <div key={w.key} style={{ padding: "12px 4px", ...rowLine, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", alignItems: "center", gap: 16 }}>
+          <Link href={HOME_HREF.waiting(w.term)} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none" }}>
+            <strong style={{ fontWeight: 600 }}>{w.verb}</strong>{w.text}
+          </Link>
+          <StatePill state={w.state} withTags />
+          {action}
+        </div>
+        {reason && <p style={{ margin: 0, fontSize: 13, color: "var(--ink-3)" }}>{reason}</p>}
+        {r?.kind === "reminded" && (
+          <div role="status" style={{ display: "grid", gridTemplateColumns: "24px minmax(0,1fr)", gap: 12, alignItems: "center", padding: "10px 12px", background: "var(--teal-tint)", borderRadius: 8, color: "var(--teal-ink)", fontSize: 13 }}>
+            <span aria-hidden="true">✓</span>
+            <span>Reminder sent today at {time(r.at)}. <strong style={{ fontWeight: 600 }}>{r.who} was emailed</strong> at {r.to}. You can remind again tomorrow.</span>
+          </div>
+        )}
+        {r?.kind === "resent" && (
+          <ResultCard title={`${r.who} was emailed.`}>A new link went to {r.to} today at {time(r.at)}.</ResultCard>
+        )}
+        {r?.kind === "link" && <ResultCard title="Nobody was emailed." link={r.url}>{r.why}</ResultCard>}
+        {r?.kind === "error" && <p role="alert" style={{ margin: 0, color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
+      </div>
+    );
+  };
+
+  return (
+    <div className="content">
+      <div style={{ maxWidth: 896 }}>
+        {eyebrow}
+        <h1 style={titleStyle}>Needs you</h1>
+        <p style={{ margin: "6px 0 36px", color: "var(--ink-2)", fontSize: 16 }}>
+          {n === 0
+            ? "Nothing is waiting on you or your team."
+            : `${n} ${plural(n, "thing is", "things are")} waiting on you or your team. Oldest first.`}
+        </p>
+        {partial}
+
+        <SectionHeading count={needsYou.length} note={me ? `Addressed to you, ${me}` : "Addressed to you"}>Needs you</SectionHeading>
+        {needsYou.length === 0 && !youNotes.length ? (
+          <Empty title="Nothing is addressed to you.">
+            A wrap-up lands here the moment a PM sends it to you. To see where each one is,{" "}
+            <Link href="/admin/closeout" className="link">open the Wrap-ups board</Link>.
+          </Empty>
+        ) : (
+          <div style={{ marginBottom: 40 }}>{needsYou.map(homeRow)}{youNotes}</div>
+        )}
+
+        <SectionHeading count={needsTeam.length} note={`Anyone on ${orgLabel(actor?.org)} can clear these`}>Needs your team</SectionHeading>
+        {needsTeam.length === 0 && !teamNotes.length ? (
+          <Empty title="Your team is clear.">
+            Tracker rows that need matching, screenshots and suggested edits show up here. Starting a new semester?{" "}
+            <Link href="/admin/import" className="link">Add projects</Link>.
+          </Empty>
+        ) : (
+          <div style={{ marginBottom: 40 }}>{needsTeam.map(homeRow)}{teamNotes}</div>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 16, paddingBottom: 10, borderBottom: "1px solid var(--ink-4)" }}>
+          <h2 style={{ margin: 0, font: "600 18px var(--display)", color: "var(--ink-2)" }}>
+            Waiting on someone else
+            <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", marginLeft: 6 }}>{waiting.length}</span>
+          </h2>
+          <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Not counted in your badge</span>
+        </div>
+        {waiting.length === 0 ? (
+          <Empty title="You are not waiting on anyone.">
+            Once wrap-ups go out, the ones still with a PM appear here with a Remind button.{" "}
+            <Link href="/admin/closeout" className="link">Send wrap-ups</Link>.
+          </Empty>
+        ) : (
+          <div style={{ marginBottom: 44 }}>{waiting.map(waitingRow)}</div>
+        )}
+
+        {missing > 0 && (
+          <p style={{ margin: 0, paddingTop: 20, borderTop: "1px solid var(--line)", fontSize: 16 }}>
+            <Link href={HOME_HREF.missingInfo} className="link">{missingText} →</Link>
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const titleStyle: CSSProperties = {
+  margin: "8px 0 0", font: "600 var(--fs-title)/1.05 var(--display)", letterSpacing: "-.02em", color: "var(--ink)",
+};

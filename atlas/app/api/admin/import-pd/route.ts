@@ -18,7 +18,7 @@ import { addAlias, createProjectFromPayload, getAliasMap, getAllProjects } from 
 import { runImport, type ImportChange, type IncomingRow } from "@/lib/import";
 import { buildIndex, findMatch } from "@/lib/import-match";
 import { matchKey } from "@/lib/gdocs";
-import { checkPd, type PdCheckResult } from "@/lib/pd-check";
+import { checkPd, syncHolds, type PdCheckResult } from "@/lib/pd-check";
 import { canonicalTerm } from "@/lib/semester";
 
 const MAX_PDS = 25;
@@ -181,16 +181,20 @@ export async function POST(req: Request) {
       done("preview", { match: { kind: "new" } });
       return;
     }
+    // The same holds the importer applies to a matched project (safeBlurb/safeTech
+    // in lib/import.ts): a summary or tech note with an email, logistics or template
+    // text is not written, and the Add projects preview says it was held back.
+    const holds = syncHolds(f.blurb, f.techNote);
     const projectId = await createProjectFromPayload(
       {
         rawName: f.title,
         partner: f.partner || null,
         course: f.course || null,
         term,
-        blurb: f.blurb || null,
+        blurb: holds.blurb.length ? null : f.blurb || null,
         pdUrl: f.pdUrl || null,
-        techNote: f.techNote || null,
-        tech: f.tech,
+        techNote: holds.tech.length ? null : f.techNote || null,
+        tech: holds.tech.length ? [] : f.tech,
         repoUrl: f.repoUrl || null,
       },
       org

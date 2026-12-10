@@ -14,7 +14,7 @@ const MAX_DIM = 2000;
 const QUALITY = 0.9;
 const ACCEPT = ["image/png", "image/jpeg", "image/webp", "image/avif"];
 
-async function toDataUrl(file: File): Promise<string> {
+export async function toDataUrl(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   try {
     // Previously the cap was twice the slot's RENDERED width, so the stored
@@ -137,8 +137,8 @@ export default function ImageSlot({
         aspectRatio,
         borderRadius: radius,
         overflow: "hidden",
-        background: displaySrc ? "#000" : "rgba(0,0,0,0.04)",
-        outline: over ? "2px solid var(--accent)" : "none",
+        background: displaySrc ? "#000" : "#fff",
+        outline: over ? "2px solid var(--teal-deep)" : "none",
         outlineOffset: -2,
         cursor: displaySrc ? "default" : "pointer",
         ...style,
@@ -207,7 +207,7 @@ export default function ImageSlot({
             textAlign: "center",
             padding: 12,
             cursor: "pointer",
-            color: "rgba(0,0,0,0.55)",
+            color: "var(--ink-3)",
             font: "13px/1.3 var(--body)",
           }}
         >
@@ -226,7 +226,7 @@ export default function ImageSlot({
             <circle cx="8.5" cy="8.5" r="1.5" />
             <path d="m21 15-5-5L5 21" />
           </svg>
-          <span style={{ fontWeight: 500, maxWidth: "90%" }}>{placeholder}</span>
+          <span style={{ font: "500 14px var(--body)", color: "var(--teal-deep)", maxWidth: "90%" }}>{placeholder}</span>
           <span style={{ fontSize: 11 }}>
             or <u style={{ textUnderlineOffset: 2 }}>browse files</u>
           </span>
@@ -238,7 +238,7 @@ export default function ImageSlot({
             style={{
               position: "absolute",
               inset: 0,
-              border: `1.5px dashed ${over ? "var(--accent)" : "rgba(0,0,0,0.25)"}`,
+              border: `1px dashed ${over ? "var(--teal-deep)" : "var(--ink-4)"}`,
               borderRadius: radius,
               pointerEvents: "none",
             }}
@@ -248,6 +248,7 @@ export default function ImageSlot({
 
       {error && (
         <div
+          role="alert"
           style={{
             position: "absolute",
             left: 8,

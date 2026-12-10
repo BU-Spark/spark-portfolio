@@ -11,5 +11,5 @@ export async function PUT(req: Request, { params }: { params: Promise<{ token: s
   if (!(await saveCloseoutDraft(token, r.draft))) {
     return Response.json({ error: "This link has expired or was already submitted." }, { status: 410 });
   }
-  return Response.json({ ok: true, problems: r.problems });
+  return Response.json({ ok: true, problems: r.problems, lead: r.draft.programLead, leadChanged: typeof r.leadChangedTo === "string" });
 }

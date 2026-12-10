@@ -1,75 +1,85 @@
-// Accept writes exactly the ticked fields; either verdict emails the suggester.
+// The suggester hears back: accepted (what changed, what was kept) or declined
+// (with the note). Best-effort: the decision never waits on the email.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose mocks; the route is the typed side
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- loose mocks; the routes are the typed side
 type Fn = (...a: any[]) => any;
 
+vi.mock("@/auth", () => ({ auth: async () => ({ user: { name: "M. Chen" } }) }));
 vi.mock("@/lib/actor", () => ({
-  requireAdmin: async () => ({ ok: true, actor: { email: "rev@bu.edu" } }),
+  requireAdmin: async () => ({ ok: true, actor: { email: "admin@bu.edu", org: "spark", isSuper: false } }),
   requireProject: async () => ({ ok: true }),
 }));
 vi.mock("next/cache", () => ({ revalidateTag: () => {} }));
+const suggestion = {
+  id: 7,
+  projectId: "p1",
+  projectTitle: "Spare-It: Contamination",
+  submittedBy: "hwu@bu.edu",
+  status: "pending",
+  payload: { blurb: "New summary", prodUrl: "https://demo.example", tech: ["React"], note: "hi" },
+};
 const db = {
   listSuggestions: vi.fn<Fn>(),
-  getSuggestion: vi.fn<Fn>(),
+  getSuggestion: vi.fn<Fn>(async () => suggestion),
   reviewSuggestion: vi.fn<Fn>(async () => true),
-  getProjectAdmin: vi.fn<Fn>(),
+  // blurb already set, so it is kept; prodUrl and tech are blank, so they are written.
+  getProjectAdmin: vi.fn<Fn>(async () => ({ id: "p1", blurb: "Old summary", prodUrl: "", tech: [], topics: [], repoUrl: "", clientDesc: "" })),
   updateProject: vi.fn<Fn>(async () => {}),
-  getPeopleMap: vi.fn<Fn>(async () => new Map([["x", { id: "x", name: "R. Viewer", email: "rev@bu.edu" }]])),
 };
 vi.mock("@/lib/db", () => db);
-const email = { emailConfigured: vi.fn<Fn>(() => true), sendSuggestionVerdict: vi.fn<Fn>(async () => ({ sent: true })) };
+const email = { emailConfigured: vi.fn<Fn>(() => true), sendSuggestionNotice: vi.fn<Fn>(async () => ({ sent: true })) };
 vi.mock("@/lib/email", () => email);
 
 const { POST } = await import("./route");
-
-const post = async (body: object) =>
+const review = async (body: object) =>
   (await POST(new Request("https://atlas.test/api/suggestions", { method: "POST", body: JSON.stringify(body) }))).json();
 
-describe("POST /api/suggestions", () => {
+describe("POST /api/suggestions — suggester email", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    db.getSuggestion.mockResolvedValue({
-      id: 1, projectId: "p1", projectTitle: "Client: App", submittedBy: "fan@bu.edu", status: "pending",
-      payload: { prodUrl: "https://new", tech: ["Go"], blurb: "Better" },
-    });
-    db.getProjectAdmin.mockResolvedValue({ id: "p1", title: "Client: App", visibility: "public", blurb: "Old", prodUrl: "", tech: [], topics: [], repoUrl: "", clientDesc: "" });
     email.emailConfigured.mockReturnValue(true);
   });
 
-  it("writes only the ticked fields, blank or not, and says what was kept", async () => {
-    const j = await post({ id: 1, verdict: "accepted", fields: ["prodUrl", "blurb"] });
-    expect(j.applied.sort()).toEqual(["blurb", "prodUrl"]);
-    expect(db.updateProject.mock.calls[0][1]).toEqual({ prodUrl: "https://new", blurb: "Better" });
-    expect(j).toMatchObject({ emailed: true, to: "fan@bu.edu" });
-    expect(email.sendSuggestionVerdict.mock.calls[0][0]).toMatchObject({
-      verdict: "accepted", to: "fan@bu.edu", changed: ["Public summary", "Live site or demo"], kept: ["Tech"],
+  it("accepted: names what changed and what was kept, links the project page", async () => {
+    const r = await review({ id: 7, verdict: "accepted" });
+    expect(r).toMatchObject({ ok: true, emailed: true, to: "hwu@bu.edu" });
+    expect(email.sendSuggestionNotice.mock.calls[0][0]).toMatchObject({
+      verdict: "accepted",
+      to: "hwu@bu.edu",
       url: "https://atlas.test/projects/p1",
+      projectTitle: "Spare-It: Contamination",
+      changed: ["Live site or demo", "Tech"],
+      kept: ["Public summary"],
     });
   });
 
-  it("without fields keeps the old rule: every blank field plus overwrite", async () => {
-    const j = await post({ id: 1, verdict: "accepted" });
-    expect(j.applied.sort()).toEqual(["prodUrl", "tech"]);
+  it("fields (the review page's ticks) writes exactly those, blank or not", async () => {
+    const r = await review({ id: 7, verdict: "accepted", fields: ["blurb", "tech"] });
+    expect(r.applied.sort()).toEqual(["blurb", "tech"]);
+    const written = db.updateProject.mock.calls[0][1] as Record<string, unknown>;
+    expect(Object.keys(written).sort()).toEqual(["blurb", "tech"]);
   });
 
-  it("no public link in the email when the project is not public", async () => {
-    db.getProjectAdmin.mockResolvedValue({ id: "p1", visibility: "internal", blurb: "", prodUrl: "", tech: [], topics: [] });
-    await post({ id: 1, verdict: "accepted", fields: [] });
-    expect(db.updateProject).not.toHaveBeenCalled();
-    expect(email.sendSuggestionVerdict.mock.calls[0][0].url).toBeNull();
+  it("declined: carries the note and the reviewer's name", async () => {
+    const r = await review({ id: 7, verdict: "rejected", note: " Keep the old link. " });
+    expect(r).toMatchObject({ ok: true, verdict: "rejected", emailed: true });
+    expect(db.reviewSuggestion).toHaveBeenCalledWith(7, "rejected", "admin@bu.edu", "Keep the old link.");
+    expect(email.sendSuggestionNotice.mock.calls[0][0]).toMatchObject({ verdict: "rejected", note: "Keep the old link.", fromName: "M. Chen" });
   });
 
-  it("decline writes nothing and emails the note, attributed by name", async () => {
-    const j = await post({ id: 1, verdict: "rejected", note: " Keep the old link " });
-    expect(j).toMatchObject({ ok: true, applied: [], emailed: true });
-    expect(db.updateProject).not.toHaveBeenCalled();
-    expect(email.sendSuggestionVerdict.mock.calls[0][0]).toMatchObject({ verdict: "rejected", note: "Keep the old link", reviewer: "R. Viewer" });
-  });
-
-  it("reports not emailed when email is off", async () => {
+  it("email off or a failed send still records the decision", async () => {
     email.emailConfigured.mockReturnValue(false);
-    expect(await post({ id: 1, verdict: "rejected" })).toMatchObject({ emailed: false, to: null });
-    expect(email.sendSuggestionVerdict).not.toHaveBeenCalled();
+    expect(await review({ id: 7, verdict: "rejected" })).toMatchObject({ ok: true, emailed: false, reason: "email is not configured" });
+    email.emailConfigured.mockReturnValue(true);
+    email.sendSuggestionNotice.mockResolvedValueOnce({ sent: false, error: "bounced" });
+    expect(await review({ id: 7, verdict: "accepted" })).toMatchObject({ ok: true, emailed: false, to: null, reason: "bounced" });
+    expect(db.reviewSuggestion).toHaveBeenCalledTimes(2);
+  });
+
+  it("a suggestion someone else already took emails nobody", async () => {
+    db.reviewSuggestion.mockResolvedValueOnce(false);
+    await review({ id: 7, verdict: "accepted" });
+    expect(email.sendSuggestionNotice).not.toHaveBeenCalled();
   });
 });
