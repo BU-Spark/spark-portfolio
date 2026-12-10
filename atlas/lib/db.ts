@@ -890,7 +890,7 @@ async function ensureTrashTables(): Promise<void> {
   await ensurePdCompletionTable();
   await ensureSuggestionsTable();
   if (trashEnsured) return;
-  // Mirrors db/migrations/015_project_trash.sql.
+  // Mirrors db/migrations/018_project_trash.sql.
   await query(
     `CREATE TABLE IF NOT EXISTS project_trash (
        id            bigserial PRIMARY KEY,
