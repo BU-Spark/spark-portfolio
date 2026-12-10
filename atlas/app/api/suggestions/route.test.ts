@@ -24,6 +24,8 @@ const db = {
   getSuggestion: vi.fn<Fn>(async () => suggestion),
   reviewSuggestion: vi.fn<Fn>(async () => true),
   reopenSuggestion: vi.fn<Fn>(async () => {}),
+  reopenDeclinedSuggestion: vi.fn<Fn>(async () => true),
+  recordSuggestionApplied: vi.fn<Fn>(async () => {}),
   // blurb already set, so it is kept; prodUrl and tech are blank, so they are written.
   getProjectAdmin: vi.fn<Fn>(async () => ({ id: "p1", blurb: "Old summary", prodUrl: "", tech: [], topics: [], repoUrl: "", clientDesc: "" })),
   updateProject: vi.fn<Fn>(async () => {}),
@@ -32,7 +34,7 @@ vi.mock("@/lib/db", () => db);
 const email = { emailConfigured: vi.fn<Fn>(() => true), sendSuggestionNotice: vi.fn<Fn>(async () => ({ sent: true })) };
 vi.mock("@/lib/email", () => email);
 
-const { POST } = await import("./route");
+const { POST, GET } = await import("./route");
 const review = async (body: object) =>
   (await POST(new Request("https://atlas.test/api/suggestions", { method: "POST", body: JSON.stringify(body) }))).json();
 
@@ -81,8 +83,75 @@ describe("POST /api/suggestions — suggester email", () => {
   it("dismiss (notify: false) records a decline and emails nobody", async () => {
     const r = await review({ id: 7, verdict: "rejected", notify: false });
     expect(r).toMatchObject({ ok: true, verdict: "rejected", emailed: false, to: null });
-    expect(db.reviewSuggestion).toHaveBeenCalledWith(7, "rejected", "admin@bu.edu", null);
+    expect(db.reviewSuggestion).toHaveBeenCalledWith(7, "dismissed", "admin@bu.edu", null);
     expect(email.sendSuggestionNotice).not.toHaveBeenCalled();
+  });
+
+  it("accept records what it wrote and what those fields held before", async () => {
+    await review({ id: 7, verdict: "accepted" });
+    expect(db.recordSuggestionApplied).toHaveBeenCalledWith(7, "admin@bu.edu", { prodUrl: "", tech: [] });
+  });
+
+  it("a failed history write doesn't fail an accept that landed", async () => {
+    db.recordSuggestionApplied.mockRejectedValueOnce(new Error("db blip"));
+    expect(await review({ id: 7, verdict: "accepted" })).toMatchObject({ ok: true, emailed: true });
+  });
+
+  it("a withdrawn suggestion can't be decided, and says why", async () => {
+    db.getSuggestion.mockResolvedValueOnce({ ...suggestion, status: "withdrawn", reviewedBy: "hwu@bu.edu" });
+    const res = await POST(new Request("https://atlas.test/api/suggestions", { method: "POST", body: JSON.stringify({ id: 7, verdict: "accepted" }) }));
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/withdrew/);
+    expect(db.reviewSuggestion).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/suggestions action=reopen", () => {
+  beforeEach(() => vi.clearAllMocks());
+  const reopen = (id = 7) =>
+    POST(new Request("https://atlas.test/api/suggestions", { method: "POST", body: JSON.stringify({ id, action: "reopen" }) }));
+
+  it.each(["rejected", "dismissed"])("reopens a %s one and emails nobody", async (status) => {
+    db.getSuggestion.mockResolvedValueOnce({ ...suggestion, status });
+    const res = await reopen();
+    expect(res.status).toBe(200);
+    expect(db.reopenDeclinedSuggestion).toHaveBeenCalledWith(7);
+    expect(email.sendSuggestionNotice).not.toHaveBeenCalled();
+  });
+
+  it.each(["accepted", "withdrawn", "pending"])("refuses a %s one with 409", async (status) => {
+    db.getSuggestion.mockResolvedValueOnce({ ...suggestion, status });
+    expect((await reopen()).status).toBe(409);
+    expect(db.reopenDeclinedSuggestion).not.toHaveBeenCalled();
+  });
+
+  it("409 when someone else reopened it first", async () => {
+    db.getSuggestion.mockResolvedValueOnce({ ...suggestion, status: "rejected" });
+    db.reopenDeclinedSuggestion.mockResolvedValueOnce(false);
+    expect((await reopen()).status).toBe(409);
+  });
+});
+
+describe("GET /api/suggestions", () => {
+  beforeEach(() => vi.clearAllMocks());
+  it("?id returns one suggestion in any status; 404 when missing", async () => {
+    db.getSuggestion.mockResolvedValueOnce({ ...suggestion, status: "accepted" });
+    const r = await (await GET(new Request("https://atlas.test/api/suggestions?id=7"))).json();
+    expect(r.suggestion).toMatchObject({ id: 7, status: "accepted" });
+    db.getSuggestion.mockResolvedValueOnce(null);
+    expect((await GET(new Request("https://atlas.test/api/suggestions?id=8"))).status).toBe(404);
+  });
+  it("?status=decided asks for the history, team-scoped", async () => {
+    db.listSuggestions.mockResolvedValueOnce([]);
+    await GET(new Request("https://atlas.test/api/suggestions?status=decided"));
+    expect(db.listSuggestions).toHaveBeenCalledWith("decided", { email: "admin@bu.edu", org: "spark", isSuper: false });
+  });
+});
+
+describe("POST /api/suggestions — continued", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    email.emailConfigured.mockReturnValue(true);
   });
 
   it("a failed project write puts the suggestion back to pending and emails nobody", async () => {

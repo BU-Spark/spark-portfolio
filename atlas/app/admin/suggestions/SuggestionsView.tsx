@@ -1,8 +1,10 @@
 "use client";
-// Suggested edits from signed-in BU people. Without an id: the list, each row
-// opening one. With an id: the suggestion review (per-field ticks, Accept selected,
-// Decline with a note and a confirmation, or Dismiss without emailing for spam).
-// The result stays on the page.
+// Suggested edits from signed-in BU people. Without an id: the list (Waiting for
+// review, or Decided = the history), each row opening one. With an id: a pending
+// one is the review (per-field ticks, Accept selected, Decline with a note and a
+// confirmation, or Dismiss without emailing for spam); a decided one is read-only
+// (who, when, what was written and what it replaced), with Reopen for a declined
+// or dismissed one. The result stays on the page.
 //
 // Every proposed field has a tick. Fields the project has empty start ticked, ones
 // it already has start unticked; /api/suggestions writes exactly the ticked ones
@@ -31,7 +33,15 @@ interface Suggestion {
   payload: Record<string, unknown>;
   createdAt: string;
   current?: Record<string, unknown>;
+  status: string;
+  reviewedAt: string | null;
+  reviewedBy: string | null;
+  reviewNote: string | null;
+  /** Accepted: { field: value before the write }; null = not recorded. */
+  applied?: Record<string, unknown> | null;
 }
+// The decided statuses, in the app's words.
+const VERDICT: Record<string, string> = { accepted: "Accepted", rejected: "Declined", dismissed: "Dismissed", withdrawn: "Withdrawn" };
 type Result = { verdict: "accepted" | "rejected"; dismissed: boolean; applied: string[]; skipped: string[]; emailed: boolean | null };
 
 const isEmpty = (v: unknown) =>
@@ -87,43 +97,65 @@ function Proposed({ field, now, next }: { field: string; now: unknown; next: unk
   );
 }
 
-export default function SuggestionsView({ id }: { id?: number }) {
+export default function SuggestionsView({ id, decided = false }: { id?: number; decided?: boolean }) {
   const [items, setItems] = useState<Suggestion[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // Bumped after a reopen so the page re-mounts as the review form.
+  const [gen, setGen] = useState(0);
+  const [reopened, setReopened] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null);
     setItems(null);
     try {
-      const res = await fetch("/api/suggestions?status=pending");
+      const res = await fetch(id !== undefined ? `/api/suggestions?id=${id}` : `/api/suggestions?status=${decided ? "decided" : "pending"}`);
       const d = await res.json().catch(() => ({}));
+      if (res.status === 404 && id !== undefined) return setItems([]);
       if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
-      setItems(d.suggestions ?? []);
+      setItems(id !== undefined ? [d.suggestion] : d.suggestions ?? []);
     } catch (e) {
       setErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "Unknown error.");
     }
-  }, []);
+  }, [id, decided]);
   useEffect(() => { void load(); }, [load]);
 
   const status = err ? "error" : !items ? "loading" : "ready";
 
   if (id === undefined) {
+    const tab = (href: string, label: string, on: boolean) => (
+      <Link href={href} aria-current={on ? "page" : undefined} style={{
+        padding: "0 0 10px", borderBottom: `2px solid ${on ? "var(--ink)" : "transparent"}`, textDecoration: "none",
+        font: `${on ? 600 : 500} 15px var(--body)`, color: on ? "var(--ink)" : "var(--ink-2)",
+      }}>{label}</Link>
+    );
     return (
       <div className="content">
-        <PageTitle eyebrow="From signed-in BU people" title="Suggested edits" count={items?.length} />
-        <SectionHeading count={items?.length}>Waiting for review</SectionHeading>
+        <PageTitle eyebrow="From signed-in BU people" title="Suggested edits" count={decided ? undefined : items?.length} />
+        <nav aria-label="Suggested edits" style={{ display: "flex", gap: 28, borderBottom: "1px solid var(--line)", marginBottom: 20 }}>
+          {tab("/admin/suggestions", "Waiting for review", !decided)}
+          {tab("/admin/suggestions?view=decided", "Decided", decided)}
+        </nav>
+        <SectionHeading count={items?.length} note={decided ? "Newest first, last 200" : undefined}>{decided ? "Decided" : "Waiting for review"}</SectionHeading>
         <LoadState
           status={status === "ready" && !items!.length ? "empty" : status}
           what="suggested edits"
           errorText={err ?? undefined}
           onRetry={load}
-          empty={{
+          empty={decided ? {
+            title: "Nothing decided yet.",
+            body: "Accepted, declined, dismissed and withdrawn suggested edits show up here, newest first.",
+          } : {
             title: "No suggested edits waiting.",
             body: "Signed-in BU people can suggest a correction from a project's page. Each one shows up here and on Home. Nothing is written to a project until you accept it.",
             action: <Link href="/admin" className="btn btn-secondary">Back to Home</Link>,
           }}
         >
-          {items?.map((s) => (
+          {items?.map((s) => decided ? (
+            <QueueRow key={s.id} href={`/admin/suggestions/${s.id}`} verb={VERDICT[s.status] ?? s.status} age={ageLabel(s.reviewedAt ?? s.createdAt)}>
+              {s.projectTitle || s.projectId}, from {s.submittedBy}
+              {s.status !== "withdrawn" && s.reviewedBy && <span style={{ color: "var(--ink-3)" }}> · by {s.reviewedBy}</span>}
+            </QueueRow>
+          ) : (
             <QueueRow key={s.id} href={`/admin/suggestions/${s.id}`} verb="Review a suggested edit" age={ageLabel(s.createdAt)}>
               from {s.submittedBy}: {s.projectTitle || s.projectId}
             </QueueRow>
@@ -133,17 +165,152 @@ export default function SuggestionsView({ id }: { id?: number }) {
     );
   }
 
+  const s = items?.[0] ?? null;
+  const isPending = !s || s.status === "pending";
   return (
     <div className="content" style={{ maxWidth: 1100 }}>
-      <Breadcrumb items={[{ label: "Home", href: "/admin" }, { label: "Review a suggested edit" }]} />
+      <Breadcrumb items={isPending
+        ? [{ label: "Home", href: "/admin" }, { label: "Review a suggested edit" }]
+        : [{ label: "Decided", href: "/admin/suggestions?view=decided" }, { label: "A decided suggested edit" }]} />
       <div style={{ marginTop: 16 }}>
         {status !== "ready" ? (
           <LoadState status={status} what="this suggested edit" errorText={err ?? undefined} onRetry={load} />
+        ) : isPending ? (
+          <>
+            {reopened && (
+              <div style={{ marginBottom: 20 }}>
+                <ResultCard tone="neutral" title="Reopened. It's waiting for review again; nobody was emailed." />
+              </div>
+            )}
+            <One key={`${id}-${gen}`} s={s} />
+          </>
         ) : (
-          <One key={id} s={items!.find((x) => x.id === id) ?? null} />
+          <Decided key={`${id}-${gen}`} s={s!} onReopened={async () => { setReopened(true); await load(); setGen((n) => n + 1); }} />
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * A decided suggestion, read-only: who decided and when, each proposed field with
+ * whether it was written and what it replaced. Declined and dismissed ones can be
+ * reopened; an accepted one can't be undone here, only edited back by hand.
+ */
+function Decided({ s, onReopened }: { s: Suggestion; onReopened: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const title = s.projectTitle || s.projectId;
+  const verdict = VERDICT[s.status] ?? s.status;
+  const fields = APPLIABLE.filter((f) => s.payload[f] !== undefined);
+  const accepted = s.status === "accepted";
+  const recorded = accepted && s.applied != null;
+  const written = recorded ? fields.filter((f) => f in s.applied!) : [];
+  const canReopen = s.status === "rejected" || s.status === "dismissed";
+  const projectHref = `/admin/projects/${encodeURIComponent(s.projectId)}`;
+
+  const reopen = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, action: "reopen" }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not reopened. Nothing was changed.");
+      setAsking(false);
+      await onReopened();
+    } catch (e) {
+      setErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "Not reopened.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <style>{ROW_CSS}</style>
+      <h1 style={{ margin: "10px 0 6px", font: "600 var(--fs-title-detail)/1.1 var(--display)", letterSpacing: "-.02em", overflowWrap: "anywhere" }}>{title}</h1>
+      <p style={{ margin: "0 0 8px", color: "var(--ink-2)" }}>
+        Suggested by {s.submittedBy} {ago(s.createdAt)} · <Link href={projectHref} className="link">Open the project</Link>
+      </p>
+      <p style={{ margin: "0 0 24px", color: "var(--ink)" }}>
+        <strong>{verdict}</strong>{" "}
+        {s.status === "withdrawn" ? "by the person who suggested it" : s.reviewedBy ? `by ${s.reviewedBy}` : ""}
+        {s.reviewedAt ? ` ${ago(s.reviewedAt)}` : ""}.
+        {s.status === "dismissed" && " Nobody was emailed."}
+        {s.reviewNote && <span style={{ display: "block", marginTop: 4, color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>Note: &ldquo;{s.reviewNote}&rdquo;</span>}
+      </p>
+
+      <div style={{ paddingBottom: 10, borderBottom: "2px solid var(--ink)" }}>
+        <h2 style={{ margin: 0, font: "600 18px var(--display)" }}>{accepted ? "Proposed and applied" : "Proposed"}</h2>
+      </div>
+      {!fields.length && <p style={{ ...row, display: "block", margin: 0, color: "var(--ink-3)" }}>No field changes, only notes.</p>}
+      {fields.map((f) => {
+        const was = recorded && written.includes(f) ? s.applied![f] : undefined;
+        return (
+          <div key={f} className="sg-row sg-note" style={row}>
+            <span />
+            <span>
+              <span style={{ fontWeight: 600, display: "block" }}>{LABEL[f]}</span>
+              {accepted && <MiniTag>{!recorded ? "Not recorded" : written.includes(f) ? "Written" : "Not written"}</MiniTag>}
+            </span>
+            <span style={{ overflowWrap: "anywhere", color: "var(--ink-2)" }}>
+              {f === "tech" || f === "topics" ? <Chips values={list(s.payload[f])} /> : text(s.payload[f])}
+              {recorded && written.includes(f) && (
+                <span style={{ display: "block", marginTop: 6, fontSize: 13, color: "var(--ink-3)" }}>
+                  Before: {isEmpty(was) ? "empty" : f === "tech" || f === "topics" ? list(was).join(", ") : text(was)}
+                </span>
+              )}
+            </span>
+          </div>
+        );
+      })}
+      {s.payload.contributorsNote !== undefined && (
+        <div className="sg-row sg-note" style={row}>
+          <span />
+          <span style={{ fontWeight: 600 }}>Who worked on this <span style={{ display: "block", marginTop: 4 }}><AdminOnly /></span></span>
+          <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>&ldquo;{text(s.payload.contributorsNote)}&rdquo;</span>
+        </div>
+      )}
+      {s.payload.note !== undefined && (
+        <div className="sg-row sg-note" style={row}>
+          <span />
+          <span style={{ fontWeight: 600 }}>Note</span>
+          <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>&ldquo;{text(s.payload.note)}&rdquo;</span>
+        </div>
+      )}
+
+      <div style={{ margin: "28px 0", color: "var(--ink-2)" }}>
+        {accepted ? (
+          <p style={{ margin: 0 }}>
+            An accepted suggestion can&rsquo;t be undone here.{" "}
+            {recorded
+              ? written.length ? "To change a value back, edit the project by hand; what each field held before is shown above." : "It wrote nothing to the project."
+              : "What it wrote wasn't recorded (it was accepted before this was kept). Check the project by hand."}{" "}
+            <Link href={projectHref} className="link">Edit {title}</Link>
+          </p>
+        ) : canReopen ? (
+          <button type="button" className="btn btn-secondary" onClick={() => { setErr(null); setAsking(true); }}>Reopen this suggested edit…</button>
+        ) : (
+          <p style={{ margin: 0 }}>A withdrawn suggestion can&rsquo;t be reopened. The person who suggested it can send a new one.</p>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={asking}
+        title="Reopen this suggested edit?"
+        body={`It goes back to Waiting for review, so it can be accepted or declined again. ${s.status === "dismissed" ? "It was dismissed" : "It was declined"} by ${s.reviewedBy ?? "someone"}; that decision and its note are cleared. Nothing is written to ${title} and nobody is emailed now. To undo, decline it again.`}
+        confirmLabel="Reopen"
+        busy={busy}
+        error={err ?? undefined}
+        onConfirm={reopen}
+        onCancel={() => { setAsking(false); setErr(null); }}
+      />
+    </>
   );
 }
 
@@ -163,8 +330,8 @@ function One({ s: initial }: { s: Suggestion | null }) {
   if (!s) {
     return (
       <LoadState status="empty" empty={{
-        title: "This suggested edit isn't waiting for review.",
-        body: "Someone may have accepted or declined it already, or it belongs to another team. A declined suggestion can't be reopened.",
+        title: "There's no suggested edit here.",
+        body: "It may have been removed along with its project, or the link is wrong. Decided ones are listed under Decided on Suggested edits.",
         action: <Link href="/admin" className="btn btn-secondary">Back to Home</Link>,
       }} />
     );
@@ -288,7 +455,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
           >
             {result.verdict === "accepted" && result.skipped.length > 0 && <div>{names(result.skipped)} {result.skipped.length === 1 ? "was" : "were"} left as {result.skipped.length === 1 ? "it was" : "they were"}.</div>}
             {result.verdict === "accepted" && <div>Who can see the project did not change.</div>}
-            {result.verdict === "rejected" && <div>A {result.dismissed ? "dismissed" : "declined"} suggestion can&rsquo;t be reopened.</div>}
+            {result.verdict === "rejected" && <div>To undo, reopen it from <Link href="/admin/suggestions?view=decided" className="link">Decided</Link>. Reopening emails nobody.</div>}
           </ResultCard>
           <p style={{ margin: "12px 0 0" }}>
             <Link href="/admin" className="btn btn-secondary">Back to Home</Link>
@@ -311,7 +478,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
         title="Decline this suggested edit?"
         body={
           <>
-            <p style={{ margin: "0 0 12px" }}>Nothing is written to {title}. A decline can&rsquo;t be reopened.</p>
+            <p style={{ margin: "0 0 12px" }}>Nothing is written to {title} and {who} is emailed. You can reopen it later from Decided; that emails nobody.</p>
             <label htmlFor="sg-note" style={{ display: "block", fontWeight: 500, marginBottom: 6 }}>Note (optional, saved with the decline)</label>
             <textarea id="sg-note" className="fld" rows={3} maxLength={2000} value={declineNote} placeholder={`Why it was declined, for ${who}`}
               onChange={(e) => setDeclineNote(e.target.value)} style={{ height: "auto", width: "100%", padding: "8px 10px", lineHeight: 1.5 }} />
@@ -327,7 +494,7 @@ function One({ s: initial }: { s: Suggestion | null }) {
       <ConfirmDialog
         open={dismissing}
         title="Dismiss this suggested edit?"
-        body={<p style={{ margin: 0 }}>Nothing is written to {title} and {who} is not emailed. Use this for spam or junk. It is recorded as declined and can&rsquo;t be reopened.</p>}
+        body={<p style={{ margin: 0 }}>Nothing is written to {title} and {who} is not emailed. Use this for spam or junk. It is recorded as dismissed and can be reopened later from Decided.</p>}
         confirmLabel="Dismiss"
         danger
         busy={busy}

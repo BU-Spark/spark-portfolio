@@ -4359,8 +4359,16 @@ async function ensureSuggestionsTable(): Promise<void> {
        ON project_suggestions (created_at)
       WHERE status = 'pending'`
   );
+  // What an accept wrote: { field: the project's value BEFORE the write }. The value
+  // written is payload[field]. NULL = accepted before this was recorded (or the
+  // record failed after the project write). Migration 015.
+  await query(`ALTER TABLE project_suggestions ADD COLUMN IF NOT EXISTS applied jsonb`);
   suggestionsEnsured = true;
 }
+
+// status: 'pending' | 'accepted' | 'rejected' (declined, suggester emailed) |
+// 'dismissed' (declined as spam, nobody emailed) | 'withdrawn' (by the suggester;
+// reviewed_by = the suggester). Rows dismissed before 015 are 'rejected'.
 
 export interface ProjectSuggestion {
   id: number;
@@ -4381,6 +4389,8 @@ export interface ProjectSuggestion {
   reviewedAt: string | null;
   reviewedBy: string | null;
   reviewNote: string | null;
+  /** Accepted: { field: value before the write }. Null when not recorded. */
+  applied?: Record<string, unknown> | null;
 }
 
 /** Record a proposal. Returns the new row's id. */
@@ -4416,58 +4426,11 @@ export async function countPendingSuggestions(projectId: string, email: string):
   return Number(rows[0]?.n ?? 0);
 }
 
-/** Review queue, org-scoped like every other admin worklist. */
-export async function listSuggestions(
-  status: string,
-  actor?: { org: string; isSuper: boolean }
-): Promise<ProjectSuggestion[]> {
-  await ensureSuggestionsTable();
-  const rows = await query<Record<string, unknown>>(
-    `SELECT s.id, s.project_id, s.submitted_by, s.payload, s.status, s.created_at,
-            s.reviewed_at, s.reviewed_by, s.review_note, p.title, p.owner_org,
-            p.blurb, p.repo_url, p.prod_url, p.tech, p.topics, p.client_desc
-       FROM project_suggestions s
-       JOIN projects p ON p.id = s.project_id
-      WHERE s.status = $1 AND ($2 OR p.owner_org = $3)
-      ORDER BY s.created_at ASC`,
-    [status, actor?.isSuper ?? true, actor?.org ?? "spark"]
-  );
-  return rows.map((r) => ({
-    id: Number(r.id),
-    projectId: String(r.project_id),
-    projectTitle: r.title ? String(r.title) : undefined,
-    ownerOrg: r.owner_org ? String(r.owner_org) : undefined,
-    submittedBy: String(r.submitted_by),
-    payload: (r.payload ?? {}) as Record<string, unknown>,
-    status: String(r.status),
-    createdAt: String(r.created_at),
-    reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
-    reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
-    reviewNote: r.review_note ? String(r.review_note) : null,
-    current: {
-      blurb: r.blurb ?? "",
-      repoUrl: r.repo_url ?? null,
-      prodUrl: r.prod_url ?? null,
-      tech: r.tech ?? [],
-      topics: r.topics ?? [],
-      clientDesc: r.client_desc ?? null,
-    },
-  }));
-}
+const SUGGESTION_COLS = `s.id, s.project_id, s.submitted_by, s.payload, s.status, s.created_at,
+            s.reviewed_at, s.reviewed_by, s.review_note, s.applied, p.title, p.owner_org,
+            p.blurb, p.repo_url, p.prod_url, p.tech, p.topics, p.client_desc`;
 
-/** One suggestion with its project's org, for the route guard. */
-export async function getSuggestion(id: number): Promise<ProjectSuggestion | null> {
-  await ensureSuggestionsTable();
-  const rows = await query<Record<string, unknown>>(
-    `SELECT s.id, s.project_id, s.submitted_by, s.payload, s.status, s.created_at,
-            s.reviewed_at, s.reviewed_by, s.review_note, p.title, p.owner_org,
-            p.blurb, p.repo_url, p.prod_url, p.tech, p.topics, p.client_desc
-       FROM project_suggestions s JOIN projects p ON p.id = s.project_id
-      WHERE s.id = $1`,
-    [id]
-  );
-  const r = rows[0];
-  if (!r) return null;
+function suggestionRow(r: Record<string, unknown>): ProjectSuggestion {
   return {
     id: Number(r.id),
     projectId: String(r.project_id),
@@ -4480,6 +4443,7 @@ export async function getSuggestion(id: number): Promise<ProjectSuggestion | nul
     reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
     reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
     reviewNote: r.review_note ? String(r.review_note) : null,
+    applied: (r.applied ?? null) as Record<string, unknown> | null,
     current: {
       blurb: r.blurb ?? "",
       repoUrl: r.repo_url ?? null,
@@ -4492,13 +4456,48 @@ export async function getSuggestion(id: number): Promise<ProjectSuggestion | nul
 }
 
 /**
+ * Review queue, org-scoped like every other admin worklist. `status: "decided"` is
+ * the history: everything not pending, newest decision first.
+ */
+export async function listSuggestions(
+  status: string,
+  actor?: { org: string; isSuper: boolean }
+): Promise<ProjectSuggestion[]> {
+  await ensureSuggestionsTable();
+  const decided = status === "decided";
+  // ponytail: newest 200 decisions, no paging; add a cursor when history outgrows it.
+  const rows = await query<Record<string, unknown>>(
+    `SELECT ${SUGGESTION_COLS}
+       FROM project_suggestions s
+       JOIN projects p ON p.id = s.project_id
+      WHERE ${decided ? "s.status <> 'pending'" : "s.status = $3"} AND ($1 OR p.owner_org = $2)
+      ORDER BY ${decided ? "coalesce(s.reviewed_at, s.created_at) DESC LIMIT 200" : "s.created_at ASC"}`,
+    [actor?.isSuper ?? true, actor?.org ?? "spark", ...(decided ? [] : [status])]
+  );
+  return rows.map(suggestionRow);
+}
+
+/** One suggestion with its project's org, for the route guard. */
+export async function getSuggestion(id: number): Promise<ProjectSuggestion | null> {
+  await ensureSuggestionsTable();
+  const rows = await query<Record<string, unknown>>(
+    `SELECT ${SUGGESTION_COLS}
+       FROM project_suggestions s JOIN projects p ON p.id = s.project_id
+      WHERE s.id = $1`,
+    [id]
+  );
+  return rows[0] ? suggestionRow(rows[0]) : null;
+}
+
+/**
  * Close out a suggestion. Guarded on `status = 'pending'` in SQL so two admins
  * clicking accept at the same moment cannot both apply it — the second UPDATE
  * matches zero rows and returns false, rather than double-writing the project.
+ * The same guard makes an accept and the suggester's withdraw exclusive.
  */
 export async function reviewSuggestion(
   id: number,
-  verdict: "accepted" | "rejected",
+  verdict: "accepted" | "rejected" | "dismissed",
   reviewedBy: string,
   note?: string | null
 ): Promise<boolean> {
@@ -4509,6 +4508,77 @@ export async function reviewSuggestion(
       WHERE id = $4 AND status = 'pending'
       RETURNING id`,
     [verdict, reviewedBy, note ?? null, id]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * After an accept's project write: record which fields it wrote and what they held
+ * before, so history can show it and someone can put a value back by hand. Guarded
+ * on this reviewer's accept, like reopenSuggestion.
+ */
+export async function recordSuggestionApplied(
+  id: number,
+  reviewedBy: string,
+  before: Record<string, unknown>
+): Promise<void> {
+  await ensureSuggestionsTable();
+  await query(
+    `UPDATE project_suggestions SET applied = $3::jsonb
+      WHERE id = $1 AND status = 'accepted' AND reviewed_by = $2`,
+    [id, reviewedBy, JSON.stringify(before)]
+  );
+}
+
+/**
+ * A declined or dismissed suggestion goes back to the queue. Who declined it and
+ * the note are cleared (it is undecided again). Guarded in SQL: false when it is
+ * no longer declined (reopened by someone else, or never was).
+ */
+export async function reopenDeclinedSuggestion(id: number): Promise<boolean> {
+  await ensureSuggestionsTable();
+  const rows = await query<{ id: string }>(
+    `UPDATE project_suggestions
+        SET status = 'pending', reviewed_at = NULL, reviewed_by = NULL, review_note = NULL
+      WHERE id = $1 AND status IN ('rejected', 'dismissed')
+      RETURNING id`,
+    [id]
+  );
+  return rows.length > 0;
+}
+
+/**
+ * The signed-in suggester's own pending suggestions on one project: ids, dates and
+ * which fields they proposed. Nothing about anyone else's.
+ */
+export async function listOwnPendingSuggestions(
+  projectId: string,
+  email: string
+): Promise<{ id: number; createdAt: string; fields: string[] }[]> {
+  await ensureSuggestionsTable();
+  const rows = await query<{ id: string; created_at: string; fields: string[] | null }>(
+    `SELECT id, created_at, ARRAY(SELECT jsonb_object_keys(payload)) AS fields
+       FROM project_suggestions
+      WHERE project_id = $1 AND lower(submitted_by) = lower($2) AND status = 'pending'
+      ORDER BY created_at ASC`,
+    [projectId, email]
+  );
+  return rows.map((r) => ({ id: Number(r.id), createdAt: String(r.created_at), fields: r.fields ?? [] }));
+}
+
+/**
+ * The suggester takes back their own pending suggestion. One guarded UPDATE: false
+ * when it isn't theirs, doesn't exist, or was already decided — the caller says the
+ * same thing for all three, so this can't be used to probe other people's ids.
+ */
+export async function withdrawSuggestion(id: number, email: string): Promise<boolean> {
+  await ensureSuggestionsTable();
+  const rows = await query<{ id: string }>(
+    `UPDATE project_suggestions
+        SET status = 'withdrawn', reviewed_at = now(), reviewed_by = submitted_by
+      WHERE id = $1 AND lower(submitted_by) = lower($2) AND status = 'pending'
+      RETURNING id`,
+    [id, email]
   );
   return rows.length > 0;
 }
