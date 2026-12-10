@@ -154,6 +154,9 @@ export async function PATCH(
       .map((d) => ({
         label: String(d?.label ?? "").trim(),
         url: String(d?.url ?? "").trim(),
+        // Admin-only "auto-found, check the link" flag. Dropping it here cleared it
+        // on every unrelated save; "Looks right" on the project page clears it.
+        ...(d?.uncertain === true ? { uncertain: true } : {}),
       }))
       // Keep named datasets; a URL is optional but if present must be http(s)
       // (renders as a public href, so block javascript:/data:).
@@ -182,7 +185,11 @@ export async function PATCH(
   // Covers BOTH ways of leaving draft: the legacy boolean and an explicit visibility
   // of internal/public. Gating only `published` would let a direct
   // {"visibility":"public"} call put a blurb-less project straight on the gallery.
-  if (patch.published === true || (patch.visibility && patch.visibility !== "hidden")) {
+  // Restricted ("admins only, on purpose") is as closed as Draft, so it isn't gated.
+  if (
+    patch.published === true ||
+    (patch.visibility && patch.visibility !== "hidden" && patch.visibility !== "restricted")
+  ) {
     const current = await getProjectAdmin(id);
     if (current) {
       const mergedBlurb = patch.blurb ?? current.blurb ?? "";

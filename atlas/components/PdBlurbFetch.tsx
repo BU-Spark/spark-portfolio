@@ -1,5 +1,9 @@
 "use client";
-// Admin-only "paste the doc URL → auto-fill the blurb" control.
+// Admin-only "fill from the project brief (PD)" controls. Two shapes:
+//   default export  — URL box + button, hands the summary to onFetched (new-project form)
+//   usePdBriefFill  — the project page's "Fill from project brief" button and the
+//                     fetched-text panels (Use this text / Discard); nothing changes
+//                     until the admin picks a suggestion, nothing saves until Save.
 //
 // Why this exists: the PD summaries live in bu.edu-restricted Google Docs. Our
 // server has no BU Google session, so it can't read them (that's why the bulk
@@ -14,7 +18,7 @@
 // form save — exactly as if the admin had typed it. The Drive scope is requested
 // with incremental consent: the "view your Google Docs" prompt appears only when
 // an admin first clicks Fetch, not at login (login stays email/profile only).
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { extractPdBlurb } from "@/lib/gdocs";
 import { parseTechStack, type TechParse } from "@/lib/tech";
 import { docIdFromUrl, exportDoc } from "@/lib/google-doc";
@@ -100,71 +104,59 @@ type Status =
   | { kind: "warn"; msg: string }
   | { kind: "err"; msg: string };
 
+/** Read the doc as the signed-in admin and parse what a project page can use. */
+async function readBrief(clientId: string, id: string): Promise<PdFillValues> {
+  // One token, both exports at once: HTML for the red-note-aware summary, plain
+  // text for parsePd (what the PD importer is tuned on).
+  const [html, text] = await Promise.all([
+    exportDoc(clientId, id, "text/html"),
+    exportDoc(clientId, id, "text/plain"),
+  ]);
+  const f = parsePd(text);
+  // No full-text fallback: only suggest a summary the brief actually has.
+  const blurb =
+    extractPdBlurb(htmlToBlurbText(html, true)) ||
+    extractPdBlurb(htmlToBlurbText(html, false)) ||
+    f.blurb;
+  return { blurb, tech: f.tech, techNote: f.techNote, repoUrl: f.repoUrl };
+}
+
 export default function PdBlurbFetch({
   onFetched,
-  fill,
   initialUrl = "",
   onUrlChange,
-  accent = "#0fa392",
 }: {
-  // Called with the extracted blurb (may be "" if no heading found), the full
+  // Called with the extracted summary (may be "" if no heading found), the full
   // doc text, and the parsed Tech Stack cell — so the parent can fill the
   // textarea + tech tags for the admin to confirm.
   onFetched?: (blurb: string, fullText: string, tech?: TechParse) => void;
-  // "Fill from PD" mode: instead of filling anything, show per-field
-  // suggestions (current → from PD) against `current`, each with its own
-  // "Use this" that calls onUse. Nothing is saved — the admin saves normally.
-  fill?: {
-    current: PdFillValues;
-    onUse: <K extends PdFillField>(field: K, value: PdFillValues[K]) => void;
-  };
   // Seed the input with the project's stored PD doc link (so the admin can
   // re-pull in one click), and lift any edits back so the link is saved.
   initialUrl?: string;
   onUrlChange?: (url: string) => void;
+  /** @deprecated colours come from the design tokens now. */
   accent?: string;
 }) {
   const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
   const [url, setUrl] = useState(initialUrl);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
-  const [pd, setPd] = useState<PdFillValues | null>(null);
-  const fillMode = !!fill;
   const fetchDoc = useCallback(async () => {
     const id = docIdFromUrl(url);
     if (!id) {
       setStatus({
         kind: "err",
-        msg: "That doesn't look like a Google Doc URL. Paste the full docs.google.com/document/d/… link.",
+        msg: "That doesn't look like a Google Doc link. Paste the full docs.google.com/document/d/… link.",
       });
       return;
     }
     setStatus({ kind: "loading" });
-    setPd(null);
     try {
-      if (fillMode) {
-        // One token, both exports at once: HTML for the red-note-aware blurb,
-        // plain text for parsePd (what the PD importer is tuned on).
-        const [html, text] = await Promise.all([
-          exportDoc(clientId as string, id, "text/html"),
-          exportDoc(clientId as string, id, "text/plain"),
-        ]);
-        const f = parsePd(text);
-        // No full-text fallback here: only suggest a description the PD has.
-        const blurb =
-          extractPdBlurb(htmlToBlurbText(html, true)) ||
-          extractPdBlurb(htmlToBlurbText(html, false)) ||
-          f.blurb;
-        setPd({ blurb, tech: f.tech, techNote: f.techNote, repoUrl: f.repoUrl });
-        setStatus({ kind: "idle" });
-        return;
-      }
       // Export as HTML (not text/plain) so we can SEE color and drop red
       // editorial notes. Same drive.readonly consent.
       const html = await exportDoc(clientId as string, id, "text/html");
-      // Reconstruct plain text two ways: with majority-red paragraphs dropped
-      // (editorial notes), and without (fallback). Try the stripped version
-      // first; if it yields no blurb — e.g. the doc colored its own heading red —
-      // fall back to the un-stripped text so we're never worse than before.
+      // Try with majority-red paragraphs dropped (editorial notes) first; if that
+      // yields nothing (the doc colored its own heading red), fall back to the
+      // un-stripped text so we're never worse than before.
       const stripped = htmlToBlurbText(html, true);
       const full = htmlToBlurbText(html, false);
       let blurb = extractPdBlurb(stripped);
@@ -174,43 +166,37 @@ export default function PdBlurbFetch({
       onFetched?.(blurb || text.trim(), text, tech);
       setStatus(
         blurb
-          ? { kind: "ok", msg: "Fetched — review and edit the description below, then save." }
+          ? { kind: "ok", msg: "Filled in. Check the public summary below, then save." }
           : {
               kind: "warn",
-              msg: "Opened the doc but couldn't auto-find a “Project Description” section. The full text was pulled in — trim it down below.",
+              msg: "Opened the brief but couldn't find a “Project Description” section. The full text was pulled in: trim it below.",
             }
       );
     } catch (e) {
       setStatus({
         kind: "err",
-        msg: e instanceof Error ? e.message : "Something went wrong fetching the doc.",
+        msg: e instanceof Error ? e.message : "Something went wrong reading the brief.",
       });
     }
-  }, [url, clientId, onFetched, fillMode]);
+  }, [url, clientId, onFetched]);
 
   if (!clientId) {
     return (
-      <div style={{ fontSize: 12.5, color: "#9a9a9a", marginBottom: 10 }}>
-        Auto-fetch from a doc URL is unavailable — set{" "}
-        <code style={{ fontFamily: "var(--mono)" }}>NEXT_PUBLIC_GOOGLE_CLIENT_ID</code>.
+      <div style={{ fontSize: 13, color: "var(--ink-3)", marginBottom: 10 }}>
+        Filling from the project brief isn&rsquo;t set up on this server.
       </div>
     );
   }
 
   const statusColor =
-    status.kind === "err"
-      ? "#b3261e"
-      : status.kind === "warn"
-        ? "#a86700"
-        : status.kind === "ok"
-          ? `color-mix(in oklab, ${accent} 72%, #000)`
-          : "#9a9a9a";
+    status.kind === "err" ? "var(--red-ink)" : status.kind === "warn" ? "var(--amber-ink)" : "var(--teal-deep)";
 
   return (
     <div style={{ marginBottom: 10 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
         <input
           className="fld"
+          aria-label="Project brief (PD) link"
           value={url}
           onChange={(e) => {
             setUrl(e.target.value);
@@ -222,123 +208,159 @@ export default function PdBlurbFetch({
               fetchDoc();
             }
           }}
-          placeholder="Paste the Project Description doc URL to auto-fill…"
+          placeholder="Paste the project brief (PD) link to fill the summary…"
           style={{ flex: 1 }}
         />
         <button
           type="button"
+          className="btn btn-secondary"
           onClick={fetchDoc}
           disabled={status.kind === "loading" || !url.trim()}
-          style={{
-            whiteSpace: "nowrap",
-            padding: "0 16px",
-            border: "none",
-            borderRadius: 7,
-            cursor:
-              status.kind === "loading" || !url.trim() ? "not-allowed" : "pointer",
-            background:
-              status.kind === "loading" || !url.trim()
-                ? "#cfcfcf"
-                : `color-mix(in oklab, ${accent} 88%, #000)`,
-            color: "#fff",
-            fontFamily: "var(--mono)",
-            fontSize: 12.5,
-            fontWeight: 600,
-          }}
         >
-          {status.kind === "loading" ? "Fetching…" : fillMode ? "Fill from PD" : "Fetch blurb"}
+          {status.kind === "loading" ? "Reading…" : "Fill from project brief"}
         </button>
       </div>
       {status.kind !== "idle" && status.kind !== "loading" && (
-        <div style={{ fontSize: 12.5, color: statusColor, marginTop: 7 }}>
-          {status.kind === "ok" ? "✓ " : status.kind === "warn" ? "⚠ " : "✕ "}
+        <div role={status.kind === "err" ? "alert" : "status"} style={{ fontSize: 13, color: statusColor, marginTop: 7 }}>
+          {status.kind === "ok" ? "✓ " : status.kind === "warn" ? "Heads-up: " : "✕ "}
           {status.msg}
         </div>
       )}
-      {fill && pd && <PdSuggestions pd={pd} fill={fill} accent={accent} />}
     </div>
   );
 }
 
-const show = (v: string | string[]) =>
-  (Array.isArray(v) ? v.join(", ") : v).trim() || "(empty)";
+// The project page's words for each suggestion (lib/pd-fill keeps the importer's).
+const FIELD_LABEL: Record<PdFillField, string> = {
+  blurb: "Public summary",
+  tech: "Tech",
+  techNote: "Tech note",
+  repoUrl: "Repository",
+};
 
-function PdSuggestions({
-  pd,
-  fill,
-  accent,
+const show = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v).trim();
+
+/**
+ * "Fill from project brief" for the project page. Returns the button (for the
+ * Public summary label row) and the panel of fetched suggestions (for under the
+ * field): each shows the brief's text with Use this text / Discard. Nothing is
+ * written until onUse, and nothing is saved until the page saves.
+ */
+export function usePdBriefFill({
+  url,
+  current,
+  onUse,
+  disabled,
 }: {
-  pd: PdFillValues;
-  fill: NonNullable<Parameters<typeof PdBlurbFetch>[0]["fill"]>;
-  accent: string;
-}) {
-  const list = pdFillSuggestions(fill.current, pd);
-  if (!list.length)
-    return (
-      <div style={{ fontSize: 12.5, color: "#a86700", marginTop: 7 }}>
-        ⚠ Opened the doc but found no description, tech stack or GitHub repo to suggest.
-      </div>
-    );
-  const box: React.CSSProperties = {
-    fontSize: 12.5,
-    lineHeight: 1.45,
-    whiteSpace: "pre-line",
-    maxHeight: 120,
-    overflow: "auto",
-    padding: "6px 8px",
-    borderRadius: 6,
-    background: "#fff",
-    border: "1px solid var(--line, #e4e4e4)",
+  url: string;
+  current: PdFillValues;
+  onUse: <K extends PdFillField>(field: K, value: PdFillValues[K]) => void;
+  disabled?: boolean;
+}): { button: ReactNode; panel: ReactNode } {
+  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
+  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [pd, setPd] = useState<PdFillValues | null>(null);
+  const [dropped, setDropped] = useState<PdFillField[]>([]);
+  const id = docIdFromUrl(url);
+  const why = !clientId
+    ? "Filling from the project brief isn't set up on this server."
+    : !url.trim()
+      ? "Add the project brief (PD) link under Links first."
+      : !id
+        ? "The project brief (PD) link isn't a Google Doc link."
+        : null;
+
+  const run = async () => {
+    if (!id || !clientId) return;
+    setStatus({ kind: "loading" });
+    setPd(null);
+    setDropped([]);
+    try {
+      setPd(await readBrief(clientId, id));
+      setStatus({ kind: "idle" });
+    } catch (e) {
+      setStatus({ kind: "err", msg: e instanceof Error ? e.message : "Couldn't read the project brief. Try again." });
+    }
   };
-  return (
-    <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
-      {list.map((s) => (
-        <div key={s.field} style={{ borderLeft: `2px solid ${s.held.length ? "#a86700" : accent}`, paddingLeft: 10 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 5 }}>
-            <span style={{ fontFamily: "var(--mono)", fontSize: 10.5, letterSpacing: ".1em", textTransform: "uppercase", color: "var(--ink-4)" }}>
-              {s.label}
-            </span>
-            {s.same ? (
-              <span style={{ fontSize: 12, color: "#9a9a9a" }}>✓ Already matches</span>
-            ) : s.held.length ? null : (
-              <button
-                type="button"
-                onClick={() => fill.onUse(s.field, s.value)}
+
+  const button = (
+    <button
+      type="button"
+      className="btn btn-secondary"
+      disabled={disabled || !!why || status.kind === "loading"}
+      title={why ?? undefined}
+      onClick={run}
+    >
+      {status.kind === "loading" ? "Reading the brief…" : "Fill from project brief"}
+    </button>
+  );
+
+  const list = pd ? pdFillSuggestions(current, pd).filter((s) => !s.same && !dropped.includes(s.field)) : [];
+  let panel: ReactNode = null;
+  if (status.kind === "err") {
+    panel = <p role="alert" style={{ margin: 0, color: "var(--red-ink)" }}>✕ {status.msg}</p>;
+  } else if (why && !disabled) {
+    panel = <span style={{ fontSize: 13, color: "var(--ink-3)" }}>{why}</span>;
+  } else if (pd && list.length === 0) {
+    panel = (
+      <p role="status" style={{ margin: 0, color: "var(--ink-2)" }}>
+        {dropped.length ? "Done with the project brief." : "The project brief has nothing new for this page."}
+      </p>
+    );
+  } else if (pd) {
+    panel = (
+      <div role="status" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {list.map((s) => (
+          <div
+            key={s.field}
+            style={{
+              padding: "12px 14px",
+              border: `1px dashed ${s.held.length ? "var(--amber-ink)" : "var(--teal-deep)"}`,
+              borderRadius: 6,
+              background: "#fff",
+              display: "grid",
+              gridTemplateColumns: "minmax(0,1fr) auto",
+              gap: 16,
+              alignItems: "center",
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div
                 style={{
-                  padding: "3px 10px",
-                  border: "none",
-                  borderRadius: 6,
-                  cursor: "pointer",
-                  background: `color-mix(in oklab, ${accent} 88%, #000)`,
-                  color: "#fff",
-                  fontFamily: "var(--mono)",
-                  fontSize: 11.5,
-                  fontWeight: 600,
+                  font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase",
+                  color: "var(--ink-3)", marginBottom: 4,
                 }}
               >
-                Use this
+                {FIELD_LABEL[s.field]} from the project brief (PD) · not saved yet
+              </div>
+              <span style={{ color: "var(--ink-2)", whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{show(s.value)}</span>
+              {s.held.length > 0 && (
+                <div style={{ marginTop: 6, fontSize: 13, color: "var(--amber-ink)" }}>
+                  Heads-up: not offered until the brief is fixed. {s.held.join(" ")}
+                </div>
+              )}
+            </div>
+            <div style={{ display: "flex", gap: 8 }}>
+              {s.held.length === 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    onUse(s.field, s.value);
+                    setDropped((d) => [...d, s.field]);
+                  }}
+                >
+                  {s.field === "blurb" ? "Use this text" : "Use this"}
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={() => setDropped((d) => [...d, s.field])}>
+                Discard
               </button>
-            )}
+            </div>
           </div>
-          {!s.same && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <div>
-                <div style={{ fontSize: 11, color: "#9a9a9a", marginBottom: 3 }}>Current</div>
-                <div style={{ ...box, color: "#9a9a9a" }}>{show(s.current)}</div>
-              </div>
-              <div>
-                <div style={{ fontSize: 11, color: "#9a9a9a", marginBottom: 3 }}>From PD</div>
-                <div style={box}>{show(s.value)}</div>
-              </div>
-            </div>
-          )}
-          {s.held.length > 0 && (
-            <div style={{ fontSize: 12.5, color: "#a86700", marginTop: 5 }}>
-              ⚠ Not offered — fix the PD first: {s.held.join(" ")}
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  );
+        ))}
+      </div>
+    );
+  }
+  return { button, panel };
 }
