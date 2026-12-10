@@ -26,15 +26,15 @@ import {
 } from "@/components/ui";
 import type { ListWrapUp } from "@/app/api/projects/wrapups/route";
 import {
-  DEFAULT_FILTERS, coerceFilters, describeFilters, filtersFromParams, filtersToParams, hasFilters,
-  matchesFilters, moreFilterCount, planVisibility, plural, semestersLabel, visOf,
+  DEFAULT_FILTERS, coerceFilters, describeFilters, filtersFromParams, filtersKey, filtersToParams, hasFilters,
+  matchesFilters, moreFilterCount, planVisibility, plural, projectHref, semestersLabel, visOf,
   type Filters, type View, type VisPlan, type VisTarget,
 } from "./list-logic";
 
 const PAGE_SIZE = 50;
-// sessionStorage, not localStorage: a narrow filter shouldn't silently survive into
-// next week's session, where an empty list looks like missing data. v2: new shape.
-const FILTERS_KEY = "spark:admin-projects-filters:v2";
+// Filters live in sessionStorage, not localStorage: a narrow filter shouldn't silently
+// survive into next week's session, where an empty list looks like missing data. The
+// key is per admin (filtersKey), so a sign-in on the same tab starts fresh.
 const NOT_STARTED: ListWrapUp = { key: "not_started", label: "Not started", tags: [], href: null, leadIsMe: false };
 const DONE: Record<VisTarget, string> = {
   public: "added to the public gallery",
@@ -154,6 +154,7 @@ async function serverError(res: Response | null): Promise<string> {
 
 export default function ProjectsPage() {
   const actor = useActor();
+  const storeKey = filtersKey(actor?.email);
   const narrow = useNarrow();
   const [projects, setProjects] = useState<Project[]>([]);
   const [status, setStatus] = useState<"loading" | "error" | "ready">("loading");
@@ -205,7 +206,7 @@ export default function ProjectsPage() {
     let f = filtersFromParams(new URLSearchParams(window.location.search));
     if (!f) {
       try {
-        const raw = sessionStorage.getItem(FILTERS_KEY);
+        const raw = sessionStorage.getItem(storeKey);
         if (raw) f = coerceFilters(JSON.parse(raw));
       } catch {
         // Corrupt or unavailable storage: start unfiltered.
@@ -213,16 +214,16 @@ export default function ProjectsPage() {
     }
     if (f) setFilters(f);
     setRestored(true);
-  }, []);
+  }, [storeKey]);
   useEffect(() => {
     if (!restored) return;
-    try { sessionStorage.setItem(FILTERS_KEY, JSON.stringify(filters)); } catch { /* not persisted; fine */ }
+    try { sessionStorage.setItem(storeKey, JSON.stringify(filters)); } catch { /* not persisted; fine */ }
     const qs = filtersToParams(filters);
     const next = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
     if (next !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
       window.history.replaceState(null, "", next);
     }
-  }, [filters, restored]);
+  }, [filters, restored, storeKey]);
 
   const set = (patch: Partial<Filters>) => {
     setFilters((f) => ({ ...f, ...patch }));
@@ -477,7 +478,7 @@ export default function ProjectsPage() {
           {narrow && can && (
             <MenuItem onClick={() => { toggle(p.id); setMenuFor(null); }}>{selected.has(p.id) ? "Deselect" : "Select"}</MenuItem>
           )}
-          <MenuItem href={`/admin/projects/${p.id}`}>Open</MenuItem>
+          <MenuItem href={projectHref(p.id, filters, missingById.get(p.id) ?? [])}>Open</MenuItem>
           <MenuItem onClick={() => copyPublicLink(p)}>Copy public link</MenuItem>
           {can ? (
             <>
@@ -497,7 +498,7 @@ export default function ProjectsPage() {
   const chips = (p: Project) => (
     <MissingChips
       fields={missingById.get(p.id) ?? []}
-      hrefFor={(f) => `/admin/projects/${p.id}#${f.anchor}`}
+      hrefFor={(f) => projectHref(p.id, filters, missingById.get(p.id) ?? [], f)}
       compact={narrow}
     />
   );
@@ -531,7 +532,7 @@ export default function ProjectsPage() {
           )}
         </span>
         <span role="cell" style={{ minWidth: 0 }}>
-          <Link href={`/admin/projects/${p.id}`} style={{ fontWeight: 600, color: "var(--ink)", textDecoration: "none", overflowWrap: "anywhere" }}>
+          <Link href={projectHref(p.id, filters, missingById.get(p.id) ?? [])} style={{ fontWeight: 600, color: "var(--ink)", textDecoration: "none", overflowWrap: "anywhere" }}>
             {p.title}
           </Link>
           {clientLine(p)}
@@ -556,7 +557,7 @@ export default function ProjectsPage() {
           padding: "14px 16px", borderBottom: last ? 0 : "1px solid var(--line-soft)", ...(on ? { background: "var(--teal-tint)" } : null),
         }}
       >
-        <Link href={`/admin/projects/${p.id}`} className="row-hover" style={{ color: "var(--ink)", textDecoration: "none", minHeight: 44, minWidth: 0 }}>
+        <Link href={projectHref(p.id, filters, missingById.get(p.id) ?? [])} className="row-hover" style={{ color: "var(--ink)", textDecoration: "none", minHeight: 44, minWidth: 0 }}>
           <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{on && <span style={srOnly}>Selected: </span>}{p.title}</span>
           {editable(p) ? (
             <span style={sub}>{p.partner?.trim() || "No client organisation"}{semestersLabel(p) && ` · ${semestersLabel(p)}`}</span>

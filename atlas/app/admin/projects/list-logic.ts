@@ -262,3 +262,29 @@ export function planVisibility(projects: readonly Project[], target: VisTarget):
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Link to a project from this list. A missing-info chip, or any row opened from
+ *  the Missing info view, carries ?missing={field} so the project page shows the
+ *  "Projects / Missing info / n of N" breadcrumb and "Next project missing …" link.
+ *  From Missing info a row follows the field the filters narrowed to, else the
+ *  project's first missing one. */
+export function projectHref(
+  id: string,
+  f: Pick<Filters, "view" | "miss" | "fields">,
+  missing: readonly MissingField[],
+  chip?: MissingField
+): string {
+  const field =
+    chip ??
+    (f.view === "missing"
+      ? missing.find((m) => m.key === f.miss || f.fields.includes(m.key)) ?? missing[0]
+      : undefined);
+  const base = `/admin/projects/${encodeURIComponent(id)}`;
+  return field ? `${base}?missing=${field.key}#${field.anchor}` : base;
+}
+
+/** sessionStorage key for this list's filters, per signed-in admin: someone who
+ *  signs in on the same tab after another admin signed out must start from the
+ *  defaults, not inherit the previous person's view. */
+export const filtersKey = (email: string | null | undefined) =>
+  `spark:admin-projects-filters:v2:${(email ?? "").trim().toLowerCase()}`;
