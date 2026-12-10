@@ -8,7 +8,7 @@ import { pmNameFor, possibleMatches } from "@/lib/closeout-start";
 import { nextWrapUpFor } from "@/lib/queries/review";
 import { leadWasEmailed, unchangedNames } from "@/lib/review";
 import { clientName, clientTitle } from "@/lib/project-title";
-import { editSubmittedCloseout, getGallerySettings, getPeopleMap, getProjectsForList } from "@/lib/db";
+import { deleteCloseout, editSubmittedCloseout, getGallerySettings, getPeopleMap, getProjectsForList } from "@/lib/db";
 import { termsEqual } from "@/lib/semester";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -125,5 +125,24 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   // Recorded so a send-back can show the PM which fields the lead changed.
   const ok = await editSubmittedCloseout(token, next, typeof body.submittedAt === "string" ? body.submittedAt : "", leadEditedKeys(c.draft, next));
   if (!ok) return Response.json({ error: "The PM changed this close-out since you opened it — reload." }, { status: 409 });
+  return Response.json({ ok: true });
+}
+
+// An admin deletes a wrap-up that isn't signed off: a duplicate, the wrong project, a
+// PM-started one nobody wants. Same team as the wrap-up (loadCloseout). One waiting
+// on sign-off is the lead's to decide, so only they or a super admin may delete it.
+// Nobody is emailed.
+export async function DELETE(_req: Request, { params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  const c = await loadCloseout(token);
+  if ("res" in c) return c.res;
+  if (c.request.status === "approved") {
+    return Response.json({ error: "A signed-off wrap-up can't be deleted. Its changes are already on the project." }, { status: 409 });
+  }
+  if (c.request.status === "submitted" && !c.canApprove) {
+    return Response.json({ error: `It's waiting on ${c.leadName ?? "the program lead"}'s sign-off. Only they or a super admin can delete it.` }, { status: 403 });
+  }
+  const ok = await deleteCloseout(token);
+  if (!ok) return Response.json({ error: "It was signed off or deleted in the meantime. Reload." }, { status: 409 });
   return Response.json({ ok: true });
 }

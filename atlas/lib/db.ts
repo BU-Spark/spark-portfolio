@@ -3154,19 +3154,39 @@ export async function discardCloseout(token: string, email: string): Promise<boo
     [email, token]
   );
   if (!rows[0]) return false;
-  const keys = rows[0].images ?? [];
-  if (keys.length) {
-    const used = await query<{ k: string }>(
-      `SELECT DISTINCT k FROM projects, unnest(images) AS k WHERE k = ANY($1::text[])`,
-      [keys]
-    );
-    const keep = new Set(used.map((r) => r.k));
-    for (const k of keys) {
-      if (!keep.has(k)) {
-        try { await deleteObject(k); } catch { /* orphan tolerated, mirrors removeProject */ }
-      }
+  await dropUnusedImages(rows[0].images ?? []);
+  return true;
+}
+
+/** Delete the stored screenshots of a removed request, except any key a project uses. */
+async function dropUnusedImages(keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  const used = await query<{ k: string }>(
+    `SELECT DISTINCT k FROM projects, unnest(images) AS k WHERE k = ANY($1::text[])`,
+    [keys]
+  );
+  const keep = new Set(used.map((r) => r.k));
+  for (const k of keys) {
+    if (!keep.has(k)) {
+      try { await deleteObject(k); } catch { /* orphan tolerated, mirrors removeProject */ }
     }
   }
+}
+
+/**
+ * An admin deletes a wrap-up that is not signed off (open or waiting on the lead).
+ * A signed-off one stays: it is the record of sign-off and its changes are already
+ * on the project. The status guard is in the DELETE so a sign-off that lands between
+ * the caller's check and here wins. Returns false when nothing was deleted.
+ */
+export async function deleteCloseout(token: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ images: string[] }>(
+    `DELETE FROM upload_requests WHERE token = $1 AND kind = 'closeout' AND status <> 'approved' RETURNING images`,
+    [token]
+  );
+  if (!rows[0]) return false;
+  await dropUnusedImages(rows[0].images ?? []);
   return true;
 }
 
