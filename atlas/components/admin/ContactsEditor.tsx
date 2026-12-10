@@ -1,26 +1,31 @@
 "use client";
-// Admin-only editor for a project's contacts: a list of {name, email} rows shown
-// in two columns, with a remove button per row and an "Add contact" button that
-// appends a fresh row. Used by both the new-project and edit-project forms.
+// Admin-only client contacts: name, email and an optional role per row, a delete
+// button per row and "+ Add a contact". Used by the project page and the
+// new-project form. Never shown publicly.
 import { useRef } from "react";
 import type { ProjectContact } from "@/lib/types";
 
-const ACCENT = "#0fa392";
+const xBtn: React.CSSProperties = {
+  width: 36, height: 36, padding: 0, border: "1px solid var(--field)", borderRadius: 6, background: "#fff",
+  color: "var(--ink)", fontSize: 16, cursor: "pointer",
+};
+const head: React.CSSProperties = {
+  font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)",
+};
 
 export default function ContactsEditor({
   value,
   onChange,
+  disabled = false,
 }: {
   value: ProjectContact[];
   onChange: (next: ProjectContact[]) => void;
+  disabled?: boolean;
 }) {
   const rows = value ?? [];
 
-  // Stable React keys per row, kept in a ref so editing a row (which spreads a
-  // new object) doesn't change its key and remount the input — that would drop
-  // focus on every keystroke. Keys are NOT persisted; cleanContacts() on save
-  // only reads {name, email}. Aligned with `rows` in the add/remove handlers and
-  // padded here when the parent first loads contacts (value: [] → N rows).
+  // Stable React keys per row, so editing a row (which spreads a new object)
+  // doesn't remount its input and drop focus on every keystroke. Not persisted.
   const keys = useRef<number[]>([]);
   const nextKey = useRef(0);
   if (keys.current.length < rows.length) {
@@ -33,94 +38,64 @@ export default function ContactsEditor({
     onChange(rows.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
   const add = () => {
     keys.current.push(nextKey.current++);
-    onChange([...rows, { name: "", email: "" }]);
+    onChange([...rows, { name: "", email: "", role: "" }]);
   };
   const remove = (i: number) => {
     keys.current.splice(i, 1);
     onChange(rows.filter((_, idx) => idx !== i));
   };
 
+  const grid: React.CSSProperties = {
+    display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1.4fr) minmax(0,1fr) 36px", gap: "6px 8px",
+    alignItems: "center", maxWidth: 760,
+  };
+
   return (
     <div>
-      {rows.length > 0 && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr 34px",
-            gap: 8,
-            marginBottom: 6,
-            fontFamily: "var(--mono)",
-            fontSize: 11,
-            color: "#9a9a9a",
-          }}
-        >
-          <span>Name</span>
-          <span>Email</span>
+      {rows.length > 0 ? (
+        <div style={grid}>
+          <span style={head}>Name</span>
+          <span style={head}>Email</span>
+          <span style={head}>Role</span>
           <span />
+          {rows.map((row, i) => (
+            <Row key={keys.current[i]} i={i} row={row} disabled={disabled} update={update} remove={remove} />
+          ))}
         </div>
+      ) : (
+        <p style={{ margin: 0, color: "var(--ink-3)" }}>No contacts yet.</p>
       )}
-
-      {rows.map((row, i) => (
-        <div
-          key={keys.current[i]}
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr 34px",
-            gap: 8,
-            marginBottom: 8,
-            alignItems: "center",
-          }}
-        >
-          <input
-            className="fld"
-            value={row.name}
-            onChange={(e) => update(i, { name: e.target.value })}
-            placeholder="Contact name"
-          />
-          <input
-            className="fld"
-            type="email"
-            value={row.email}
-            onChange={(e) => update(i, { email: e.target.value })}
-            placeholder="email@bu.edu"
-          />
-          <button
-            type="button"
-            onClick={() => remove(i)}
-            aria-label="Remove contact"
-            title="Remove contact"
-            style={{
-              height: 34,
-              border: "1px solid var(--line, #e3e3e3)",
-              borderRadius: 6,
-              background: "#fff",
-              color: "#9a3b3b",
-              cursor: "pointer",
-              fontSize: 14,
-            }}
-          >
-            ✕
-          </button>
-        </div>
-      ))}
-
-      <button
+      {!disabled && <button
         type="button"
         onClick={add}
         style={{
-          marginTop: rows.length ? 2 : 0,
-          border: `1px dashed ${ACCENT}`,
-          borderRadius: 6,
-          background: "transparent",
-          color: ACCENT,
-          fontFamily: "var(--mono)",
-          fontSize: 12.5,
-          padding: "7px 12px",
-          cursor: "pointer",
+          marginTop: 8, padding: 0, border: 0, background: "none", color: "var(--teal-deep)",
+          font: "500 14px var(--body)", cursor: "pointer", minHeight: 24,
         }}
       >
-        + Add contact
-      </button>
+        + Add a contact
+      </button>}
     </div>
+  );
+}
+
+function Row({ i, row, disabled, update, remove }: {
+  i: number; row: ProjectContact; disabled: boolean;
+  update: (i: number, p: Partial<ProjectContact>) => void; remove: (i: number) => void;
+}) {
+  const n = i + 1;
+  return (
+    <>
+      <input className="fld" aria-label={`Contact ${n} name`} value={row.name} disabled={disabled}
+        onChange={(e) => update(i, { name: e.target.value })} placeholder="Name" />
+      <input className="fld" type="email" aria-label={`Contact ${n} email`} value={row.email} disabled={disabled}
+        onChange={(e) => update(i, { email: e.target.value })} placeholder="name@organisation.org" />
+      <input className="fld" aria-label={`Contact ${n} role`} value={row.role ?? ""} disabled={disabled}
+        onChange={(e) => update(i, { role: e.target.value })} placeholder="e.g. Data lead" />
+      <button type="button" style={xBtn} disabled={disabled} onClick={() => remove(i)}
+        aria-label={`Delete ${row.name || `contact ${n}`}`}>
+        ×
+      </button>
+    </>
   );
 }
