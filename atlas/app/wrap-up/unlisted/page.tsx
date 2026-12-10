@@ -2,7 +2,8 @@
 // and we say whether we already have it ("Is this it?") or not ("That's fine").
 // Either way the button posts to /api/closeout/start, which decides whether the
 // wrap-up binds to that project (only when the PM is on file for it) or waits for
-// the program lead to create or attach it at sign-off. A GET form, so the lookup
+// the program lead to create or attach it at sign-off. "Yes" also posts the
+// project's id, so the lead's attach choice starts on the project the PM confirmed. A GET form, so the lookup
 // is a plain page render: no client code, nothing written until a button is pressed.
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -74,9 +75,10 @@ export default async function Unlisted({
   const ok = input && !("error" in input) && !lookupError ? input : null;
 
   // The start form: hidden fields + one button. term only matters for an admin.
-  const Start = ({ name, children, primary = true }: { name: string; children: string; primary?: boolean }) => (
+  const Start = ({ name, match, children, primary = true }: { name: string; match?: string; children: string; primary?: boolean }) => (
     <form method="post" action="/api/closeout/start" style={{ display: "contents" }}>
       <input type="hidden" name="name" value={name} />
+      {match && <input type="hidden" name="match" value={match} />}
       {ok?.pdUrl && <input type="hidden" name="pdUrl" value={ok.pdUrl} />}
       {isAdmin && sp.term && <input type="hidden" name="term" value={term} />}
       <button type="submit" className={`btn ${primary ? "btn-primary" : "btn-secondary"} pm-wide-phone`}>{children}</button>
@@ -125,7 +127,7 @@ export default async function Unlisted({
                   {match.lead ? ` Your wrap-up will go to ${match.lead}.` : ""}
                 </p>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <Start name={match.project.title}>Yes, start my wrap-up</Start>
+                  <Start name={match.project.title} match={match.project.id}>Yes, start my wrap-up</Start>
                   <Start name={ok.name} primary={false}>No, it&rsquo;s a different project</Start>
                 </div>
               </div>

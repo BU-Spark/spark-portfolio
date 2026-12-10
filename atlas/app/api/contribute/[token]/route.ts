@@ -61,14 +61,17 @@ export async function POST(
   // where that is deliberate so a misconfiguration breaks only image operations.
   // Uncaught it surfaced as a blank 500 with the diagnosis (which names the exact
   // missing variables) visible nowhere. 503: the request was fine, the service is
-  // not configured.
+  // not configured. The diagnosis is logged; a PM-facing page never names env vars.
   let result;
   try {
     result = await processImageUpload(dataUrl);
   } catch (e) {
     if (e instanceof S3ConfigError) {
       console.error("Upload failed:", e.message);
-      return Response.json({ error: e.message }, { status: 503 });
+      return Response.json(
+        { error: "Screenshots can't be uploaded right now. Your other answers are saved; try again later or send them to your program lead." },
+        { status: 503 }
+      );
     }
     // Token-gated but not admin-only, so the provider's wording is logged rather
     // than returned — it can name the bucket. The uploader still learns that the

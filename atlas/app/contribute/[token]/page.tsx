@@ -252,6 +252,7 @@ export default async function ContributePage({ params }: { params: Promise<{ tok
       leads={leads}
       reviewNote={reqRow.status === "open" && reqRow.reviewedAt ? reqRow.reviewNote : null}
       reviewedAt={reqRow.reviewedAt ?? null}
+      leadEdited={reqRow.status === "open" ? reqRow.leadEdited ?? [] : []}
       initialSubmitted={reqRow.status === "submitted"}
       expiresAt={reqRow.expiresAt}
       replyTo={REPLY_TO}

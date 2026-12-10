@@ -207,9 +207,10 @@ export interface UploadRequest {
   reviewedAt?: string | null;
   // PM-started close-outs (010).
   org?: string | null; // the team a project-less request belongs to
-  proposed?: { title: string; pdUrl: string } | null; // what the PM typed on /closeout
+  proposed?: { title: string; pdUrl: string; matchId?: string } | null; // what the PM typed on /closeout; matchId = the project they said "Yes" to
   startedBy?: string | null; // session email that started it on /closeout
   submittedBy?: string | null; // session email at submit, when signed in
+  leadEdited?: string[]; // draft keys the lead changed since the PM last submitted (014)
   // Lead "waiting for you" notice (013): when and to whom it was claimed.
   leadNotifiedAt?: string | null;
   leadNotifiedTo?: string | null;

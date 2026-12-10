@@ -3,7 +3,7 @@
 // A PM-started request for a project not in Atlas yet (no project) also carries the
 // proposed project and up to 5 possible existing matches to attach it to instead.
 import { loadCloseout } from "@/lib/closeout-review";
-import { coerceDraft, diffCloseout, LEAD_EDITABLE } from "@/lib/closeout";
+import { coerceDraft, diffCloseout, leadEditedKeys, LEAD_EDITABLE } from "@/lib/closeout";
 import { pmNameFor, possibleMatches } from "@/lib/closeout-start";
 import { nextWrapUpFor } from "@/lib/queries/review";
 import { leadWasEmailed, unchangedNames } from "@/lib/review";
@@ -39,12 +39,19 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   let matches: { id: string; title: string; terms: string[] }[] = [];
   // Every same-team project, for the attach search picker (matches come first).
   let attachable: { id: string; title: string; terms: string[] }[] = [];
+  // The project the PM said "Yes, start my wrap-up" to on "Is this it?", if any.
+  let confirmed: { id: string; title: string; terms: string[] } | null = null;
   if (!project) {
     // Same org as the request only: attach refuses anything else anyway.
     const pool = (await getProjectsForList()).filter((p) => (p.ownerOrg ?? "spark") === request.org);
     const brief = (p: (typeof pool)[number]) => ({ id: p.id, title: p.title, terms: p.runs.map((r) => r.term).filter(Boolean) });
     matches = possibleMatches(pool, draft.title || request.proposed?.title || "").map(brief);
     attachable = pool.map(brief);
+    const hit = request.proposed?.matchId ? pool.find((p) => p.id === request.proposed!.matchId) : undefined;
+    if (hit) {
+      confirmed = brief(hit);
+      matches = [confirmed, ...matches.filter((m) => m.id !== hit.id)];
+    }
   }
   const from = request.submittedBy ?? request.emailedTo ?? request.recipient;
   // Display names only; both reads are decoration, so a failure leaves emails showing.
@@ -77,6 +84,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       : { title: clientTitle(draft.title, draft.partner), partner: clientName(draft.partner), course: draft.course, pdUrl: draft.pdUrl },
     matches,
     attachable,
+    confirmed,
     leadName: c.leadName,
     // The Settings list, for "Change program lead" (any admin of this team).
     leads: c.leads,
@@ -114,7 +122,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   const f = body.fields && typeof body.fields === "object" ? (body.fields as Record<string, unknown>) : {};
   const patch = Object.fromEntries(LEAD_EDITABLE.filter((k) => k in f).map((k) => [k, f[k]]));
   const next = coerceDraft({ ...c.draft, ...patch });
-  const ok = await editSubmittedCloseout(token, next, typeof body.submittedAt === "string" ? body.submittedAt : "");
+  // Recorded so a send-back can show the PM which fields the lead changed.
+  const ok = await editSubmittedCloseout(token, next, typeof body.submittedAt === "string" ? body.submittedAt : "", leadEditedKeys(c.draft, next));
   if (!ok) return Response.json({ error: "The PM changed this close-out since you opened it — reload." }, { status: 409 });
   return Response.json({ ok: true });
 }

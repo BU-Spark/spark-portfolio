@@ -6,7 +6,7 @@
 // discard would delete. The lead's email never reaches the page; the caller maps
 // it to a name.
 import "server-only";
-import { query, ensureUploadRequestsTable } from "@/lib/db";
+import { query, ensureUploadRequestsTable, DISCARDABLE_SQL } from "@/lib/db";
 import { clientTitle } from "@/lib/project-title";
 import type { WrapUpRowLike } from "@/lib/labels";
 
@@ -57,7 +57,7 @@ export async function listMyWrapUps(email: string): Promise<MyWrapUp[]> {
             u.program_lead, u.last_emailed_at, u.last_emailed_to, u.started_by, u.recipient,
             cardinality(u.images)::int AS image_count,
             (u.project_id IS NULL) AS new_project,
-            (u.status = 'open' AND u.submitted_at IS NULL AND u.started_by = $1) AS discardable
+            ${DISCARDABLE_SQL} AS discardable
        FROM upload_requests u LEFT JOIN projects p ON p.id = u.project_id
       WHERE u.kind = 'closeout'
         AND (u.started_by = $1 OR lower(u.recipient) = $1 OR lower(u.last_emailed_to) = $1)

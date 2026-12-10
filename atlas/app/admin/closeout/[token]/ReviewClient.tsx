@@ -42,6 +42,8 @@ interface Detail {
   proposed: { title: string; partner: string; course: string; pdUrl: string } | null;
   matches: Brief[];
   attachable: Brief[];
+  /** The project the PM confirmed on "Is this it?" when they started. */
+  confirmed?: Brief | null;
   leadName: string | null;
   leads: { name: string; email: string }[];
   canApprove: boolean;
@@ -104,6 +106,9 @@ export default function ReviewClient({ token }: { token: string }) {
       setLoadErr(null);
       setD(j);
       setLeadPick((j.request.programLead ?? "").toLowerCase());
+      // The PM confirmed which project this is: start on attaching to it (Change is
+      // one click), so accepting the default never creates a duplicate.
+      if (!j.project && j.confirmed) setTarget((t) => t ?? { kind: "attach", id: j.confirmed.id, title: j.confirmed.title });
       const all = union(j.request.images, j.project?.images ?? []);
       // Default: the PM's new screenshots first, then the project's current ones.
       setKeep((k) => (keepPicks ? k.filter((x) => all.includes(x)) : all.slice(0, SHOT_CAP)));
@@ -562,6 +567,7 @@ export default function ReviewClient({ token }: { token: string }) {
             term={term}
             matches={d.matches}
             attachable={d.attachable}
+            confirmed={d.confirmed ?? null}
             target={target}
             setTarget={setTarget}
             disabled={!mayAct}
@@ -610,9 +616,9 @@ function EditedTag() {
 
 /** A wrap-up for a project not in Atlas: create it, or attach it. Decided before Approve. */
 function NewProjectChoice({
-  title, term, matches, attachable, target, setTarget, disabled,
+  title, term, matches, attachable, confirmed, target, setTarget, disabled,
 }: {
-  title: string; term: string; matches: Brief[]; attachable: Brief[]; target: Target;
+  title: string; term: string; matches: Brief[]; attachable: Brief[]; confirmed: Brief | null; target: Target;
   setTarget: (t: Target) => void; disabled: boolean;
 }) {
   const box: CSSProperties = { padding: "14px 16px", border: "1px solid var(--field)", borderRadius: 8 };
@@ -647,11 +653,22 @@ function NewProjectChoice({
             {target.id ? (
               <span style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                 <strong style={{ fontWeight: 600 }}>{target.title}</strong>
+                {confirmed?.id === target.id && <span style={{ fontSize: 13, color: "var(--ink-2)" }}>The PM confirmed this is their project.</span>}
                 <button type="button" className="tlink" onClick={() => setTarget({ kind: "attach" })}>Change</button>
               </span>
             ) : options.length ? (
-              <SearchPicker label="Find an existing project" placeholder="Find an existing project" options={options}
-                onSelect={(o) => setTarget({ kind: "attach", id: o.id, title: o.label })} />
+              <>
+                {matches.length > 0 && (
+                  <span style={{ display: "flex", gap: 10, flexWrap: "wrap", margin: "0 0 8px", fontSize: 13 }}>
+                    <span style={{ color: "var(--ink-2)" }}>Possible matches:</span>
+                    {matches.slice(0, 3).map((m) => (
+                      <button key={m.id} type="button" className="tlink" onClick={() => setTarget({ kind: "attach", id: m.id, title: m.title })}>{m.title}</button>
+                    ))}
+                  </span>
+                )}
+                <SearchPicker label="Find an existing project" placeholder="Find an existing project" options={options}
+                  onSelect={(o) => setTarget({ kind: "attach", id: o.id, title: o.label })} />
+              </>
             ) : (
               <span style={help}>Your team has no projects to attach it to. Create it as a new project.</span>
             )}

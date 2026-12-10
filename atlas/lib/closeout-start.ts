@@ -57,6 +57,10 @@ export type StartDecision =
  * The last rule is what stops any BU account from opening a project's pre-filled
  * form — it carries the team's contributor emails, which are admin-only data.
  * Everything else becomes a project-less request; the lead attaches or creates.
+ *
+ * `confirmed`: the project the PM said "Yes, start my wrap-up" to on "Is this it?".
+ * It stands in for the exact match, under the same run + on-file rules, and is the
+ * suggestion when it can't bind (the start route stores it for the lead).
  */
 export function decideStart(args: {
   index: MatchIndex;
@@ -65,8 +69,9 @@ export function decideStart(args: {
   term: string;
   email: string;
   onFile: (project: Project) => Set<string>;
+  confirmed?: Project | null;
 }): StartDecision {
-  const m = findMatch(args.index, args.name, args.aliases);
+  const m = args.confirmed ? { project: args.confirmed, fuzzy: false } : findMatch(args.index, args.name, args.aliases);
   if (!m) return { kind: "new", suggestion: null };
   if (m.fuzzy) return { kind: "new", suggestion: m.project };
   const hasRun = m.project.runs.some((r) => termsEqual(r.term, args.term));
