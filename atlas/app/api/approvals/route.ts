@@ -1,28 +1,30 @@
-// The escalation queue: everything currently waiting on a person, plus the
-// standing data-quality backlog.
+// Home's queue: GET → { needsYou, needsTeam, waiting, missingInfo, failed }
+// (lib/queries/home.ts). ?count=1 → { count } for the rail badge (Needs you +
+// Needs your team), skipping the missing-info scan.
 //
 // Scoped to the caller's team (supers see all). This is a WORKLIST, so unlike
-// /api/projects — where foreign rows stay visible so a mis-filed project is
-// noticeable to whoever would recognise the mistake — rows you can't act on are
-// pure noise and are filtered out. Same rule listUploadRequests already follows.
+// /api/projects rows you can't act on are filtered out.
 import { requireAdmin, requireProject } from "@/lib/actor";
-import { listOpenApprovals, backlogCounts, dismissPublishPrompt } from "@/lib/db";
+import { dismissPublishPrompt } from "@/lib/db";
+import { loadHome } from "@/lib/queries/home";
+import { badgeCount } from "@/lib/home";
 
 export async function GET(req: Request) {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
-  // ?items=1 (the rail badge) needs only the queue, not the backlog count scans.
-  const wantBacklog = !new URL(req.url).searchParams.has("items");
-  const [items, backlog] = await Promise.all([
-    listOpenApprovals(g.actor),
-    wantBacklog ? backlogCounts(g.actor) : undefined,
-  ]);
-  return Response.json({ items, backlog, org: g.actor.org, isSuper: g.actor.isSuper });
+  const countOnly = new URL(req.url).searchParams.has("count");
+  try {
+    const data = await loadHome(g.actor, { withMissingInfo: !countOnly });
+    return Response.json(countOnly ? { count: badgeCount(data) } : data);
+  } catch (e) {
+    console.error("home: load failed", e instanceof Error ? e.message : e);
+    return Response.json({ error: "Home didn't load." }, { status: 500 });
+  }
 }
 
-// POST { action: "dismiss-publish", projectId } — "Not now" on a Ready-to-publish
-// row. Stamps the project's latest approved close-out, so the prompt stays away
-// until the next approved close-out. Same team rule as editing the project.
+// POST { action: "dismiss-publish", projectId } — "Not now" on a "Decide who sees"
+// row. Stamps the project's latest approved wrap-up (publish_dismissed_at), so the
+// row stays away until the next one is signed off. Same team rule as editing it.
 export async function POST(req: Request) {
   let body: { action?: unknown; projectId?: unknown };
   try {
@@ -36,7 +38,7 @@ export async function POST(req: Request) {
   const g = await requireProject(body.projectId);
   if (!g.ok) return g.res;
   if (!(await dismissPublishPrompt(body.projectId))) {
-    return Response.json({ error: "No approved close-out on this project." }, { status: 404 });
+    return Response.json({ error: "This project has no signed-off wrap-up." }, { status: 404 });
   }
   return Response.json({ ok: true });
 }
