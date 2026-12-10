@@ -158,6 +158,18 @@ export function commonDue(rows: BoardRow[]): string | null {
   return best;
 }
 
+/** "Request screenshots only" confirmation (README #shots-mode): names the projects
+ *  that can't be sent for lack of a PM or a PM email and are skipped; "" when none. */
+export function shotsSkipNote(noPm: number, noEmail: number): string {
+  const total = noPm + noEmail;
+  if (!total) return "";
+  const why = (n: number, what: string) =>
+    `${n === total ? (n === 1 ? "it" : "they") : n} ${n === 1 ? "has" : "have"} ${what}`;
+  const reasons = [noPm ? why(noPm, "no PM") : "", noEmail ? why(noEmail, "no PM email") : ""].filter(Boolean).join(", ");
+  const them = total === 1 ? "it" : "them";
+  return `${total} project${total === 1 ? " is" : "s are"} skipped because ${reasons}. Add ${them} on the row to include ${them}.`;
+}
+
 /** The rail's semester card: counts per state, and calendar days (local) until the
  *  common due date; null when no open link has one, 0 on the day, negative if past. */
 export function semesterSummary(rows: BoardRow[], now: number = Date.now()) {

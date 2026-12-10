@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  REMIND_GAP_MS, boardAction, boardLeadToKeep, bulkPlan, canChangeLead, commonDue, remindAgainAt, sortRows, stateCounts,
+  REMIND_GAP_MS, boardAction, boardLeadToKeep, bulkPlan, canChangeLead, commonDue, remindAgainAt, shotsSkipNote, sortRows, stateCounts,
   type BoardRequest, type BoardRow,
 } from "./wrapups";
 
@@ -135,6 +135,16 @@ describe("ordering and counts", () => {
     expect(commonDue(due)).toBe("2026-12-12");
     expect(commonDue([row()])).toBeNull();
   });
+});
+
+describe("shotsSkipNote", () => {
+  it("is empty when nothing is skipped", () => expect(shotsSkipNote(0, 0)).toBe(""));
+  it("names one project with no PM", () =>
+    expect(shotsSkipNote(1, 0)).toBe("1 project is skipped because it has no PM. Add it on the row to include it."));
+  it("names several with no PM email", () =>
+    expect(shotsSkipNote(0, 2)).toBe("2 projects are skipped because they have no PM email. Add them on the row to include them."));
+  it("splits mixed reasons", () =>
+    expect(shotsSkipNote(1, 2)).toBe("3 projects are skipped because 1 has no PM, 2 have no PM email. Add them on the row to include them."));
 });
 
 describe("semesterSummary", () => {

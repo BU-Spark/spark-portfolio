@@ -9,7 +9,7 @@ import Link from "next/link";
 import { LoadState, StatePill, Tag } from "@/components/ui";
 import { wrapUpState } from "@/lib/labels";
 import { termsEqual } from "@/lib/semester";
-import { remindAgainAt } from "@/lib/wrapups";
+import { remindAgainAt, shotsSkipNote } from "@/lib/wrapups";
 import {
   InlineConfirm, PmEmailCell, ResultsRow, bodyRow, clock, headRow, shortDate, smallBtn, table, titleLink,
   type SendResult,
@@ -89,7 +89,11 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
 
   const ticked = tickable.filter((c) => picked.has(c.id));
   const toEmail = emailOn ? ticked.filter((c) => c.request?.emailedTo || c.pmEmail) : [];
-  const skipped = ticked.length - toEmail.length;
+  // Rows that need a send but can't be ticked: no PM, or (with email on) no PM email.
+  // Tickable rows always have an address, so these are the only ones skipped.
+  const blocked = rows.map((c) => actionOf(c, emailOn)).filter((a) => a.kind === "send" && a.disabledReason);
+  const noPm = blocked.filter((a) => a.disabledReason === "Add a PM to the project first").length;
+  const skipNote = shotsSkipNote(noPm, blocked.length - noPm);
 
   // Send = mint a link where there is none, then email it to the PM on file.
   const run = async (list: Candidate[], key: string, fromConfirm: boolean) => {
@@ -174,11 +178,10 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
   const confirmTitle = emailOn
     ? `Send ${n} screenshot request${n === 1 ? "" : "s"}? ${n} email${n === 1 ? "" : "s"} will go out.`
     : `Create ${ticked.length} link${ticked.length === 1 ? "" : "s"}? Nobody is emailed.`;
-  const confirmBody = emailOn
-    ? skipped
-      ? `${skipped} of the ${ticked.length} ticked projects ${skipped === 1 ? "has" : "have"} no PM email and ${skipped === 1 ? "is" : "are"} skipped. You get a link to send them yourself.`
-      : `One to each ticked project's PM.`
-    : "Email isn't set up here. Each link is created for you to copy and send.";
+  const confirmBody = [
+    emailOn ? "One to each ticked project's PM." : "Email isn't set up here. Each link is created for you to copy and send.",
+    skipNote,
+  ].filter(Boolean).join(" ");
   const confirmLabel = emailOn && n ? `Send ${n} email${n === 1 ? "" : "s"}` : `Create ${ticked.length} link${ticked.length === 1 ? "" : "s"}`;
 
   return (
