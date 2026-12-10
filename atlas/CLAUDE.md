@@ -215,8 +215,10 @@ Never derive one from another. This has already been the source of one near-miss
 - **`publish` kind ("Ready to publish"):** latest close-out approved, visibility
   `hidden`/`internal` (never `restricted` — that is a deliberate closed choice), no
   publish blockers. Publish goes through `PATCH /api/projects/[id]` so its gate and
-  team check apply; "Not now" stamps `publish_dismissed_at` on that close-out row, so
-  the next approved close-out (a new row) prompts again. Approval never publishes.
+  team check apply; "Not now" stamps `publish_dismissed_at` on that close-out row (the
+  project's LATEST close-out, the one the queue reads), so the next approved close-out
+  (a new row) prompts again. Undo / Home's "Skipped (n)" → Put back clear the stamp
+  (`restorePublishPrompt`; 409 once a newer close-out exists). Approval never publishes.
   **Visibility is the program lead's decision — there is no client-consent step**
   (clients agree to be showcased when they work with Spark). The old PM question
   "client OK with the public gallery?" (`galleryOk`) was removed; nothing filters on it.

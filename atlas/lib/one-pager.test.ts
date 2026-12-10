@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rankForTopic, excerpt, termSpan } from "./one-pager";
+import { rankForTopic, excerpt, termSpan, readOnePagerBody } from "./one-pager";
 import type { Project } from "./types";
 
 const p = (id: string, o: Partial<Project> = {}): Project =>
@@ -50,5 +50,29 @@ describe("excerpt", () => {
 describe("termSpan", () => {
   it("spans first to last term", () => {
     expect(termSpan(p("a", { runs: [{ term: "Fall 2024" }, { term: "Spring 2023" }] as Project["runs"] }))).toBe("Spring 2023 – Fall 2024");
+  });
+});
+
+describe("readOnePagerBody", () => {
+  const ok = { topic: " Transit ", projectIds: ["a", "b"], content: { intro: "Hi", projects: { a: "A text", z: "not picked" }, clients: { b: "" } } };
+  it("trims the topic and keeps wording only for the picked ids", () => {
+    expect(readOnePagerBody(ok)).toEqual({ topic: "Transit", projectIds: ["a", "b"], content: { intro: "Hi", projects: { a: "A text" }, clients: { b: "" } } });
+  });
+  it("needs a topic and 1 to 3 distinct picks", () => {
+    expect(readOnePagerBody({ ...ok, topic: "  " })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, projectIds: [] })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, projectIds: ["a", "b", "c", "d"] })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, projectIds: ["a", "a"] })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, projectIds: [1] })).toHaveProperty("error");
+    expect(readOnePagerBody(null)).toHaveProperty("error");
+  });
+  it("bounds the wording and refuses non-text", () => {
+    expect(readOnePagerBody({ ...ok, content: { intro: "x".repeat(2001) } })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, content: { intro: "", projects: { a: "x".repeat(4001) } } })).toHaveProperty("error");
+    expect(readOnePagerBody({ ...ok, content: { intro: "", projects: { a: { html: "<b>" } } } })).toHaveProperty("error");
+  });
+  it("ignores inherited keys such as toString", () => {
+    const r = readOnePagerBody({ ...ok, projectIds: ["toString"], content: { intro: "", projects: {}, clients: {} } });
+    expect(r).toEqual({ topic: "Transit", projectIds: ["toString"], content: { intro: "", projects: {}, clients: {} } });
   });
 });

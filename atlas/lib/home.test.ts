@@ -61,8 +61,23 @@ describe("Home SQL (lib/queries/home.ts)", () => {
     expect(decide).toMatch(/btrim\(p\.blurb\)/);
     expect(decide).toMatch(/btrim\(p\.partner\)/);
     expect(decide).toMatch(/r->>'course'/);
-    expect(decide).toMatch(/publish_dismissed_at IS NULL/);
+    expect(decide).toMatch(/publish_dismissed_at IS NULL\) = NOT \$3/);
     expect(src).not.toMatch(/galleryOk|gallery_ok/);
+  });
+  it("Skipped is the same query with the stamp set, loaded only on the full Home", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("./queries/home.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/skipped: withMissingInfo \? decideRows\(a, true\)/);
+    expect(src).toMatch(/"Decide who sees": decideRows\(a\)/);
+  });
+  it("Not now and Put back act on the row the queue reads: the latest close-out", async () => {
+    const { readFileSync } = await import("node:fs");
+    const db = readFileSync(new URL("./db.ts", import.meta.url), "utf8");
+    const row = db.slice(db.indexOf("const PUBLISH_PROMPT_ROW"), db.indexOf("export async function dismissPublishPrompt"));
+    expect(row).toMatch(/ORDER BY created_at DESC LIMIT 1\)\s+AND status = 'approved'/);
+    const restore = db.slice(db.indexOf("export async function restorePublishPrompt"), db.indexOf("// --- Saved one-pagers"));
+    expect(restore).toMatch(/SET publish_dismissed_at = NULL/);
+    expect(restore).toMatch(/PUBLISH_PROMPT_ROW\} AND publish_dismissed_at IS NOT NULL/);
   });
   it("Remind claims only open, unexpired wrap-ups not reminded in 24 hours", async () => {
     const { readFileSync } = await import("node:fs");

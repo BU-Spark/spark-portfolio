@@ -2,6 +2,8 @@
 // Topic one-pager (design: onepager.html, onepager-states.html, onepager-print.html).
 // Type a topic, pick up to 3 projects (word match, or "Draft with AI" for a meaning
 // match that also writes the wording), edit the wording, print a Letter page.
+// Save keeps the wording (/api/one-pager/saved): ?saved=<id> reopens it exactly for
+// any admin of the saving team. Find projects / Draft with AI start a new one.
 //
 // Only public fields appear on the sheet (title, client, semesters, summary, tech).
 // Never students, contacts or team roles. Projects that aren't on the public
@@ -11,14 +13,14 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import type { Project } from "@/lib/types";
-import { rankForTopic, excerpt } from "@/lib/one-pager";
+import { rankForTopic, excerpt, ONE_PAGER_PICKS as PICKS, type SavedOnePager } from "@/lib/one-pager";
+import { ageLabel } from "@/lib/labels";
 import type { AiDraft } from "@/lib/one-pager-ai";
 import { SITE_URL } from "@/lib/site";
 import { semesterRank } from "@/lib/semester";
 import { VISIBILITIES, type Visibility } from "@/lib/data";
-import { FieldPill, LoadState, Tag, VisibilityLabel, monoLabel } from "@/components/ui";
+import { ConfirmDialog, FieldPill, LoadState, ResultCard, Tag, VisibilityLabel, monoLabel } from "@/components/ui";
 
-const PICKS = 3;
 const SHOWN = 12;
 const host = SITE_URL.replace(/^https?:\/\//, "");
 
@@ -40,6 +42,13 @@ const overviewTerms = (t: string[]) => (t.length > 2 ? `${t[0]} to ${t[t.length 
 const projectPart = (title: string) => (title.includes(": ") ? title.slice(title.indexOf(": ") + 2) : title);
 
 type Ai = { s: "idle" } | { s: "drafting"; topic: string } | { s: "failed"; topic: string; error: string } | { s: "unavailable" };
+type SavedRow = Omit<SavedOnePager, "content">;
+type SaveNote = { s: "saving" } | { s: "saved"; url: string; again: boolean } | { s: "error"; text: string } | { s: "deleted"; topic: string };
+
+async function call(url: string, init?: RequestInit) {
+  const r = await fetch(url, init);
+  return { ok: r.ok, d: await r.json().catch(() => ({})) };
+}
 
 function OnePager() {
   const router = useRouter();
@@ -54,6 +63,15 @@ function OnePager() {
   const [drafts, setDrafts] = useState<Record<string, AiDraft>>({});
   const [ai, setAi] = useState<Ai>({ s: "idle" });
   const abort = useRef<AbortController | null>(null);
+  // The saved one-pager on screen: Save overwrites it (only if nobody saved since updatedAt).
+  const [saved, setSaved] = useState<{ id: string; updatedAt: string } | null>(null);
+  const [savedList, setSavedList] = useState<SavedRow[] | null>(null);
+  const [listFailed, setListFailed] = useState(false);
+  const [note, setNote] = useState<SaveNote | null>(null);
+  const [openErr, setOpenErr] = useState<string | null>(null);
+  const [del, setDel] = useState<SavedRow | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
 
   const load = useCallback(() => {
     setLoadFailed(false);
@@ -63,6 +81,14 @@ function OnePager() {
       .catch(() => setLoadFailed(true));
   }, []);
   useEffect(() => { load(); return () => abort.current?.abort(); }, [load]);
+
+  const loadSaved = useCallback(() => {
+    setListFailed(false);
+    call("/api/one-pager/saved")
+      .then(({ ok, d }) => (ok ? setSavedList(d.saved ?? []) : setListFailed(true)))
+      .catch(() => setListFailed(true));
+  }, []);
+  useEffect(() => { loadSaved(); }, [loadSaved]);
 
   const q = sp.get("topic") ?? "";
   const ranked = useMemo(() => (projects ? rankForTopic(projects, q) : []), [projects, q]);
@@ -74,22 +100,102 @@ function OnePager() {
   const chosen = ids.map((id) => byId.get(id)).filter((p): p is Project => !!p);
   const introText = intro[q] ?? `BU Spark! is Boston University’s experiential learning lab, where student teams build data and software projects with real clients. ${chosen.length === 1 ? "This is one project" : `These are ${chosen.length} projects`} we have done on ${q.trim() || "this topic"}.`;
   // AI picks first (they may not contain the word), then word matches.
-  const candidates = [
-    ...(draft?.picks ?? []).map((x) => byId.get(x.id)).filter((p): p is Project => !!p),
-    ...ranked.map((s) => s.project).filter((p) => !why.has(p.id)),
-  ];
+  const fromAi = (draft?.picks ?? []).map((x) => byId.get(x.id)).filter((p): p is Project => !!p);
+  const ranks = ranked.map((s) => s.project).filter((p) => !why.has(p.id));
+  // Picks that match neither (a reopened saved AI draft) still list first, so they can be unticked.
+  const listed = new Set([...fromAi, ...ranks].map((p) => p.id));
+  const candidates = [...chosen.filter((p) => !listed.has(p.id)), ...fromAi, ...ranks];
   const notPublic = chosen.filter((p) => p.visibility !== "public").length;
 
-  const go = (topicValue: string, idList: string[] | null) => {
+  const go = (topicValue: string, idList: string[] | null, savedId: string | null = saved?.id ?? null) => {
     const u = new URLSearchParams();
     if (topicValue.trim()) u.set("topic", topicValue.trim());
     if (idList) u.set("ids", idList.join(","));
+    if (savedId) u.set("saved", savedId);
     router.replace(`/admin/one-pager${u.size ? `?${u}` : ""}`);
   };
   const toggle = (id: string) => {
     const next = ids.includes(id) ? ids.filter((x) => x !== id) : ids.length < PICKS ? [...ids, id] : ids;
     setPicked(next);
     go(q, next);
+  };
+  const startNew = () => { setSaved(null); setNote(null); setOpenErr(null); };
+
+  // ?saved=<id> (a shared link, or Open below): load that wording into the boxes.
+  const savedParam = sp.get("saved");
+  useEffect(() => {
+    if (!savedParam || savedParam === saved?.id) return;
+    let live = true;
+    setOpenErr(null);
+    call(`/api/one-pager/saved?id=${encodeURIComponent(savedParam)}`)
+      .then(({ ok, d }) => {
+        if (!live) return;
+        if (!ok) return setOpenErr(d.error ?? "That saved one-pager didn't open.");
+        const s = d.saved as SavedOnePager;
+        setSaved({ id: s.id, updatedAt: s.updatedAt });
+        setNote(null);
+        setTopic(s.topic);
+        setPicked(s.projectIds);
+        setIntro((x) => ({ ...x, [s.topic]: s.content.intro }));
+        setEdits((x) => ({ ...x, ...s.content.projects }));
+        setClientEdits((x) => ({ ...x, ...s.content.clients }));
+        go(s.topic, s.projectIds, s.id);
+      })
+      .catch(() => live && setOpenErr("That saved one-pager didn't open: the connection dropped. Reload to try again."));
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per ?saved= value; go() is stable enough
+  }, [savedParam]);
+
+  // Save stores exactly what the sheet prints, so a reopen matches even if a
+  // project's summary changes later.
+  const save = async (asNew: boolean) => {
+    const over = saved && !asNew ? saved : null;
+    setNote({ s: "saving" });
+    try {
+      const { ok, d } = await call("/api/one-pager/saved", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          ...(over ? { id: over.id, updatedAt: over.updatedAt } : {}),
+          topic: q,
+          projectIds: chosen.map((p) => p.id),
+          content: {
+            intro: introText,
+            projects: Object.fromEntries(chosen.map((p) => [p.id, edits[p.id] ?? excerpt(p.blurb)])),
+            clients: Object.fromEntries(chosen.map((p) => [p.id, clientEdits[p.id] ?? (p.clientDesc ? excerpt(p.clientDesc, 220) : "")])),
+          },
+        }),
+      });
+      if (!ok) return setNote({ s: "error", text: d.error ?? "something went wrong" });
+      const s = d.saved as SavedRow;
+      setSaved({ id: s.id, updatedAt: s.updatedAt });
+      go(q, chosen.map((p) => p.id), s.id);
+      setNote({ s: "saved", url: `${window.location.origin}/admin/one-pager?saved=${s.id}`, again: !!over });
+      loadSaved();
+    } catch {
+      setNote({ s: "error", text: "the connection dropped. Try again." });
+    }
+  };
+
+  const doDelete = async () => {
+    if (!del) return;
+    setDelBusy(true);
+    setDelErr(null);
+    try {
+      const { ok, d } = await call(`/api/one-pager/saved?id=${encodeURIComponent(del.id)}`, { method: "DELETE" });
+      if (!ok) {
+        setDelErr(d.error ?? "Not deleted: something went wrong.");
+        if (d.error && /gone/.test(d.error)) loadSaved();
+      } else {
+        // The wording stays on screen; it is just no longer saved.
+        if (saved?.id === del.id) { setSaved(null); go(q, ids, null); }
+        setSavedList((l) => l?.filter((x) => x.id !== del.id) ?? l);
+        setNote({ s: "deleted", topic: del.topic });
+        setDel(null);
+      }
+    } catch {
+      setDelErr("Not deleted: the connection dropped. Try again.");
+    }
+    setDelBusy(false);
   };
 
   // AI draft: Claude picks the projects and writes the wording; everything lands in
@@ -113,8 +219,9 @@ function OnePager() {
       setEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.project])) }));
       setClientEdits((x) => ({ ...x, ...Object.fromEntries(dr.picks.map((p) => [p.id, p.client])) }));
       const next = dr.picks.map((p) => p.id);
+      startNew();
       setPicked(next);
-      go(t, next);
+      go(t, next, null);
       setAi({ s: "idle" });
     } catch (e) {
       if (ctl.signal.aborted) return setAi({ s: "idle" });
@@ -152,7 +259,7 @@ function OnePager() {
 
           <form
             style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 28 }}
-            onSubmit={(e) => { e.preventDefault(); setPicked(null); go(topic, null); }}
+            onSubmit={(e) => { e.preventDefault(); startNew(); setPicked(null); go(topic, null, null); }}
           >
             <div style={{ ...field, width: 360, maxWidth: "100%" }}>
               <label htmlFor="op-t" style={{ fontWeight: 500 }}>Topic</label>
@@ -190,6 +297,59 @@ function OnePager() {
               <button type="button" className="btn btn-secondary" onClick={() => draftWithAi(ai.topic)}>Retry</button>
             </div>
           )}
+
+          {openErr && (
+            <div role="alert" style={{ ...card, borderColor: "var(--danger)", marginBottom: 24, maxWidth: 640 }}>
+              <p style={{ margin: 0 }}>{openErr}</p>
+            </div>
+          )}
+
+          {note?.s === "deleted" && (
+            <div style={{ marginBottom: 16, maxWidth: 680 }}>
+              <ResultCard tone="neutral" title={`Deleted the saved one-pager "${note.topic}".`}>The projects were not changed. Nobody was emailed.</ResultCard>
+            </div>
+          )}
+          {(listFailed || (savedList && savedList.length > 0)) && (
+            <details style={{ marginBottom: 28, maxWidth: 680 }} open={!q}>
+              <summary style={{ cursor: "pointer", font: "600 16px var(--display)" }}>
+                Saved one-pagers {savedList && <span style={count}>{savedList.length}</span>}
+              </summary>
+              {listFailed ? (
+                <p style={{ margin: "10px 0 0", color: "var(--ink-2)" }}>
+                  The saved list didn&rsquo;t load.{" "}
+                  <button type="button" className="btn btn-secondary" onClick={loadSaved}>Retry</button>
+                </p>
+              ) : (
+                savedList!.map((x) => (
+                  <div key={x.id} style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto", alignItems: "center", gap: 12, padding: "10px 4px", borderBottom: "1px solid var(--line)" }}>
+                    <span style={{ minWidth: 0, overflowWrap: "break-word" }}>
+                      <strong style={{ fontWeight: 600 }}>{x.topic}</strong>
+                      <span style={{ color: "var(--ink-3)", fontSize: 13 }}>
+                        {" "}· {x.projectIds.length} project{x.projectIds.length === 1 ? "" : "s"} · saved {ageLabel(x.updatedAt).toLowerCase()}{ageLabel(x.updatedAt) === "Today" ? "" : " ago"}
+                        {saved?.id === x.id && " · open now"}
+                      </span>
+                    </span>
+                    <span style={{ display: "flex", gap: 8 }}>
+                      <Link href={`/admin/one-pager?saved=${x.id}`} className="btn btn-secondary">Open</Link>
+                      <button type="button" className="btn btn-secondary" onClick={() => { setDelErr(null); setDel(x); }}
+                        aria-label={`Delete the saved one-pager ${x.topic}`}>Delete</button>
+                    </span>
+                  </div>
+                ))
+              )}
+            </details>
+          )}
+          <ConfirmDialog
+            open={!!del}
+            danger
+            title={del ? `Delete the saved one-pager "${del.topic}"?` : ""}
+            body="Its saved wording is deleted for everyone on your team, and its link stops working. Anything you have open on this page stays until you leave. The projects are not changed. Nobody is emailed. This can't be undone."
+            confirmLabel="Delete one-pager"
+            busy={delBusy}
+            error={delErr ?? undefined}
+            onConfirm={doDelete}
+            onCancel={() => setDel(null)}
+          />
 
           {(q || loadFailed) && (
             <div className="op-cols">
@@ -231,9 +391,26 @@ function OnePager() {
                   <h2 style={h2}>Wording</h2>
                   <span style={{ display: "flex", gap: 10, alignItems: "center" }}>
                     {!chosen.length && <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Pick a project first.</span>}
+                    <button type="button" className="btn btn-secondary" disabled={!chosen.length || !q.trim() || note?.s === "saving"} onClick={() => save(false)}>
+                      {note?.s === "saving" ? "Saving…" : "Save"}
+                    </button>
+                    {saved && (
+                      <button type="button" className="btn btn-secondary" disabled={!chosen.length || note?.s === "saving"} onClick={() => save(true)}>Save as new</button>
+                    )}
                     <button type="button" className="btn btn-primary" disabled={!chosen.length} onClick={() => window.print()}>Print / save as PDF</button>
                   </span>
                 </div>
+                {note && (note.s === "saved" || note.s === "error") && (
+                  <div style={{ marginTop: 14 }}>
+                    {note.s === "saved" && (
+                      <ResultCard tone="success" link={note.url}
+                        title={note.again ? "Saved over the earlier wording. Nobody was emailed." : "Saved. Nobody was emailed."}>
+                        Admins on your team can reopen this exact wording from the link or the Saved list. The projects were not changed.
+                      </ResultCard>
+                    )}
+                    {note.s === "error" && <ResultCard tone="error" title={`Not saved: ${note.text}`} />}
+                  </div>
+                )}
                 {chosen.length > 0 && (
                   <>
                     <div style={{ ...field, paddingTop: 14 }}>
