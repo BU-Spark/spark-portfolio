@@ -835,18 +835,397 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
   );
 }
 
-export async function removeProject(id: string): Promise<void> {
-  // Best-effort: delete the project's S3 images before the row so removing a
-  // project doesn't orphan objects in the bucket (mirrors approve/reject cleanup).
-  const rows = await query<{ images: string[] }>(
-    `SELECT images FROM projects WHERE id = $1`,
-    [id]
-  );
-  for (const k of rows[0]?.images ?? []) await deleteObject(k);
-  await query(`DELETE FROM projects WHERE id = $1`, [id]);
-  // project_aliases has no FK; drop them or the next import resolves to a dead id.
+// --- Recently deleted + undo merge (project_trash, migration 015) -------------
+// Deleting a project and merging two projects both used to destroy rows for good.
+// Now each stores a snapshot first, in ONE transaction with the destructive
+// writes, so it can be put back for TRASH_DAYS:
+//   kind 'delete'  the project row + every row that pointed at it (Restore).
+//   kind 'merge'   the absorbed project + its rows, the survivor's row before the
+//                  merge, and what the merge moved or added (Undo merge).
+// Snapshots hold students, contributor emails and Team IDs: ADMIN-ONLY. No API
+// returns `snapshot`; listings return id/title/team/who/when only.
+// S3 images are no longer deleted on delete/merge; they go when the record is
+// purged (older than TRASH_DAYS, swept lazily on list and on delete), and only if
+// no live project, upload request or other record still names them.
+export const TRASH_DAYS = 30;
+const TRASH_LIVE = `deleted_at > now() - interval '${TRASH_DAYS} days'`;
+
+// Every table holding rows that point at a project, and the pointing column. The
+// FKs cascade (schema.sql), so these are exactly what DELETE FROM projects takes.
+// A new table that references projects(id) belongs here too.
+const PROJECT_CHILDREN = [
+  ["contributors", "project_id"],
+  ["person_roles", "project_id"],
+  ["upload_requests", "project_id"],
+  ["pd_completions", "project_id"],
+  ["project_suggestions", "project_id"],
+  ["project_aliases", "project_id"],
+  ["project_redirects", "to_id"],
+] as const;
+type ChildTable = (typeof PROJECT_CHILDREN)[number][0];
+type Row = Record<string, unknown>;
+type Children = Record<ChildTable, Row[]>;
+
+// What a record's snapshot holds. A delete record has project + children; a merge
+// record adds the rest.
+interface TrashSnapshot {
+  project: Row;
+  children: Children;
+  /** Merge: the survivor's row before the merge. */
+  survivor?: Row;
+  /** Merge: person_roles ids the merge inserted on the survivor. */
+  addedRoles?: string[];
+  /** Merge: project_aliases rows, as they were before, for every key it touched. */
+  aliasBefore?: Row[];
+  /** Merge: alias keys it created that had no row before. */
+  aliasAdded?: string[];
+}
+
+let trashEnsured = false;
+async function ensureTrashTables(): Promise<void> {
+  // The child tables are lazy too; a snapshot query on a missing one aborts the txn.
+  await ensureContributorsTable();
+  await ensurePersonRolesTable();
   await ensureIngestTables();
-  await query(`DELETE FROM project_aliases WHERE project_id = $1`, [id]);
+  await ensureUploadRequestsTable();
+  await ensurePdCompletionTable();
+  await ensureSuggestionsTable();
+  if (trashEnsured) return;
+  // Mirrors db/migrations/018_project_trash.sql.
+  await query(
+    `CREATE TABLE IF NOT EXISTS project_trash (
+       id            bigserial PRIMARY KEY,
+       kind          text NOT NULL CHECK (kind IN ('delete', 'merge')),
+       project_id    text NOT NULL,          -- the deleted (or absorbed) project's id
+       title         text NOT NULL,
+       owner_org     text NOT NULL,          -- that project's team
+       survivor_id   text,                   -- merge only
+       survivor_hash text,                   -- merge only: md5 of the survivor row right after
+       deleted_by    text,
+       deleted_at    timestamptz NOT NULL DEFAULT now(),
+       snapshot      jsonb NOT NULL
+     )`
+  );
+  await query(`CREATE INDEX IF NOT EXISTS idx_project_trash_kind ON project_trash (kind, deleted_at)`);
+  await query(`CREATE INDEX IF NOT EXISTS idx_project_trash_survivor ON project_trash (survivor_id)`);
+  trashEnsured = true;
+}
+
+async function snapshotChildren(c: DatabaseClient, id: string): Promise<Children> {
+  const out = {} as Children;
+  for (const [t, col] of PROJECT_CHILDREN) {
+    const { rows } = await c.query<{ r: Row[] }>(
+      `SELECT coalesce(jsonb_agg(to_jsonb(x)), '[]') AS r FROM ${t} x WHERE ${col} = $1`,
+      [id]
+    );
+    out[t] = rows[0].r;
+  }
+  return out;
+}
+
+// The snapshot's columns that still exist (a column added since gets its default,
+// a dropped one is ignored). Names come from the catalog, never from the snapshot.
+async function liveColumns(c: DatabaseClient, table: string, row: Row): Promise<string[]> {
+  const { rows } = await c.query<{ c: string }>(
+    `SELECT column_name AS c FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position`,
+    [table]
+  );
+  return rows.map((r) => r.c).filter((k) => k in row).map((k) => `"${k}"`);
+}
+
+/** Re-insert snapshot rows (all from one to_jsonb, so one shape). Returns rows inserted. */
+async function insertRows(c: DatabaseClient, table: string, rows: Row[] | undefined, where = "TRUE"): Promise<number> {
+  if (!rows?.length) return 0;
+  const cols = (await liveColumns(c, table, rows[0])).join(", ");
+  const r = await c.query(
+    `INSERT INTO ${table} (${cols})
+     SELECT ${cols} FROM jsonb_populate_recordset(null::${table}, $1::jsonb) r WHERE ${where}
+     ON CONFLICT DO NOTHING`,
+    [JSON.stringify(rows)]
+  );
+  return r.rowCount ?? 0;
+}
+
+// Rows whose other end is gone by restore time are skipped, not fatal.
+const CHILD_WHERE: Partial<Record<ChildTable, string>> = {
+  person_roles: "EXISTS (SELECT 1 FROM people WHERE people.id = r.person_id)",
+  // An old link whose id is a live project again resolves to that project.
+  project_redirects: "NOT EXISTS (SELECT 1 FROM projects WHERE projects.id = r.from_id)",
+};
+
+/**
+ * Remove records matching `where`, then their S3 images that nothing names any
+ * more: no project, no upload request, no remaining record.
+ */
+async function dropTrash(where: string, params: unknown[]): Promise<number> {
+  const gone = await query<{ keys: string[] | null }>(
+    `DELETE FROM project_trash WHERE ${where}
+     RETURNING ARRAY(SELECT jsonb_array_elements_text(
+       jsonb_path_query_array(snapshot, '$.project.images[*]') ||
+       jsonb_path_query_array(snapshot, '$.children.upload_requests[*].images[*]'))) AS keys`,
+    params
+  );
+  const keys = [...new Set(gone.flatMap((g) => g.keys ?? []))];
+  if (keys.length) {
+    const unused = await query<{ k: string }>(
+      `SELECT k FROM unnest($1::text[]) k
+        WHERE NOT EXISTS (SELECT 1 FROM projects WHERE k = ANY(images))
+          AND NOT EXISTS (SELECT 1 FROM upload_requests WHERE k = ANY(images))
+          AND NOT EXISTS (SELECT 1 FROM project_trash t
+                           WHERE jsonb_path_exists(t.snapshot, '$.** ? (@ == $k)', jsonb_build_object('k', k)))`,
+      [keys]
+    );
+    for (const { k } of unused) {
+      try { await deleteObject(k); } catch { /* orphan tolerated */ }
+    }
+  }
+  return gone.length;
+}
+
+/** Sweep records older than TRASH_DAYS. Best-effort: never fails the caller. */
+async function purgeTrash(): Promise<void> {
+  try {
+    await dropTrash(`NOT (${TRASH_LIVE})`, []);
+  } catch (e) {
+    console.error("[trash] purge failed", e);
+  }
+}
+
+/** Delete a project into Recently deleted. False when it does not exist. */
+export async function removeProject(id: string, deletedBy: string): Promise<boolean> {
+  await ensureTrashTables();
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    // FOR UPDATE: a concurrent child insert (its FK check takes KEY SHARE) waits for
+    // us and then fails, so the snapshot holds every row the cascade removes.
+    const { rows } = await client.query<{ row: Row }>(
+      `SELECT to_jsonb(p) AS row FROM projects p WHERE id = $1 FOR UPDATE`,
+      [id]
+    );
+    const row = rows[0]?.row;
+    if (!row) {
+      await client.query("ROLLBACK");
+      return false;
+    }
+    const snapshot: TrashSnapshot = { project: row, children: await snapshotChildren(client, id) };
+    await client.query(
+      `INSERT INTO project_trash (kind, project_id, title, owner_org, deleted_by, snapshot)
+       VALUES ('delete', $1, $2, $3, $4, $5::jsonb)`,
+      [id, String(row.title || id), String(row.owner_org || "spark"), deletedBy, JSON.stringify(snapshot)]
+    );
+    await client.query(`DELETE FROM projects WHERE id = $1`, [id]);
+    // project_aliases has no FK where it was created lazily; the snapshot has them.
+    await client.query(`DELETE FROM project_aliases WHERE project_id = $1`, [id]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    await release();
+  }
+  await purgeTrash();
+  return true;
+}
+
+export interface TrashedProject {
+  id: number;
+  projectId: string;
+  title: string;
+  ownerOrg: string;
+  deletedBy: string | null;
+  deletedAt: string;
+  /** Its visibility when deleted: Restore brings it back with this one. */
+  visibility: string;
+}
+
+const isoOf = (v: Date | string) => (v instanceof Date ? v.toISOString() : String(v));
+
+/** Recently deleted, newest first: the actor's team (supers: all). Metadata only. */
+export async function listTrash(actor: Actor): Promise<TrashedProject[]> {
+  await ensureTrashTables();
+  await purgeTrash();
+  const rows = await query<{ id: string; project_id: string; title: string; owner_org: string; deleted_by: string | null; deleted_at: Date | string; visibility: string | null }>(
+    `SELECT id, project_id, title, owner_org, deleted_by, deleted_at, snapshot->'project'->>'visibility' AS visibility
+       FROM project_trash
+      WHERE kind = 'delete' AND ${TRASH_LIVE} AND ($1 OR owner_org = $2)
+      ORDER BY deleted_at DESC LIMIT 500`,
+    [actor.isSuper, actor.org]
+  );
+  return rows.map((r) => ({
+    id: Number(r.id), projectId: r.project_id, title: r.title, ownerOrg: r.owner_org,
+    deletedBy: r.deleted_by, deletedAt: isoOf(r.deleted_at), visibility: r.visibility ?? "hidden",
+  }));
+}
+
+export type TrashFailure = "missing" | "forbidden" | "taken" | "survivor-gone" | "edited";
+export type TrashOutcome =
+  | { ok: true; kind: "delete" | "merge"; projectId: string; title: string; survivorId: string | null }
+  | { ok: false; reason: TrashFailure; detail?: string };
+
+/**
+ * Restore a deleted project, or undo a merge. One transaction; the record is
+ * locked first, so two clicks can't both apply it. Refuses with nothing written
+ * when the id or an import alias is taken again, or, for a merge, when the
+ * survivor changed since: its row hash no longer matches the one stored right
+ * after the merge (projects has no updated_at; a hash also ignores no-op writes).
+ */
+export async function restoreFromTrash(trashId: number, actor: Actor): Promise<TrashOutcome> {
+  await ensureTrashTables();
+  const { client, release } = await acquireClient();
+  const fail = async (reason: TrashFailure, detail?: string): Promise<TrashOutcome> => {
+    await client.query("ROLLBACK");
+    return { ok: false, reason, detail };
+  };
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{
+      kind: "delete" | "merge"; project_id: string; title: string; owner_org: string;
+      survivor_id: string | null; survivor_hash: string | null; snapshot: TrashSnapshot;
+    }>(
+      `SELECT kind, project_id, title, owner_org, survivor_id, survivor_hash, snapshot
+         FROM project_trash WHERE id = $1 AND ${TRASH_LIVE} FOR UPDATE`,
+      [trashId]
+    );
+    const t = rows[0];
+    if (!t) return fail("missing");
+    const snap = t.snapshot;
+    const id = t.project_id;
+    const sid = t.survivor_id;
+
+    if (t.kind === "delete") {
+      if (!canEdit(actor, t.owner_org)) return fail("forbidden");
+    } else {
+      const s = await client.query<{ owner_org: string | null; h: string }>(
+        `SELECT owner_org, md5(to_jsonb(p)::text) AS h FROM projects p WHERE id = $1 FOR UPDATE`,
+        [sid]
+      );
+      const sv = s.rows[0];
+      if (!sv) return fail("survivor-gone");
+      // Whoever may merge these two may un-merge them.
+      if (!canMerge(actor, sv.owner_org ?? "spark", t.owner_org)) return fail("forbidden");
+      if (sv.h !== t.survivor_hash) return fail("edited");
+    }
+
+    // The id and the import aliases must be free. A restore never steals one.
+    // (For a merge, the absorbed project's keys sit on the survivor until below.)
+    const ownKeys = (t.kind === "delete" ? snap.children.project_aliases : snap.aliasBefore ?? [])
+      .filter((a) => a.project_id === id)
+      .map((a) => String(a.name_key));
+    const clash = await client.query<{ name_key: string }>(
+      `SELECT name_key FROM project_aliases
+        WHERE name_key = ANY($1::text[]) AND project_id IS DISTINCT FROM $2`,
+      [ownKeys, sid]
+    );
+    if (clash.rows.length) {
+      return fail("taken", `another project now has its import name (${clash.rows.map((r) => r.name_key).join(", ")})`);
+    }
+    // ponytail: an alias inserted between this check and the insert below is kept
+    // and ours is skipped (ON CONFLICT DO NOTHING); the project still comes back.
+    if (!(await insertRows(client, "projects", [snap.project]))) {
+      return fail("taken", `another project now uses its address, /projects/${id}`);
+    }
+
+    if (t.kind === "delete") {
+      for (const [table] of PROJECT_CHILDREN) {
+        await insertRows(client, table, snap.children[table], CHILD_WHERE[table]);
+      }
+    } else {
+      // Survivor back to its pre-merge row (every column but the key).
+      const cols = (await liveColumns(client, "projects", snap.survivor!)).filter((c) => c !== `"id"`).join(", ");
+      await client.query(
+        `UPDATE projects SET (${cols}) = (SELECT ${cols} FROM jsonb_populate_record(null::projects, $1::jsonb)) WHERE id = $2`,
+        [JSON.stringify(snap.survivor), sid]
+      );
+      // Move back what the merge moved, where it is still on the survivor. Rows
+      // added to the survivor since stay there.
+      const col = (k: ChildTable, f: string) => snap.children[k].map((r) => String(r[f]));
+      await client.query(
+        `UPDATE contributors SET project_id = $1 WHERE project_id = $2 AND id = ANY($3::bigint[])`,
+        [id, sid, col("contributors", "id")]
+      );
+      await client.query(
+        `UPDATE upload_requests SET project_id = $1 WHERE project_id = $2 AND token = ANY($3::text[])`,
+        [id, sid, col("upload_requests", "token")]
+      );
+      await client.query(
+        `DELETE FROM person_roles WHERE project_id = $1 AND id = ANY($2::bigint[])`,
+        [sid, snap.addedRoles ?? []]
+      );
+      // These were deleted with the absorbed row (the merge didn't move them).
+      for (const table of ["person_roles", "pd_completions", "project_suggestions"] as const) {
+        await insertRows(client, table, snap.children[table], CHILD_WHERE[table]);
+      }
+      // Import aliases the merge re-pointed or added go back to how they were.
+      const touched = (snap.aliasBefore ?? []).map((a) => String(a.name_key)).concat(snap.aliasAdded ?? []);
+      await client.query(
+        `DELETE FROM project_aliases WHERE project_id = $1 AND name_key = ANY($2::text[])`,
+        [sid, touched]
+      );
+      await insertRows(client, "project_aliases", snap.aliasBefore,
+        "EXISTS (SELECT 1 FROM projects WHERE projects.id = r.project_id)");
+      // Old links to the absorbed project work again; chains collapsed onto it return.
+      await client.query(`DELETE FROM project_redirects WHERE from_id = $1 AND to_id = $2`, [id, sid]);
+      await client.query(
+        `UPDATE project_redirects SET to_id = $1 WHERE to_id = $2 AND from_id = ANY($3::text[])`,
+        [id, sid, col("project_redirects", "from_id")]
+      );
+    }
+    await client.query(`DELETE FROM project_trash WHERE id = $1`, [trashId]);
+    await client.query("COMMIT");
+    return { ok: true, kind: t.kind, projectId: id, title: t.title, survivorId: sid };
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    await release();
+  }
+}
+
+/** "Delete forever" for one Recently deleted row (never a merge record). */
+export async function deleteTrashForever(trashId: number, actor: Actor): Promise<"ok" | "missing" | "forbidden"> {
+  await ensureTrashTables();
+  const rows = await query<{ owner_org: string }>(
+    `SELECT owner_org FROM project_trash WHERE id = $1 AND kind = 'delete'`,
+    [trashId]
+  );
+  if (!rows[0]) return "missing";
+  if (!canEdit(actor, rows[0].owner_org)) return "forbidden";
+  return (await dropTrash(`id = $1 AND kind = 'delete'`, [trashId])) ? "ok" : "missing";
+}
+
+export interface MergeRecord {
+  id: number;
+  /** The absorbed project's title. */
+  title: string;
+  at: string;
+  by: string | null;
+  /** Why it can't be undone right now, or null. */
+  blocker: "edited" | "taken" | null;
+}
+
+/** Merges into this project still inside TRASH_DAYS, newest first. Metadata only. */
+export async function listProjectMerges(survivorId: string): Promise<MergeRecord[]> {
+  try {
+    const rows = await query<{ id: string; title: string; deleted_at: Date | string; deleted_by: string | null; unchanged: boolean; taken: boolean }>(
+      `SELECT t.id, t.title, t.deleted_at, t.deleted_by,
+              t.survivor_hash = md5(to_jsonb(p)::text) AS unchanged,
+              EXISTS (SELECT 1 FROM projects x WHERE x.id = t.project_id) AS taken
+         FROM project_trash t JOIN projects p ON p.id = t.survivor_id
+        WHERE t.kind = 'merge' AND t.survivor_id = $1
+          AND t.deleted_at > now() - interval '${TRASH_DAYS} days'
+        ORDER BY t.deleted_at DESC`,
+      [survivorId]
+    );
+    return rows.map((r) => ({
+      id: Number(r.id), title: r.title, by: r.deleted_by, at: isoOf(r.deleted_at),
+      blocker: r.taken ? "taken" : r.unchanged ? null : "edited",
+    }));
+  } catch (e) {
+    if ((e as { code?: string })?.code === "42P01") return []; // nothing merged yet
+    throw e;
+  }
 }
 
 // Scalar project-level winners the merge modal resolved. Anything omitted falls
@@ -877,7 +1256,7 @@ export interface MergeResolution {
 // project-level scalars in `resolution` were chosen by the admin. Atomic: one
 // transaction, mirroring mergePeople. Returns false if either id is missing.
 export type MergeOutcome =
-  | { ok: true }
+  | { ok: true; undoId: number }
   | { ok: false; reason: "missing" | "cross-org" };
 
 export async function mergeProjects(
@@ -892,6 +1271,7 @@ export async function mergeProjects(
   await ensurePersonRolesTable();
   await ensureIngestTables(); // project_aliases
   await ensureUploadRequestsTable(); // wrap-ups follow the merge
+  await ensureTrashTables(); // the undo record (+ the child tables it snapshots)
 
   type RawRow = {
     id: string; title: string; blurb: string; blurb_term: string | null;
@@ -949,6 +1329,20 @@ export async function mergeProjects(
       await client.query("ROLLBACK");
       return { ok: false, reason: "cross-org" };
     }
+
+    // Undo snapshot (see restoreFromTrash), taken before anything is written.
+    const full = await client.query<{ id: string; row: Row }>(
+      `SELECT id, to_jsonb(p) AS row FROM projects p WHERE id = ANY($1)`,
+      [[survivorId, absorbedId]]
+    );
+    const undo: TrashSnapshot = {
+      project: full.rows.find((r) => r.id === absorbedId)!.row,
+      survivor: full.rows.find((r) => r.id === survivorId)!.row,
+      children: await snapshotChildren(client, absorbedId),
+    };
+    const rolesBefore = (await client.query<{ id: string }>(
+      `SELECT id FROM person_roles WHERE project_id=$1`, [survivorId]
+    )).rows.map((r) => r.id);
 
     // Scalars: resolution wins; else the populated side (survivor on tie).
     const title = resolution.title ?? (survivor.title || absorbed.title);
@@ -1053,10 +1447,13 @@ export async function mergeProjects(
       [survivorId, absorbedId]
     );
     await client.query(`DELETE FROM person_roles WHERE project_id=$1`, [absorbedId]);
+    undo.addedRoles = (await client.query<{ id: string }>(
+      `SELECT id FROM person_roles WHERE project_id=$1 AND NOT (id = ANY($2::bigint[]))`,
+      [survivorId, rolesBefore]
+    )).rows.map((r) => r.id);
 
     // Re-point existing aliases + add the absorbed title (and survivor's old title,
     // if it changed) so future PD syncs still match the merged project.
-    await client.query(`UPDATE project_aliases SET project_id=$1 WHERE project_id=$2`, [survivorId, absorbedId]);
     const aliasKeys = new Set<string>();
     const ak = matchKey(absorbed.title);
     if (ak) aliasKeys.add(ak);
@@ -1064,6 +1461,13 @@ export async function mergeProjects(
       const sk = matchKey(survivor.title);
       if (sk) aliasKeys.add(sk);
     }
+    const touchedKeys = [...undo.children.project_aliases.map((a) => String(a.name_key)), ...aliasKeys];
+    undo.aliasBefore = (await client.query<{ row: Row }>(
+      `SELECT to_jsonb(a) AS row FROM project_aliases a WHERE name_key = ANY($1::text[])`,
+      [touchedKeys]
+    )).rows.map((r) => r.row);
+    undo.aliasAdded = [...aliasKeys].filter((k) => !undo.aliasBefore!.some((a) => a.name_key === k));
+    await client.query(`UPDATE project_aliases SET project_id=$1 WHERE project_id=$2`, [survivorId, absorbedId]);
     for (const k of aliasKeys) {
       await client.query(
         `INSERT INTO project_aliases (name_key, project_id) VALUES ($1,$2)
@@ -1084,16 +1488,18 @@ export async function mergeProjects(
     );
 
     await client.query(`DELETE FROM projects WHERE id=$1`, [absorbedId]);
-    await client.query("COMMIT");
 
-    // Best-effort S3 cleanup AFTER commit: only absorbed keys not carried over.
-    const finalImages = new Set(images);
-    for (const k of absorbed.images ?? []) {
-      if (!finalImages.has(k)) {
-        try { await deleteObject(k); } catch { /* orphan tolerated, mirrors removeProject */ }
-      }
-    }
-    return { ok: true };
+    // The undo record. survivor_hash is the survivor row as the merge left it:
+    // any later write to that row blocks the undo, which would otherwise overwrite it.
+    // The absorbed project's dropped images stay in S3 until the record is purged.
+    const rec = await client.query<{ id: string }>(
+      `INSERT INTO project_trash (kind, project_id, title, owner_org, survivor_id, survivor_hash, deleted_by, snapshot)
+       SELECT 'merge', $1, $2, $3, $4, md5(to_jsonb(p)::text), $5, $6::jsonb FROM projects p WHERE p.id = $4
+       RETURNING id`,
+      [absorbedId, absorbed.title || absorbedId, absorbed.owner_org ?? "spark", survivorId, actor.email, JSON.stringify(undo)]
+    );
+    await client.query("COMMIT");
+    return { ok: true, undoId: Number(rec.rows[0].id) };
   } catch (e) {
     await client.query("ROLLBACK");
     throw e;

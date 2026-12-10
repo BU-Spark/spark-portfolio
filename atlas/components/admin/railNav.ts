@@ -12,7 +12,7 @@ export interface Entry {
 // Projects; screenshot requests are part of Wrap-ups.
 export const ENTRIES: Entry[] = [
   { href: "/admin", label: "Home", exact: true, also: ["/admin/approvals", "/admin/suggestions", "/admin/closeout/"] },
-  { href: "/admin/projects", label: "Projects", also: ["/admin/import", "/admin/new", "/admin/inbox", "/admin/edit"] },
+  { href: "/admin/projects", label: "Projects", also: ["/admin/import", "/admin/new", "/admin/inbox", "/admin/edit", "/admin/deleted-projects"] },
   { href: "/admin/closeout", label: "Wrap-ups", exact: true, also: ["/admin/uploads", "/admin/bulk-uploads"] },
   { href: "/admin/people", label: "People" },
   { href: "/admin/settings", label: "Settings", also: ["/admin/users"] },

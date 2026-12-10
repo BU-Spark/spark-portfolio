@@ -229,7 +229,8 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
   return (
     <Frame title="Merge 2 projects" busy={busy} onClose={onClose}>
       <p style={{ margin: "0 0 20px", color: "var(--ink-2)" }}>
-        Pick the project that survives. The other one is deleted (permanent); its semesters, screenshots and wrap-ups move across.
+        Pick the project that survives. The other one is folded into it: its semesters, screenshots and wrap-ups move across.
+        You can undo the merge from the survivor&rsquo;s History for 30 days, until the survivor is edited. Nobody is emailed.
       </p>
       <fieldset style={{ margin: "0 0 20px", padding: 0, border: 0, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
         <legend style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" }}>Surviving project</legend>
@@ -323,7 +324,7 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
       {error && <p role="alert" style={{ margin: "0 0 16px", color: "var(--red-ink)" }}>{error}</p>}
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <button type="button" className="btn btn-danger" onClick={submit} disabled={busy}>
-          {busy ? "Merging…" : "Merge and delete the other (permanent)"}
+          {busy ? "Merging…" : "Merge"}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
         <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Nobody is emailed.</span>

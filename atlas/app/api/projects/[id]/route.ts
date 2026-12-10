@@ -1,7 +1,7 @@
 // Single-project admin API.
 //   GET    → full record (incl. admin-only students/teamId) for the edit form
 //   PATCH  → partial update of project-level fields + runs
-//   DELETE → remove the project
+//   DELETE → move the project to Recently deleted (restorable for 30 days)
 // GET is any admin (reads are shared so mis-filed projects get noticed); PATCH and
 // DELETE require the project's owning team. Moving a project between teams is
 // super-only and handled as its own branch, not as a patch field.
@@ -239,7 +239,9 @@ export async function DELETE(
   const { id } = await params;
   const g = await requireProject(id);
   if (!g.ok) return g.res;
-  await removeProject(id);
+  if (!(await removeProject(id, g.actor.email))) {
+    return Response.json({ error: "Project not found" }, { status: 404 });
+  }
   revalidateTag("projects", { expire: 0 });
   return Response.json({ ok: true });
 }

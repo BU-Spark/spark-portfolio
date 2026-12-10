@@ -270,6 +270,12 @@ Never derive one from another. This has already been the source of one near-miss
 ## Conventions worth knowing
 - Image keys are bare S3 keys in a `text[]`; resolve via `imageUrl()` / `/api/img/[...key]`.
   Shared upload core is `lib/upload.ts` (admin + token uploaders share it).
+- **Delete and merge are undoable for 30 days** (`project_trash`, migration 015). Each
+  snapshots the project row + every row pointing at it (`PROJECT_CHILDREN` in
+  `lib/db.ts`: add any new table that references `projects(id)` there, or a restore
+  silently drops its rows). Undo merge is refused once the survivor row's md5 differs
+  from the one stored right after the merge. S3 images go only when a record is purged.
+  Snapshots hold students and Team IDs: never return `snapshot` from an API.
 - DB tables that aren't in `scripts/db-setup.ts` are **lazily created**
   (`CREATE TABLE IF NOT EXISTS`) on first use — mirror `ensureSettingsTable()`.
 - Public routes live outside the `/admin` middleware matcher; gate them with a
