@@ -6,15 +6,19 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { CopyLinkButton } from "@/components/ui";
 
 export const mono: CSSProperties = { font: "400 12px var(--mono)", color: "var(--ink-2)" };
+// One grid for the whole table; each row is a subgrid of it, so a column is as
+// wide as its widest cell (a per-row grid can't size columns to content).
 export const headRow: CSSProperties = {
-  display: "grid", gap: 12, padding: "10px 16px", borderBottom: "1px solid var(--line)",
+  display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, padding: "10px 16px", borderBottom: "1px solid var(--line)",
   font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)",
 };
 export const bodyRow: CSSProperties = {
-  display: "grid", gap: 12, alignItems: "center", padding: "10px 16px", borderTop: "1px solid var(--line-soft)",
+  display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center", padding: "10px 16px", borderTop: "1px solid var(--line-soft)",
 };
+/** A row that spans every column (results, notes). */
+export const fullRow: CSSProperties = { gridColumn: "1 / -1" };
 export const table: CSSProperties = {
-  background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden",
+  display: "grid", background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden",
 };
 export const titleLink: CSSProperties = { fontWeight: 600, color: "var(--ink)", textDecoration: "none" };
 export const cellSelect: CSSProperties = {
