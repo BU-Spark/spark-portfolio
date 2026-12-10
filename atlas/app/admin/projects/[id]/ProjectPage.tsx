@@ -515,7 +515,7 @@ export default function ProjectPage(props: {
         />
 
         <Section id="history" title="History">
-          <History items={history} failed={props.historyFailed} onRetry={() => router.refresh()} />
+          <History items={history} failed={props.historyFailed} onRetry={() => router.refresh()} onChanged={() => router.refresh()} />
         </Section>
       </fieldset>
 

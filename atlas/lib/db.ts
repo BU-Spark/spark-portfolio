@@ -2785,6 +2785,24 @@ export async function reopenUploadRequest(token: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/**
+ * An admin cancels a screenshot request still with the PM: the link stops working
+ * and its pending uploads go, except any key a project already uses. Open only: a
+ * submitted one is approved or sent back, and approve writes the project's images
+ * before it marks the row, so deleting mid-approve could drop images it just used.
+ * The status guard is in the DELETE so a PM submit in between wins. False = nothing deleted.
+ */
+export async function deleteUploadRequest(token: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ images: string[] }>(
+    `DELETE FROM upload_requests WHERE token = $1 AND kind = 'screenshots' AND status = 'open' RETURNING images`,
+    [token]
+  );
+  if (!rows[0]) return false;
+  await dropUnusedImages(rows[0].images ?? []);
+  return true;
+}
+
 // Admin queue. Joins the project title + its current images (raw keys) so the
 // review UI can offer the full union (existing ∪ pending) to choose from.
 // Org-filtered: the queue exposes external recipient emails, and it is a WORKLIST
