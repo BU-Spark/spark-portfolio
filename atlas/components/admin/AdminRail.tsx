@@ -54,7 +54,7 @@ function SemesterCard({ refresh }: { refresh: unknown }) {
         {STATES.map(([k]) => counts[k] > 0 && <span key={k} className={`k-${k}`} style={{ flexGrow: counts[k] }} />)}
       </span>
       <span className="legend" aria-hidden="true">
-        {STATES.map(([k, l]) => <span key={k}><i className={`k-${k}`} />{l} {counts[k]}</span>)}
+        {STATES.map(([k, l]) => <span key={k}><i className={`k-${k}`} />{l}<em>{counts[k]}</em></span>)}
       </span>
     </Link>
   );
