@@ -886,6 +886,7 @@ export async function mergeProjects(
   await ensureContributorsTable();
   await ensurePersonRolesTable();
   await ensureIngestTables(); // project_aliases
+  await ensureUploadRequestsTable(); // wrap-ups follow the merge
 
   type RawRow = {
     id: string; title: string; blurb: string; blurb_term: string | null;
@@ -1037,6 +1038,9 @@ export async function mergeProjects(
 
     // Re-point per-semester satellites to the survivor.
     await client.query(`UPDATE contributors SET project_id=$1 WHERE project_id=$2`, [survivorId, absorbedId]);
+    // Wrap-ups and screenshot requests move too: the FK cascades, so leaving them
+    // would delete the absorbed project's sign-off history with it.
+    await client.query(`UPDATE upload_requests SET project_id=$1 WHERE project_id=$2`, [survivorId, absorbedId]);
     await client.query(
       `INSERT INTO person_roles (person_id, project_id, term, role)
        SELECT person_id, $1, term, role FROM person_roles WHERE project_id=$2

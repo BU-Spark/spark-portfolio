@@ -1,19 +1,25 @@
 "use client";
-// Collapsible filter container for admin list pages. Collapsed by default to keep
-// lists uncluttered; the header shows "Filters" + an activeCount pill, and toggles
-// to reveal `children` (the actual filter controls). Uses the shared .filterbar css.
-import { useEffect, useState } from "react";
+// A disclosure for filters: a secondary button ("More filters · 2", or "Filters" by
+// default) that opens a white card holding `children`. The wrapper is
+// display:contents, so inside a CSS grid the button takes one cell and the card
+// spans the full row underneath (the Projects list puts it at the end of its
+// filter row); anywhere else they simply stack.
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 export default function FilterBar({
   activeCount = 0,
   defaultOpen = false,
+  label = "Filters",
   children,
 }: {
   activeCount?: number;
   defaultOpen?: boolean;
-  children: React.ReactNode;
+  /** Button text before the count. */
+  label?: ReactNode;
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const id = useId();
 
   // `defaultOpen` can arrive late — a page restoring saved filters starts with a
   // count of 0 and only knows it should be open a render later. Force-open only:
@@ -23,20 +29,28 @@ export default function FilterBar({
   }, [defaultOpen]);
 
   return (
-    <div className="filterbar-wrap">
+    <div style={{ display: "contents" }}>
       <button
         type="button"
-        className="filterbar__toggle"
+        className="btn btn-secondary"
         aria-expanded={open}
+        aria-controls={id}
         onClick={() => setOpen((o) => !o)}
+        style={open ? { borderColor: "var(--ink)" } : undefined}
       >
-        <span className="filterbar__caret" data-open={open ? "true" : "false"} aria-hidden>
-          ▸
-        </span>
-        Filters
-        {activeCount > 0 && <span className="countpill">{activeCount}</span>}
+        {label}
+        {activeCount > 0 && ` · ${activeCount}`}
       </button>
-      <div className={`filterbar${open ? "" : " filterbar--collapsed"}`}>{children}</div>
+      <div
+        id={id}
+        hidden={!open}
+        style={{
+          gridColumn: "1 / -1", background: "#fff", border: "1px solid var(--line)",
+          borderRadius: 8, padding: 16, marginBottom: 8,
+        }}
+      >
+        {children}
+      </div>
     </div>
   );
 }
