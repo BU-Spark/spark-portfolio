@@ -129,6 +129,9 @@ export const COURSE_NAMES: Record<string, string> = {
   // Consolidate the two internship program values into one facet row.
   Internship: "Spark! Internship Program",
   "Spark! Summer Internship": "Spark! Internship Program",
+  DD4G: "Data Days 4 Good",
+  // The same fellowship stored two ways; one facet row.
+  "Spark! / PIT-NE Impact Tech Fellowship": "PIT-NE Impact Tech Fellowship",
 };
 
 // Maps a course code (or full name) to its SPARK_DISCIPLINES value.
