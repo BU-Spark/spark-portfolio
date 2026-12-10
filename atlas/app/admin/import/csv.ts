@@ -109,6 +109,44 @@ const SYNONYMS: Record<FieldKey, string[]> = {
 /** Preview column order. */
 export const COLUMN_ORDER = Object.keys(SYNONYMS) as FieldKey[];
 
+/** The Atlas field each column lands in, in the app's words. */
+export const FIELD_LABEL: Record<FieldKey, string> = {
+  project: "Title",
+  semester: "Semester",
+  course: "Course",
+  client: "Client organisation",
+  pdUrl: "Project brief (PD) link",
+  github: "Repository",
+  gfolder: "Drive folder",
+  programLead: "Program lead",
+  pm: "PM",
+  tpm: "TPM",
+  seniorAdvisor: "Senior advisor",
+  techAdvisor: "Tech advisor",
+  eir: "EIR",
+};
+
+/** What the admin chose for a column the map didn't recognise: a field, or "skip". */
+export type ColumnChoice = FieldKey | "skip";
+
+/**
+ * mapHeaders plus the admin's choices for unrecognised columns. A choice naming a
+ * field another column already holds is ignored, so two columns never write the
+ * same field cell by cell (the earliest-synonym rule above, kept for hand mapping).
+ */
+export function applyChoices(
+  auto: (FieldKey | null)[],
+  choices: Record<number, ColumnChoice>
+): (FieldKey | null)[] {
+  const out = [...auto];
+  for (const [i, c] of Object.entries(choices)) {
+    const at = Number(i);
+    if (out[at] !== null || c === "skip" || out.includes(c)) continue;
+    out[at] = c;
+  }
+  return out;
+}
+
 export type CsvRow = Partial<Record<FieldKey, string>>;
 
 const norm = (h: string) => h.trim().toLowerCase().replace(/\s+/g, " ");
@@ -146,14 +184,20 @@ function nameFromChip(text: string): string {
 
 const isUrl = (v: string) => /^https?:\/\//i.test(v);
 
-export function parseRows(raw: string[][]): CsvRow[] {
+export function parseRows(raw: string[][], keys?: (FieldKey | null)[]): CsvRow[] {
+  return parseLines(raw, keys).map((l) => l.row);
+}
+
+/** parseRows, keeping each row's line in the file (the header is line 1), so a
+ *  leftover row can say where it came from. `keys` overrides the header map. */
+export function parseLines(raw: string[][], keys?: (FieldKey | null)[]): { row: CsvRow; line: number }[] {
   if (raw.length < 2) return [];
   const [headerRow, ...dataRows] = raw;
-  const fieldKeys = mapHeaders(headerRow);
+  const fieldKeys = keys ?? mapHeaders(headerRow);
   const nameFromPd = !fieldKeys.includes("project");
 
   return dataRows
-    .map((row) => {
+    .map((row, i) => {
       const obj: CsvRow = {};
       row.forEach((cell, i) => {
         const key = fieldKeys[i];
@@ -170,7 +214,7 @@ export function parseRows(raw: string[][]): CsvRow[] {
         // import and a scheduled sync write the same run course.
         obj[key] = key === "course" ? courseCode(v) : v;
       });
-      return obj;
+      return { row: obj, line: i + 2 };
     })
-    .filter((r) => Object.keys(r).length > 0);
+    .filter((l) => Object.keys(l.row).length > 0);
 }
