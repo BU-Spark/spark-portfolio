@@ -3,7 +3,8 @@
 import type { ApprovalKind } from "@/lib/db";
 
 export const APPROVAL_KINDS: Record<ApprovalKind, { label: string; href: (ref: string) => string; cta: string }> = {
-  screenshots: { label: "Screenshots to review", href: () => "/admin/uploads", cta: "Review" },
+  // ref is the token; /admin/uploads is retired (it redirects to Home).
+  screenshots: { label: "Screenshots to review", href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`, cta: "Review" },
   // ref is the token; the detail page shows old → new and who may sign off.
   closeout: { label: "Semester close-outs to sign off", href: (ref) => `/admin/closeout/${encodeURIComponent(ref)}`, cta: "Review" },
   // ref is the project id for publish / nudge / draft.

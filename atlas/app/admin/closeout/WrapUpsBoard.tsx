@@ -20,6 +20,8 @@ import {
 import ShotsMode from "./ShotsMode";
 
 const COLS = "minmax(0,1.5fr) minmax(0,1.15fr) 110px minmax(0,1.2fr) 100px 80px 92px";
+// Rows shown before "Show all": sorted, so the lead's and PMs' work is on top.
+const PAGE = 50;
 
 interface BoardData {
   rows: BoardRow[];
@@ -80,6 +82,7 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
   const [results, setResults] = useState<{ list: SendResult[]; at: number } | null>(null);
   const [leadNote, setLeadNote] = useState<{ title: string; body: string; error?: boolean } | null>(null);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setStatus("loading");
@@ -309,7 +312,7 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
               />
             </div>
           )}
-          {rows.map((r) => (
+          {(showAll ? rows : rows.slice(0, PAGE)).map((r) => (
             <BoardRowView
               key={r.key}
               r={r}
@@ -325,6 +328,14 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
             />
           ))}
         </div>
+        {!showAll && rows.length > PAGE && (
+          <p style={{ margin: "16px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
+            Showing {PAGE} of {rows.length}.{" "}
+            <button type="button" onClick={() => setShowAll(true)} style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "var(--ink)", textDecoration: "underline", cursor: "pointer" }}>
+              Show all {rows.length}
+            </button>
+          </p>
+        )}
       </LoadState>
     </div>
   );

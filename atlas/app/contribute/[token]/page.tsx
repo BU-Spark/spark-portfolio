@@ -245,8 +245,12 @@ export default async function ContributePage({
       reportUrl: project.runs.find((r) => termsEqual(r.term, term))?.reportUrl ?? "",
       pdUrl: project.runs.find((r) => termsEqual(r.term, term))?.pdUrl ?? project.pdUrl ?? "",
     };
-    const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
-    let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? (reqRow.draft as object) : {}) });
+    // A draft holding only programLead was written by the Wrap-ups board's lead
+    // select before the PM opened the link: still a fresh link, but that lead wins.
+    const stored = reqRow.draft && typeof reqRow.draft === "object" ? (reqRow.draft as Record<string, unknown>) : {};
+    const saved = Object.keys(stored).some((k) => k !== "programLead");
+    const boardLead = typeof stored.programLead === "string" ? stored.programLead : "";
+    let draft: CloseoutDraft = coerceDraft({ ...clientPrefill, ...(saved ? stored : {}) });
     if (!saved) {
       const run = project.runs.find((r) => termsEqual(r.term, term));
       const leadName = normalizeName(run?.sparkProgramLead ?? "");
@@ -265,7 +269,7 @@ export default async function ContributePage({
             githubUsername: c.githubUsername ?? "",
             email: c.email ?? "",
           })),
-        programLead: (leadName && leads.find((l) => normalizeName(l.name) === leadName)?.email) || "",
+        programLead: boardLead || (leadName && leads.find((l) => normalizeName(l.name) === leadName)?.email) || "",
       });
     }
     const problems = validateCloseout(draft, {

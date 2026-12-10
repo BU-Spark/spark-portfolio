@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  REMIND_GAP_MS, boardAction, bulkPlan, canChangeLead, commonDue, remindAgainAt, sortRows, stateCounts,
+  REMIND_GAP_MS, boardAction, boardLeadToKeep, bulkPlan, canChangeLead, commonDue, remindAgainAt, sortRows, stateCounts,
   type BoardRequest, type BoardRow,
 } from "./wrapups";
 
@@ -92,6 +92,27 @@ describe("canChangeLead", () => {
   });
   it("never after sign-off for a non-super", () => {
     expect(canChangeLead(admin, { status: "approved", programLead: "x@bu.edu" })).toBe(false);
+  });
+});
+
+describe("boardLeadToKeep (a PM's stale form vs the board's lead select)", () => {
+  it("keeps the lead an admin set after the form loaded", () => {
+    expect(boardLeadToKeep({ programLead: "new@bu.edu" }, "old@bu.edu", "old@bu.edu")).toBe("new@bu.edu");
+  });
+  it("lets the PM's own change through when nothing changed behind them", () => {
+    expect(boardLeadToKeep({ programLead: "old@bu.edu" }, "mine@bu.edu", "old@bu.edu")).toBeNull();
+    expect(boardLeadToKeep({ programLead: "OLD@bu.edu " }, "mine@bu.edu", "old@bu.edu")).toBeNull();
+  });
+  it("no conflict when the form already holds the stored lead", () => {
+    expect(boardLeadToKeep({ programLead: "new@bu.edu" }, "new@bu.edu", "old@bu.edu")).toBeNull();
+  });
+  it("an admin clearing the lead is kept too", () => {
+    expect(boardLeadToKeep({ programLead: "" }, "old@bu.edu", "old@bu.edu")).toBe("");
+  });
+  it("no guard for an older client (no base) or a draft never saved", () => {
+    expect(boardLeadToKeep({ programLead: "new@bu.edu" }, "old@bu.edu", undefined)).toBeNull();
+    expect(boardLeadToKeep({}, "old@bu.edu", "old@bu.edu")).toBeNull();
+    expect(boardLeadToKeep(null, "old@bu.edu", "old@bu.edu")).toBeNull();
   });
 });
 

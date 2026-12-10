@@ -21,6 +21,7 @@ import {
 } from "@/lib/db";
 import { sendUploadInvite, sendUploadInvites, recordSends, emailConfigured, type Invite } from "@/lib/email";
 import { normalizeName } from "@/lib/gdocs";
+import { remindAgainAt } from "@/lib/wrapups";
 
 function baseUrl(req: Request): string {
   const explicit = process.env.NEXT_PUBLIC_BASE_URL;
@@ -93,6 +94,12 @@ export async function POST(req: Request) {
         results.push({ id, title: project.title, sent: false, reason: "no open link — generate one first" });
         continue;
       }
+      // Same 24-hour gate as Remind on the board, enforced here so a stale tab
+      // or a direct call cannot email the PM twice in a day.
+      if (remindAgainAt(request.emailedAt) !== null) {
+        results.push({ id, title: project.title, sent: false, reason: "emailed in the last 24 hours" });
+        continue;
+      }
       const pm = (project.pm || "").trim();
       const to = pm ? peopleMap.get(normalizeName(pm))?.email ?? null : null;
       if (!to || !EMAIL_RE.test(to)) {
@@ -139,6 +146,12 @@ export async function POST(req: Request) {
   const request = open.find((r) => r.projectId === projectId);
   if (!request) {
     return Response.json({ error: "No open upload link for this project" }, { status: 404 });
+  }
+
+  // The same address again inside 24 hours is refused; a deliberate send to a
+  // different address (a corrected email) still goes.
+  if ((request.emailedTo ?? "").toLowerCase() === email.toLowerCase() && remindAgainAt(request.emailedAt) !== null) {
+    return Response.json({ error: `Already emailed ${email} in the last 24 hours.` }, { status: 429 });
   }
 
   const r = await sendUploadInvite(email, `${base}/contribute/${request.token}`, project.title, request.expiresAt);

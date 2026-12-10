@@ -131,6 +131,20 @@ export function canChangeLead(
   return false;
 }
 
+/**
+ * The lead an admin set on the board after the PM's form loaded, which the PM's
+ * save must not overwrite; null when the PM's own choice stands. `base` is the
+ * lead the form last got from the server (absent from older clients: no guard).
+ */
+export function boardLeadToKeep(storedDraft: unknown, incoming: string, base: unknown): string | null {
+  if (typeof base !== "string" || !storedDraft || typeof storedDraft !== "object") return null;
+  const stored = (storedDraft as { programLead?: unknown }).programLead;
+  if (typeof stored !== "string") return null;
+  const s = stored.trim().toLowerCase();
+  if (s === base.trim().toLowerCase() || s === incoming.trim().toLowerCase()) return null;
+  return s;
+}
+
 /** The date most open wrap-ups are due, for the eyebrow; null when none are. */
 export function commonDue(rows: BoardRow[]): string | null {
   const n = new Map<string, number>();

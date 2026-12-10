@@ -6,7 +6,7 @@
 // every save and submit (lib/closeout.ts); problems shown here are the server's,
 // so the browser never decides what is allowed. Screenshots reuse the token
 // upload endpoint and <ImageSlot>, exactly like the screenshot-only page.
-import { Fragment, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import ImageSlot from "@/components/ImageSlot";
 import { keyToUrl } from "@/lib/imageClient";
@@ -180,6 +180,10 @@ export default function CloseoutClient({
   const [imgBusy, setImgBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
+  // The lead the server last confirmed, sent with each save so an admin's change
+  // on the Wrap-ups board isn't overwritten by this form's older copy.
+  const leadBase = useRef(initialDraft.programLead);
+  const [leadNotice, setLeadNotice] = useState<string | null>(null);
 
   // Leaving with unsaved edits loses them; the browser's own prompt is enough.
   useEffect(() => {
@@ -210,16 +214,24 @@ export default function CloseoutClient({
       const res = await fetch(`${endpoint}/${path}`, {
         method: path === "draft" ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft }),
+        body: JSON.stringify({ draft, leadBase: leadBase.current }),
       });
       const data = await res.json().catch(() => ({}));
+      // The server's lead is now what this form has seen. leadChanged: an admin
+      // picked another lead on the Wrap-ups board; show theirs, don't overwrite it.
+      if (typeof data.lead === "string") leadBase.current = data.lead;
+      if (data.leadChanged && typeof data.lead === "string") {
+        const lead = data.lead as string;
+        setDraft((d) => ({ ...d, programLead: lead }));
+        setLeadNotice(`Spark staff changed your program lead to ${leads.find((l) => l.email === lead)?.name ?? "someone else"}.`);
+      }
       // A 410 mid-edit keeps the form mounted (the banner explains); unmounting it
       // would throw away everything typed since the last save.
       setGone(res.status === 410);
       if (Array.isArray(data.problems)) setProblems(data.problems);
       return { ok: res.ok, error: data.error as string | undefined, status: res.status };
     },
-    [endpoint, draft]
+    [endpoint, draft, leads]
   );
 
   const save = useCallback(async () => {
@@ -812,6 +824,9 @@ export default function CloseoutClient({
           ))}
         </select>
         <Issues list={at("programLead")} />
+        {leadNotice && (
+          <p role="status" style={{ fontSize: 13.5, color: "var(--ink)", margin: "8px 0 0" }}>{leadNotice}</p>
+        )}
       </Card>
 
       <div className="co-foot">
