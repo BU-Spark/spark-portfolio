@@ -1,0 +1,318 @@
+"use client";
+// Suggested edits from signed-in BU people. Without an id: the list, each row
+// opening one. With an id: the suggestion review (per-field ticks, Accept selected,
+// Decline with a note and a confirmation). The result stays on the page.
+//
+// /api/suggestions writes every proposed field the project has EMPTY, and a field
+// that already has a value only when it is named in `overwrite`. So a blank field's
+// tick is shown ticked and fixed ("Fills an empty field"); only the overwrite ticks
+// are choices. Who worked on this and the note are read-only: never applied.
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import Link from "next/link";
+import { AdminOnly, Breadcrumb, ConfirmDialog, LoadState, PageTitle, QueueRow, ResultCard, SectionHeading } from "@/components/ui";
+import { ageLabel } from "@/lib/labels";
+import { wordDiff } from "@/lib/worddiff";
+
+const APPLIABLE = ["blurb", "repoUrl", "prodUrl", "tech", "topics", "clientDesc"] as const;
+const LABEL: Record<string, string> = {
+  blurb: "Public summary", repoUrl: "Repository", prodUrl: "Live site or demo", tech: "Tech", topics: "Topics", clientDesc: "About the client",
+};
+// "the project already has a summary" — for the Skipped line.
+const ALREADY: Record<string, string> = {
+  blurb: "a summary", repoUrl: "a repository link", prodUrl: "a live site link", tech: "tech", topics: "topics", clientDesc: "an about-the-client text",
+};
+
+interface Suggestion {
+  id: number;
+  projectId: string;
+  projectTitle?: string;
+  submittedBy: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  current?: Record<string, unknown>;
+}
+type Result = { verdict: "accepted" | "rejected"; applied: string[]; skipped: string[]; emailed: boolean | null };
+
+const isEmpty = (v: unknown) =>
+  v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0);
+const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+const text = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String(v));
+const ago = (d: string) => { const a = ageLabel(d); return a === "Today" ? "today" : a ? `${a} ago` : ""; };
+const names = (fs: string[]) => fs.map((f) => LABEL[f] ?? f).join(", ");
+
+const chip: CSSProperties = {
+  display: "inline-flex", alignItems: "center", padding: "3px 9px", border: "1px solid var(--field)", borderRadius: 4,
+  background: "#fff", font: "400 12px var(--mono)", color: "var(--ink)",
+};
+const add: CSSProperties = { background: "var(--teal-tint-2)", borderColor: "var(--teal-tint-2)" };
+const del: CSSProperties = { background: "var(--red-fill)", borderColor: "var(--red-fill)", textDecoration: "line-through" };
+const row: CSSProperties = { display: "grid", gridTemplateColumns: "24px 150px minmax(0,1fr) minmax(0,1fr)", gap: 16, padding: "16px 0", borderBottom: "1px solid var(--line)" };
+const box: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: "3px 0 0", flex: "none" };
+
+function Chips({ values, style }: { values: string[]; style?: CSSProperties }) {
+  return <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{values.map((v) => <span key={v} style={{ ...chip, ...style }}>{v}</span>)}</span>;
+}
+
+/** The proposed value, marked against what is there now. */
+function Proposed({ field, now, next }: { field: string; now: unknown; next: unknown }) {
+  if (field === "tech" || field === "topics") {
+    const a = list(now), b = list(next);
+    return (
+      <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {b.map((v) => <span key={`b${v}`} style={a.includes(v) ? chip : { ...chip, ...add }}>{a.includes(v) ? v : `+ ${v}`}</span>)}
+        {a.filter((v) => !b.includes(v)).map((v) => <span key={`a${v}`} style={{ ...chip, ...del }}>− {v}</span>)}
+      </span>
+    );
+  }
+  const a = text(now).trim(), b = text(next).trim();
+  if (field === "repoUrl" || field === "prodUrl") return <span style={{ font: "13px var(--mono)", color: "var(--teal-ink)", overflowWrap: "anywhere" }}>{b}</span>;
+  const parts = a ? wordDiff(a, b) : null;
+  return (
+    <span style={{ color: "var(--ink-2)" }}>
+      {parts
+        ? parts.filter((p) => p.op !== "del").map((p, i) => p.op === "add"
+          ? <ins key={i} style={{ background: "var(--teal-tint-2)", color: "var(--teal-ink)", textDecoration: "none" }}>{p.text}</ins>
+          : <span key={i}>{p.text}</span>)
+        : b}
+    </span>
+  );
+}
+
+export default function SuggestionsView({ id }: { id?: number }) {
+  const [items, setItems] = useState<Suggestion[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErr(null);
+    setItems(null);
+    try {
+      const res = await fetch("/api/suggestions?status=pending");
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      setItems(d.suggestions ?? []);
+    } catch (e) {
+      setErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "Unknown error.");
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const status = err ? "error" : !items ? "loading" : "ready";
+
+  if (id === undefined) {
+    return (
+      <div className="content">
+        <PageTitle eyebrow="From signed-in BU people" title="Suggested edits" count={items?.length} />
+        <SectionHeading count={items?.length}>Waiting for review</SectionHeading>
+        <LoadState
+          status={status === "ready" && !items!.length ? "empty" : status}
+          what="suggested edits"
+          errorText={err ?? undefined}
+          onRetry={load}
+          empty={{
+            title: "No suggested edits waiting.",
+            body: "Signed-in BU people can suggest a correction from a project's page. Each one shows up here and on Home. Nothing is written to a project until you accept it.",
+            action: <Link href="/admin" className="btn btn-secondary">Back to Home</Link>,
+          }}
+        >
+          {items?.map((s) => (
+            <QueueRow key={s.id} href={`/admin/suggestions/${s.id}`} verb="Review a suggested edit" age={ageLabel(s.createdAt)}>
+              from {s.submittedBy}: {s.projectTitle || s.projectId}
+            </QueueRow>
+          ))}
+        </LoadState>
+      </div>
+    );
+  }
+
+  return (
+    <div className="content" style={{ maxWidth: 1100 }}>
+      <Breadcrumb items={[{ label: "Home", href: "/admin" }, { label: "Review a suggested edit" }]} />
+      <div style={{ marginTop: 16 }}>
+        {status !== "ready" ? (
+          <LoadState status={status} what="this suggested edit" errorText={err ?? undefined} onRetry={load} />
+        ) : (
+          <One key={id} s={items!.find((x) => x.id === id) ?? null} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function One({ s: initial }: { s: Suggestion | null }) {
+  // Kept in state so the page stays put after it leaves the pending list.
+  const [s] = useState(initial);
+  const [overwrite, setOverwrite] = useState<string[]>([]);
+  const [asking, setAsking] = useState(false);
+  const [declineNote, setDeclineNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+
+  if (!s) {
+    return (
+      <LoadState status="empty" empty={{
+        title: "This suggested edit isn't waiting for review.",
+        body: "Someone may have accepted or declined it already, or it belongs to another team. A declined suggestion can't be reopened.",
+        action: <Link href="/admin" className="btn btn-secondary">Back to Home</Link>,
+      }} />
+    );
+  }
+
+  const fields = APPLIABLE.filter((f) => s.payload[f] !== undefined);
+  const fills = fields.filter((f) => isEmpty(s.current?.[f]));
+  const selected = [...fills, ...overwrite];
+  const title = s.projectTitle || s.projectId;
+  const who = s.submittedBy;
+
+  const review = async (verdict: "accepted" | "rejected") => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await fetch("/api/suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: s.id, verdict, overwrite: verdict === "accepted" ? overwrite : [], note: verdict === "rejected" ? declineNote.trim() || undefined : undefined }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "That didn't work. Nothing was changed.");
+      const applied: string[] = Array.isArray(d.applied) ? d.applied : [];
+      setResult({
+        verdict,
+        applied,
+        skipped: verdict === "accepted" ? fields.filter((f) => !applied.includes(f)) : [],
+        // The route may or may not email the suggester; say only what it reports.
+        emailed: typeof d.emailed === "boolean" ? d.emailed : null,
+      });
+      setAsking(false);
+    } catch (e) {
+      setErr(e instanceof TypeError ? "The network request failed. Nothing was changed." : e instanceof Error ? e.message : "That didn't work.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const told = (r: Result) => (r.emailed ? ` ${who} has been emailed.` : ` ${who} was not emailed.`);
+
+  return (
+    <>
+      <h1 style={{ margin: "10px 0 6px", font: "600 var(--fs-title-detail)/1.1 var(--display)", letterSpacing: "-.02em", overflowWrap: "anywhere" }}>{title}</h1>
+      <p style={{ margin: "0 0 24px", color: "var(--ink-2)" }}>
+        Suggested by {who} {ago(s.createdAt)} · <Link href={`/admin/projects/${encodeURIComponent(s.projectId)}`} className="link">Open the project</Link>
+      </p>
+
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, paddingBottom: 10, borderBottom: "2px solid var(--ink)" }}>
+        <h2 style={{ margin: 0, font: "600 18px var(--display)" }}>Proposed changes</h2>
+        {fields.length > 0 && <span style={{ fontSize: 13, color: "var(--ink-3)" }}>Tick the ones to accept</span>}
+      </div>
+
+      {!fields.length && (
+        <p style={{ ...row, display: "block", margin: 0, color: "var(--ink-3)" }}>No field changes, only the read-only notes below.</p>
+      )}
+      {fields.map((f) => {
+        const fill = fills.includes(f);
+        const on = fill || overwrite.includes(f);
+        const now = s.current?.[f];
+        return (
+          <div key={f} style={{ ...row, background: on ? undefined : "var(--page)" }}>
+            <input
+              type="checkbox" style={box} checked={on} disabled={fill || !!result || busy}
+              aria-label={fill ? `${LABEL[f]} fills an empty field` : `Overwrite ${LABEL[f]}`}
+              onChange={() => setOverwrite((o) => (o.includes(f) ? o.filter((x) => x !== f) : [...o, f]))}
+            />
+            <span>
+              <span style={{ fontWeight: 600, display: "block" }}>{LABEL[f]}</span>
+              {!on && <MiniTag>Skipped</MiniTag>}
+              {!fill && on && <MiniTag>Overwrite</MiniTag>}
+            </span>
+            <span style={{ color: "var(--ink-2)", overflowWrap: "anywhere" }}>
+              {isEmpty(now) ? <span style={{ color: "var(--ink-3)" }}>Now: empty</span>
+                : f === "tech" || f === "topics" ? <Chips values={list(now)} />
+                : <>Now: {text(now)}</>}
+            </span>
+            <span style={{ overflowWrap: "anywhere" }}>
+              <Proposed field={f} now={now} next={s.payload[f]} />
+              <span style={{ display: "block", marginTop: 6, fontSize: 13, color: "var(--ink-3)" }}>
+                {fill ? "Fills an empty field, so it is always written on Accept."
+                  : on ? "Will replace what the project has now."
+                  : `Skipped because the project already has ${ALREADY[f]}. Tick the box to overwrite it.`}
+              </span>
+            </span>
+          </div>
+        );
+      })}
+      {s.payload.contributorsNote !== undefined && (
+        <div style={{ ...row, gridTemplateColumns: "24px 150px minmax(0,1fr)" }}>
+          <span />
+          <span style={{ fontWeight: 600 }}>Who worked on this <span style={{ display: "block", marginTop: 4 }}><AdminOnly /></span></span>
+          <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>
+            &ldquo;{text(s.payload.contributorsNote)}&rdquo;{" "}
+            <span style={{ color: "var(--ink-3)" }}>Read-only. Add people on the project page if this is right.</span>
+          </span>
+        </div>
+      )}
+      {s.payload.note !== undefined && (
+        <div style={{ ...row, gridTemplateColumns: "24px 150px minmax(0,1fr)", borderBottom: 0, paddingBottom: 28 }}>
+          <span />
+          <span style={{ fontWeight: 600 }}>Note</span>
+          <span style={{ color: "var(--ink-2)", whiteSpace: "pre-wrap" }}>
+            &ldquo;{text(s.payload.note)}&rdquo; <span style={{ color: "var(--ink-3)" }}>Read-only.</span>
+          </span>
+        </div>
+      )}
+
+      {result ? (
+        <div style={{ marginTop: 28 }}>
+          <ResultCard
+            tone={result.emailed ? "success" : "neutral"}
+            title={result.verdict === "rejected"
+              ? `Declined. Nothing was written to ${title}.${told(result)}`
+              : `${result.applied.length === 1 ? "1 change" : `${result.applied.length} changes`} saved to ${title}.${told(result)}`}
+          >
+            {result.verdict === "accepted" && result.skipped.length > 0 && <div>{names(result.skipped)} {result.skipped.length === 1 ? "was" : "were"} left as {result.skipped.length === 1 ? "it was" : "they were"}.</div>}
+            {result.verdict === "accepted" && <div>Who can see the project did not change.</div>}
+            {result.verdict === "rejected" && <div>A declined suggestion can&rsquo;t be reopened.</div>}
+          </ResultCard>
+          <p style={{ margin: "12px 0 0" }}>
+            <Link href="/admin" className="btn btn-secondary">Back to Home</Link>
+          </p>
+        </div>
+      ) : (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", margin: "28px 0" }}>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => review("accepted")}>
+            {busy && !asking ? "Saving…" : selected.length ? `Accept selected (${selected.length})` : "Accept, nothing to write"}
+          </button>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setErr(null); setAsking(true); }}>Decline</button>
+          <span style={{ color: "var(--ink-3)", fontSize: 13 }}>Accepting changes the project but not who can see it.</span>
+          {err && !asking && <p role="alert" style={{ flexBasis: "100%", margin: 0, color: "var(--red-ink)" }}>{err}</p>}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={asking}
+        title="Decline this suggested edit?"
+        body={
+          <>
+            <p style={{ margin: "0 0 12px" }}>Nothing is written to {title}. A decline can&rsquo;t be reopened.</p>
+            <label htmlFor="sg-note" style={{ display: "block", fontWeight: 500, marginBottom: 6 }}>Note (optional, saved with the decline)</label>
+            <textarea id="sg-note" className="fld" rows={3} maxLength={2000} value={declineNote} placeholder={`Why it was declined, for ${who}`}
+              onChange={(e) => setDeclineNote(e.target.value)} style={{ height: "auto", width: "100%", padding: "8px 10px", lineHeight: 1.5 }} />
+          </>
+        }
+        confirmLabel="Decline"
+        danger
+        busy={busy}
+        error={asking ? err : undefined}
+        onConfirm={() => review("rejected")}
+        onCancel={() => { setAsking(false); setErr(null); }}
+      />
+    </>
+  );
+}
+
+function MiniTag({ children }: { children: string }) {
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", height: 20, padding: "0 6px", borderRadius: 3, marginTop: 6, font: "500 10px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", whiteSpace: "nowrap", background: "var(--line-soft)", color: "var(--ink-2)" }}>
+      {children}
+    </span>
+  );
+}

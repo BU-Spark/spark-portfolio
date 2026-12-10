@@ -4,9 +4,11 @@
 // proposed project and up to 5 possible existing matches to attach it to instead.
 import { loadCloseout } from "@/lib/closeout-review";
 import { coerceDraft, diffCloseout, LEAD_EDITABLE } from "@/lib/closeout";
-import { possibleMatches } from "@/lib/closeout-start";
+import { pmNameFor, possibleMatches } from "@/lib/closeout-start";
+import { nextWrapUpFor } from "@/lib/queries/review";
+import { unchangedNames } from "@/lib/review";
 import { clientName, clientTitle } from "@/lib/project-title";
-import { editSubmittedCloseout, getGallerySettings, getProjectsForList } from "@/lib/db";
+import { editSubmittedCloseout, getGallerySettings, getPeopleMap, getProjectsForList } from "@/lib/db";
 import { termsEqual } from "@/lib/semester";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -35,15 +37,22 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
     draft
   );
   let matches: { id: string; title: string; terms: string[] }[] = [];
+  // Every same-team project, for the attach search picker (matches come first).
+  let attachable: { id: string; title: string; terms: string[] }[] = [];
   if (!project) {
     // Same org as the request only: attach refuses anything else anyway.
     const pool = (await getProjectsForList()).filter((p) => (p.ownerOrg ?? "spark") === request.org);
-    matches = possibleMatches(pool, draft.title || request.proposed?.title || "").map((p) => ({
-      id: p.id,
-      title: p.title,
-      terms: p.runs.map((r) => r.term).filter(Boolean),
-    }));
+    const brief = (p: (typeof pool)[number]) => ({ id: p.id, title: p.title, terms: p.runs.map((r) => r.term).filter(Boolean) });
+    matches = possibleMatches(pool, draft.title || request.proposed?.title || "").map(brief);
+    attachable = pool.map(brief);
   }
+  const from = request.submittedBy ?? request.emailedTo ?? request.recipient;
+  // Display names only; both reads are decoration, so a failure leaves emails showing.
+  const [people, next] = await Promise.all([
+    getPeopleMap().catch(() => null),
+    nextWrapUpFor(c.actor.email, request.token, c.actor).catch(() => null),
+  ]);
+  const nameOf = (email: string | null | undefined) => pmNameFor(draft, email, people ? people.values() : []);
   return Response.json({
     request: {
       token: request.token,
@@ -51,7 +60,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       term: request.term,
       submittedAt: request.submittedAt,
       reviewNote: request.reviewNote,
-      from: request.submittedBy ?? request.emailedTo ?? request.recipient,
+      from,
+      fromName: nameOf(from),
+      emailedTo: request.emailedTo ?? null,
+      expiresAt: request.expiresAt,
+      reviewedAt: request.reviewedAt ?? null,
       startedBy: request.startedBy ?? null,
       submittedBy: request.submittedBy ?? null,
       programLead: request.programLead,
@@ -62,7 +75,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
       ? null
       : { title: clientTitle(draft.title, draft.partner), partner: clientName(draft.partner), course: draft.course, pdUrl: draft.pdUrl },
     matches,
+    attachable,
     leadName: c.leadName,
+    // The Settings list, for "Change program lead" (any admin of this team).
+    leads: c.leads,
+    // Names only: contributors the PM kept as they were. Admin-only like the rest.
+    unchanged: unchangedNames(draft.contributors, diff),
+    next: next && { ...next, fromName: nameOf(next.from) },
     canApprove: c.canApprove,
     diff,
     problems,
