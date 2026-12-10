@@ -1,49 +1,26 @@
-// Branded 404 for unknown routes and notFound() (e.g. a missing project slug).
+// Not found (design: signin.html #notfound) for unknown routes and notFound(), e.g.
+// a missing project slug. A signed-out visitor who opens a BU-visible project never
+// lands here: app/projects/[slug] sends them to sign in, then on to the project.
 import Link from "next/link";
+import PublicHeader from "@/components/PublicHeader";
 
 export default function NotFound() {
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 14,
-        padding: "0 24px",
-        textAlign: "center",
-        background: "#f4f5f4",
-      }}
-    >
-      <div style={{ fontFamily: "var(--mono)", fontSize: 13, letterSpacing: "0.12em", color: "#0fa392", textTransform: "uppercase" }}>
-        404
-      </div>
-      <div style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 22, color: "#16191c" }}>
-        Page not found
-      </div>
-      <p style={{ fontSize: 15, color: "#6a6f74", maxWidth: 420, lineHeight: 1.55, margin: 0 }}>
-        We couldn&rsquo;t find that project or page. It may have been moved or unpublished,
-        or it may be visible to BU accounts only.
-      </p>
-      <Link href="/login" style={{ fontSize: 14, color: "#0b7a6c", fontWeight: 600 }}>
-        BU account? Sign in
-      </Link>
-      <Link
-        href="/"
-        style={{
-          padding: "11px 22px",
-          borderRadius: 7,
-          background: "#16191c",
-          color: "#fff",
-          textDecoration: "none",
-          fontFamily: "var(--display)",
-          fontSize: 14.5,
-          fontWeight: 600,
-        }}
-      >
-        Back to the gallery →
-      </Link>
+    <div className="atlas">
+      <PublicHeader />
+      <main style={{ width: "min(620px, calc(100% - 40px))", boxSizing: "border-box", margin: "0 auto", padding: "72px 0 80px" }}>
+        <div className="eyebrow">Not found</div>
+        <h1 style={{ margin: "10px 0", font: "600 clamp(30px, 6vw, 40px)/1.05 var(--display)", letterSpacing: "-.02em" }}>
+          We couldn&rsquo;t find that project.
+        </h1>
+        <p style={{ margin: "0 0 24px", fontSize: 16, color: "var(--ink-2)" }}>
+          It may have been renamed, or it isn&rsquo;t public.
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <Link href="/" className="btn btn-primary">Back to the project gallery</Link>
+          <Link href="/login" className="btn btn-secondary">BU account? Sign in</Link>
+        </div>
+      </main>
     </div>
   );
 }

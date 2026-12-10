@@ -1,85 +1,56 @@
 "use client";
-// "Add information" — the submitter side of the community-contribution flow.
+// "Suggest a correction" (design: suggest.html) — the submitter side of the
+// community-contribution flow.
 //
-// Rendered only for signed-in @bu.edu viewers (the server decides; this component
-// is not mounted otherwise). It proposes, it never writes: POST /api/suggest stages
-// the payload for admin review, and the copy says so plainly, because a form that
-// looks like an edit box and silently queues is worse than one that admits it.
+// Rendered only for signed-in @bu.edu viewers (the page decides; this component is
+// not mounted otherwise, and POST /api/suggest re-checks the session). It proposes,
+// it never writes: the payload is staged for staff review, and the copy says so.
 //
-// Fields are ordered by what's actually missing on THIS project, and fields that
-// already have content are hidden by default — a contributor filling a blank is the
-// case worth optimising for, and showing six populated inputs invites overwriting
-// things nobody asked to change.
+// Takes only the project's id and title, not the Project: anything handed to a
+// client component is serialised into the page, so the smallest prop is the safest.
 //
-// The form opens as a modal dialog (portalled to <body>) rather than expanding
-// inline, so it is centred in the viewport instead of wherever the page ends.
+// Every field starts empty ("Fill in only what should change"); an empty field is
+// not sent. Staff see which fields already have a value when they review it.
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { missingFields, toHttpUrl } from "@/lib/suggest";
-import type { Project } from "@/lib/types";
+import { toHttpUrl } from "@/lib/suggest";
 
-const ACCENT = "#0fa392";
-
-type Field = "blurb" | "repoUrl" | "prodUrl" | "tech" | "topics" | "contributorsNote" | "note";
-
-const LABEL: Record<Field, string> = {
-  blurb: "Description",
-  repoUrl: "Code repository URL",
-  prodUrl: "Live demo URL",
-  tech: "Tech stack",
-  topics: "Topics",
-  contributorsNote: "Who worked on this",
-  note: "Anything else",
-};
-const HINT: Partial<Record<Field, string>> = {
-  tech: "Comma separated — React, Postgres, Python",
-  contributorsNote: "Names, and GitHub handles if you have them. Reviewed by staff, never shown publicly.",
-  note: "What's wrong or missing that isn't covered above.",
-};
+type TextField = "blurb" | "repoUrl" | "prodUrl" | "tech" | "clientDesc" | "contributorsNote" | "note";
+const URL_FIELDS: TextField[] = ["repoUrl", "prodUrl"];
 
 const FOCUSABLE =
   'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 export default function SuggestEdit({
-  project,
+  projectId,
+  projectTitle,
+  email,
   topicVocabulary,
 }: {
-  project: Project;
+  projectId: string;
+  projectTitle: string;
+  email: string;
   topicVocabulary: string[];
 }) {
   const [open, setOpen] = useState(false);
-  const [vals, setVals] = useState<Partial<Record<Field, string>>>({});
+  const [vals, setVals] = useState<Partial<Record<TextField, string>>>({});
   const [topics, setTopics] = useState<string[]>([]);
   const [state, setState] = useState<"idle" | "sending" | "done">("idle");
   const [error, setError] = useState<string | null>(null);
-  const [urlErrors, setUrlErrors] = useState<Field[]>([]);
+  const [urlErrors, setUrlErrors] = useState<TextField[]>([]);
   const titleId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  const gaps = missingFields(project);
-  const set = (f: Field) => (v: string) => setVals((p) => ({ ...p, [f]: v }));
-
-  // Only offer a field if it is currently EMPTY. Filling blanks is the whole
-  // purpose; proposing a replacement for existing content is an admin action.
-  const offer: Field[] = [];
-  if (!(project.blurb ?? "").trim()) offer.push("blurb");
-  if (!project.repoUrl) offer.push("repoUrl");
-  if (!project.prodUrl) offer.push("prodUrl");
-  if (!(project.tech ?? []).length) offer.push("tech");
-  if (!(project.topics ?? []).length) offer.push("topics");
-  offer.push("contributorsNote", "note");
+  const resultRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLFormElement>(null);
 
   // Modal plumbing: lock page scroll, move focus in, trap Tab, close on Escape, and
-  // hand focus back on close — to the trigger, or to the thank-you card once a
-  // successful send has replaced the trigger.
+  // hand focus back on close — to the trigger, or to the result card after a send.
   useEffect(() => {
     if (!open) return;
     const panel = panelRef.current;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    panel?.querySelector<HTMLElement>("input, textarea, [data-autofocus]")?.focus();
+    panel?.querySelector<HTMLElement>("textarea, input")?.focus();
 
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -105,93 +76,90 @@ export default function SuggestEdit({
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = prevOverflow;
-      (triggerRef.current ?? cardRef.current)?.focus();
+      (resultRef.current ?? triggerRef.current)?.focus();
     };
   }, [open]);
 
-  // The success view swaps the focused "Send" button out; put focus on "Done".
-  useEffect(() => {
-    if (open && state === "done") {
-      panelRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
-    }
-  }, [open, state]);
+  const set = (f: TextField, v: string) => {
+    setVals((p) => ({ ...p, [f]: v }));
+    if (urlErrors.includes(f)) setUrlErrors((p) => p.filter((x) => x !== f));
+  };
 
-  async function submit() {
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (state === "sending") return;
     setError(null);
-    const body: Record<string, unknown> = { projectId: project.id };
-    const badUrls: Field[] = [];
-    for (const f of offer) {
-      if (f === "topics") continue;
-      const v = (vals[f] ?? "").trim();
+    const body: Record<string, unknown> = { projectId };
+    const badUrls: TextField[] = [];
+    for (const [f, raw] of Object.entries(vals) as [TextField, string][]) {
+      const v = raw.trim();
       if (!v) continue;
-      if (f.endsWith("Url")) {
+      if (URL_FIELDS.includes(f)) {
         // The API drops anything that isn't an http(s) URL, so check here with the
         // same rule and say so, instead of "sent" with the link silently gone.
         const u = toHttpUrl(v);
         if (!u) badUrls.push(f);
         body[f] = u;
-        continue;
+      } else {
+        body[f] = f === "tech" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v;
       }
-      body[f] = f === "tech" ? v.split(",").map((s) => s.trim()).filter(Boolean) : v;
     }
+    if (topics.length) body.topics = topics;
     setUrlErrors(badUrls);
     if (badUrls.length) {
       document.getElementById(`sg-${badUrls[0]}`)?.focus();
       return;
     }
+    if (Object.keys(body).length === 1) {
+      setError("Fill in at least one field, or write a note to staff.");
+      return;
+    }
     setState("sending");
-    if (topics.length) body.topics = topics;
-    const res = await fetch("/api/suggest", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(json.error || "Couldn't send that. Try again?");
+    try {
+      const res = await fetch("/api/suggest", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Not sent. Try again.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Not sent. Try again.");
       setState("idle");
       return;
     }
     setState("done");
+    setVals({});
+    setTopics([]);
+    setOpen(false);
   }
 
-  const close = () => setOpen(false);
-
-  const card =
-    state === "done" ? (
-      <div ref={cardRef} tabIndex={-1} className="sg-card" style={{ outline: "none" }}>
-        <div>
-          <strong style={{ fontFamily: "var(--display)", fontSize: 16 }}>
-            Thanks — sent for review.
-          </strong>
-          <p style={{ margin: "6px 0 0", fontSize: 14, color: "#55595e", lineHeight: 1.6 }}>
-            The Spark! team will look at it. Nothing changes on the page until they accept it.
-          </p>
-        </div>
-      </div>
-    ) : (
-      <div className="sg-card">
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 16 }}>
-            {gaps.length ? "Something missing here?" : "Know more about this project?"}
-          </div>
-          <p style={{ margin: "4px 0 0", fontSize: 14, color: "#55595e", lineHeight: 1.6 }}>
-            {gaps.length
-              ? `This project has no ${gaps.slice(0, 3).join(", ")}${gaps.length > 3 ? ` (+${gaps.length - 3} more)` : ""}. If you worked on it, you can fill that in.`
-              : "You can still suggest a correction or add who worked on it."}
-          </p>
-        </div>
-        <button
-          ref={triggerRef}
-          type="button"
-          className="sg-btn sg-primary"
-          aria-haspopup="dialog"
-          onClick={() => setOpen(true)}
-        >
-          Add information
-        </button>
+  const field = (f: TextField, label: React.ReactNode, opts: { area?: boolean; placeholder?: string } = {}) => {
+    const bad = urlErrors.includes(f);
+    const common = {
+      id: `sg-${f}`,
+      className: "fld",
+      value: vals[f] ?? "",
+      placeholder: opts.placeholder,
+      "aria-invalid": bad || undefined,
+      "aria-describedby": bad ? `sg-${f}-err` : undefined,
+    };
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+        <label htmlFor={`sg-${f}`} style={{ fontWeight: 500 }}>{label}</label>
+        {opts.area ? (
+          <textarea {...common} rows={2} style={{ height: "auto", padding: "8px 10px", lineHeight: 1.5 }} onChange={(e) => set(f, e.target.value)} />
+        ) : (
+          <input {...common} type={URL_FIELDS.includes(f) ? "url" : "text"} onChange={(e) => set(f, e.target.value)} />
+        )}
+        {bad && (
+          <span id={`sg-${f}-err`} style={{ fontSize: 13, color: "var(--red-ink)" }}>
+            That isn&rsquo;t a web address. Use a full link, like https://github.com/org/repo.
+          </span>
+        )}
       </div>
     );
+  };
 
   const modal = (
     <div
@@ -199,228 +167,128 @@ export default function SuggestEdit({
       onMouseDown={(e) => {
         // mousedown, not click: a text selection dragged out of a field and released
         // over the backdrop must not throw away the dialog.
-        if (e.target === e.currentTarget) close();
+        if (e.target === e.currentTarget) setOpen(false);
       }}
     >
-      <div
-        ref={panelRef}
-        className="sg-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-      >
-        <div className="sg-head">
-          <div style={{ minWidth: 0 }}>
-            <h2 id={titleId} className="sg-title">
-              Add information
-            </h2>
-            {state !== "done" && (
-              <p className="sg-sub">
-                Everything here is reviewed by the Spark! team before it appears. Fill in
-                only what you know.
-              </p>
-            )}
-          </div>
-          <button type="button" className="sg-x" aria-label="Close" onClick={close}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+      <form ref={panelRef} className="sg-panel" role="dialog" aria-modal="true" aria-labelledby={titleId} onSubmit={submit} noValidate>
+        <div>
+          <h2 id={titleId} style={{ margin: "0 0 4px", font: "600 24px var(--display)" }}>Suggest a correction</h2>
+          <p style={{ margin: 0, color: "var(--ink-2)" }}>
+            {projectTitle} · Fill in only what should change. BU Spark! staff review it before anything is shown.
+          </p>
         </div>
-
-        {state === "done" ? (
-          <>
-            <div className="sg-body" style={{ textAlign: "center", paddingBottom: 22 }}>
-              <div className="sg-check" aria-hidden>
-                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M5 12.5l4.5 4.5L19 7.5" />
-                </svg>
-              </div>
-              <div style={{ fontFamily: "var(--display)", fontWeight: 700, fontSize: 18, color: "var(--ink)" }}>
-                Thanks — sent for review.
-              </div>
-              <p style={{ margin: "8px auto 0", maxWidth: 380, fontSize: 14, color: "#55595e", lineHeight: 1.6 }}>
-                The Spark! team will look at it. Nothing changes on the page until they accept it.
-              </p>
+        {field("blurb", "Public summary", { area: true, placeholder: "Leave empty to keep it as it is" })}
+        <div className="sg-two">
+          {field("repoUrl", "Repository", { placeholder: "https://" })}
+          {field("prodUrl", "Live site or demo", { placeholder: "https://" })}
+        </div>
+        {field("tech", "Tech", { placeholder: "React, Postgres, Python" })}
+        {topicVocabulary.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span id="sg-topics-label" style={{ fontWeight: 500 }}>Topics</span>
+            <div role="group" aria-labelledby="sg-topics-label" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {topicVocabulary.map((t) => {
+                const on = topics.includes(t);
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={on}
+                    className="sg-chip"
+                    onClick={() => setTopics((p) => (on ? p.filter((x) => x !== t) : [...p, t]))}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
             </div>
-            <div className="sg-foot">
-              <button type="button" data-autofocus className="sg-btn sg-primary" onClick={close}>
-                Done
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="sg-body">
-              {offer.map((f) => (
-                <div key={f} className="sg-field">
-                  {f === "topics" ? (
-                    <div className="sg-label" id={`sg-${f}-label`}>
-                      {LABEL[f]}
-                    </div>
-                  ) : (
-                    <label htmlFor={`sg-${f}`} className="sg-label">
-                      {LABEL[f]}
-                    </label>
-                  )}
-                  {f === "topics" ? (
-                    <div
-                      role="group"
-                      aria-labelledby={`sg-${f}-label`}
-                      style={{ display: "flex", flexWrap: "wrap", gap: 7 }}
-                    >
-                      {topicVocabulary.map((t) => {
-                        const on = topics.includes(t);
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            aria-pressed={on}
-                            className="sg-chip"
-                            onClick={() =>
-                              setTopics((p) => (on ? p.filter((x) => x !== t) : [...p, t]))
-                            }
-                            style={{
-                              border: `1px solid ${on ? ACCENT : "var(--field)"}`,
-                              background: on ? `${ACCENT}18` : "#fff",
-                              color: on ? "#0b5c53" : "#55595e",
-                            }}
-                          >
-                            {t}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : f === "blurb" || f === "contributorsNote" || f === "note" ? (
-                    <textarea
-                      id={`sg-${f}`}
-                      className="fld"
-                      rows={f === "blurb" ? 5 : 3}
-                      value={vals[f] ?? ""}
-                      aria-describedby={HINT[f] ? `sg-${f}-hint` : undefined}
-                      onChange={(e) => set(f)(e.target.value)}
-                    />
-                  ) : (
-                    <input
-                      id={`sg-${f}`}
-                      className="fld"
-                      type={f.endsWith("Url") ? "url" : "text"}
-                      placeholder={f.endsWith("Url") ? "https://…" : undefined}
-                      value={vals[f] ?? ""}
-                      aria-invalid={urlErrors.includes(f) || undefined}
-                      aria-describedby={urlErrors.includes(f) ? `sg-${f}-err` : HINT[f] ? `sg-${f}-hint` : undefined}
-                      onChange={(e) => {
-                        set(f)(e.target.value);
-                        if (urlErrors.includes(f)) setUrlErrors((p) => p.filter((x) => x !== f));
-                      }}
-                    />
-                  )}
-                  {urlErrors.includes(f) && (
-                    <div id={`sg-${f}-err`} className="sg-field-err">
-                      That isn&rsquo;t a web address. Use a full link, like https://github.com/org/repo.
-                    </div>
-                  )}
-                  {HINT[f] && (
-                    <div id={`sg-${f}-hint`} className="sg-hint">
-                      {HINT[f]}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="sg-foot">
-              {error && (
-                <div role="alert" className="sg-error">
-                  {error}
-                </div>
-              )}
-              <button type="button" className="sg-btn sg-ghost" onClick={close}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="sg-btn sg-primary"
-                onClick={submit}
-                disabled={state === "sending"}
-              >
-                {state === "sending" ? "Sending…" : "Send for review"}
-              </button>
-            </div>
-          </>
+          </div>
         )}
-      </div>
+        {field("clientDesc", "About the client")}
+        {field(
+          "contributorsNote",
+          <>Who worked on it <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>only staff see this; names are never shown publicly</span></>
+        )}
+        {field("note", "Note to staff", { area: true })}
+        <div className="sg-actions">
+          {/* Inside the (sticky on phone) action bar so it's always in view. */}
+          {error && (
+            <div role="alert" style={{ flexBasis: "100%", padding: "10px 14px", background: "var(--red-fill)", color: "var(--red-ink)", borderRadius: 6 }}>
+              ✕ {error}
+            </div>
+          )}
+          <button type="submit" className="btn btn-primary" disabled={state === "sending"}>
+            {state === "sending" ? "Sending…" : "Send for review"}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
+          <span style={{ fontSize: 13, color: "var(--ink-3)", overflowWrap: "anywhere" }}>Sent as {email}</span>
+        </div>
+      </form>
     </div>
   );
 
   return (
-    <div className="sg-wrap">
+    <>
       <style>{CSS}</style>
-      {card}
+      {state === "done" ? (
+        <div
+          ref={resultRef}
+          tabIndex={-1}
+          role="status"
+          style={{ display: "grid", gridTemplateColumns: "24px minmax(0, 1fr)", gap: 12, padding: "14px 18px", background: "var(--teal-tint)", borderRadius: 8, color: "var(--teal-ink)", outline: "none" }}
+        >
+          <span aria-hidden="true">✓</span>
+          <div>
+            <div style={{ fontWeight: 600 }}>Sent for review; you&rsquo;ll hear back.</div>
+            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff will email {email} when they accept or decline it.</div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                resultRef.current = null;
+                setState("idle");
+                requestAnimationFrame(() => triggerRef.current?.focus());
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button ref={triggerRef} type="button" className="btn btn-secondary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          Suggest a correction
+        </button>
+      )}
       {/* Portal to <body> so no page container can clip or out-stack the dialog. */}
       {open && createPortal(modal, document.body)}
-    </div>
+    </>
   );
 }
 
 // ponytail: component-scoped CSS in a <style> tag, because inline styles can't carry
-// :focus, media queries or keyframes, and this component is the only consumer.
-// .sg-wrap matches ProjectView's 760px column (and its mobile gutter) and pulls up
-// into that column's bottom padding, so the card sits under the action buttons.
+// :focus-visible or the phone breakpoint, and this component is the only consumer.
+// The dialog is portalled out of .atlas, so it restates the focus ring itself.
 const CSS = `
-.sg-wrap { max-width: 760px; margin: -46px auto 0; padding: 0 40px 80px; box-sizing: border-box; }
-.sg-card { display: flex; align-items: center; gap: 20px; border: 1px solid var(--line); border-radius: 12px;
-  padding: 18px 20px; background: linear-gradient(180deg, #f5fbfa, #fff); }
-.sg-btn { padding: 10px 18px; border-radius: 8px; font-family: var(--body); font-size: 14px; font-weight: 600;
-  cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s, box-shadow .15s, color .15s; }
-.sg-btn:disabled { opacity: .65; cursor: default; }
-.sg-btn:focus-visible, .sg-x:focus-visible, .sg-chip:focus-visible { outline: none; box-shadow: 0 0 0 3px ${ACCENT}55; }
-.sg-primary { border: 1px solid ${ACCENT}; background: ${ACCENT}; color: #05221e; }
-.sg-primary:hover:not(:disabled) { background: #13b5a2; border-color: #13b5a2; }
-.sg-ghost { border: 1px solid var(--field); background: #fff; color: #55595e; }
-.sg-ghost:hover { border-color: #bdbdbd; color: var(--ink); }
 .sg-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
-  padding: 24px; background: rgba(14, 18, 17, 0.45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
-  animation: sgFade .16s ease-out; }
-.sg-panel { width: 100%; max-width: 560px; max-height: calc(100dvh - 48px); display: flex; flex-direction: column;
-  background: #fff; border-radius: 14px; overflow: hidden;
-  box-shadow: 0 24px 64px rgba(14, 18, 17, 0.22), 0 2px 8px rgba(14, 18, 17, 0.08); animation: sgPop .18s ease-out; }
-.sg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 24px 28px 18px;
-  border-bottom: 1px solid var(--rowsep); }
-.sg-title { margin: 0; font-family: var(--display); font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: var(--ink); }
-.sg-sub { margin: 6px 0 0; font-size: 13.5px; line-height: 1.6; color: #6a6f74; }
-.sg-x { flex: none; display: grid; place-items: center; width: 34px; height: 34px; margin: -5px -9px 0 0; border: 0;
-  border-radius: 8px; background: transparent; color: #6a6f74; cursor: pointer; }
-.sg-x:hover { background: #f1f3f2; color: var(--ink); }
-.sg-body { flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; padding: 22px 28px 4px; }
-.sg-field { margin-bottom: 20px; }
-.sg-label { display: block; margin-bottom: 7px; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.1em;
-  text-transform: uppercase; color: #7d8287; }
-.sg-field-err { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: #991b1b; }
-.sg-panel .fld[aria-invalid="true"] { border-color: #d9534f; }
-.sg-hint { margin-top: 6px; font-size: 12.5px; line-height: 1.5; color: #8a8f94; }
-.sg-panel .fld { transition: border-color .15s, box-shadow .15s; }
-.sg-panel .fld:focus { border-color: ${ACCENT}; box-shadow: 0 0 0 3px ${ACCENT}26; }
-.sg-panel textarea.fld { min-height: 88px; }
-.sg-chip { font-size: 12.5px; padding: 5px 11px; border-radius: 999px; cursor: pointer; font-family: var(--body); }
-.sg-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding: 16px 28px 20px;
-  border-top: 1px solid var(--rowsep); background: #fafbfb; }
-.sg-error { flex-basis: 100%; font-size: 13.5px; color: #991b1b; background: #fdf0ef; border: 1px solid #f5d3d0;
-  border-radius: 8px; padding: 9px 12px; }
-.sg-check { display: grid; place-items: center; width: 52px; height: 52px; margin: 6px auto 14px; border-radius: 50%;
-  background: ${ACCENT}1f; color: #0a7d70; }
-@keyframes sgFade { from { opacity: 0; } }
-@keyframes sgPop { from { opacity: 0; transform: translateY(8px) scale(.985); } }
-@keyframes sgUp { from { opacity: 0; transform: translateY(24px); } }
+  padding: 40px 24px; background: rgba(16, 32, 29, .45); font: 400 var(--fs-body)/1.45 var(--body); color: var(--ink); }
+.sg-overlay :focus-visible { outline: 2px solid var(--teal-deep); outline-offset: 2px; }
+.sg-panel { box-sizing: border-box; width: 100%; max-width: 640px; max-height: calc(100dvh - 48px); overflow-y: auto;
+  overscroll-behavior: contain; display: flex; flex-direction: column; gap: 16px; padding: 28px; background: #fff;
+  border: 1px solid var(--ink); border-radius: var(--r-dialog); box-shadow: var(--shadow-dialog); }
+.sg-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sg-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sg-chip { height: 28px; padding: 0 10px; border: 1px solid var(--field); border-radius: 4px; background: #fff;
+  color: var(--ink-2); font: 400 13px var(--body); cursor: pointer; }
+.sg-chip:hover { border-color: var(--ink); }
+.sg-chip[aria-pressed="true"] { background: var(--teal-tint-2); border-color: var(--teal-deep); color: var(--teal-ink); }
 @media (max-width: 600px) {
-  .sg-wrap { margin-top: -30px; padding: 0 16px 64px; }
-  .sg-card { flex-direction: column; align-items: stretch; gap: 14px; }
   .sg-overlay { align-items: flex-end; padding: 0; }
-  .sg-panel { max-width: none; max-height: 92dvh; border-radius: 16px 16px 0 0; animation-name: sgUp; }
-  .sg-head { padding: 20px 20px 16px; }
-  .sg-body { padding: 18px 20px 4px; }
-  .sg-foot { padding: 14px 20px calc(16px + env(safe-area-inset-bottom)); }
-  .sg-foot .sg-btn { flex: 1; }
+  .sg-panel { max-width: none; max-height: 92dvh; padding: 20px; border-radius: var(--r-dialog) var(--r-dialog) 0 0; }
+  .sg-two { grid-template-columns: minmax(0, 1fr); }
+  .sg-actions { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+    background: #fff; border-top: 1px solid var(--line); }
+  .sg-actions .btn { flex: 1; }
+  .sg-chip { height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .sg-overlay, .sg-panel { animation: none; } }
 `;
