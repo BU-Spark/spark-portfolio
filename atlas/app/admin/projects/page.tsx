@@ -22,7 +22,7 @@ import MergeProjectsModal from "@/components/admin/MergeProjectsModal";
 import FilterBar from "@/components/admin/FilterBar";
 import {
   ConfirmDialog, LoadState, LockIcon, MissingChips, PageTitle, PartialLoad, ResultCard, StatePill, Tag,
-  VisibilityLabel, copyText, monoLabel,
+  VisibilityLabel, copyText, monoLabel, returnFocus,
 } from "@/components/ui";
 import type { ListWrapUp } from "@/app/api/projects/wrapups/route";
 import {
@@ -81,7 +81,8 @@ function useNarrow(): boolean {
 }
 
 /** A small role=menu popover: closes on Esc (focus back to its button) and on an
- *  outside click; ↑ ↓ move between items. */
+ *  outside click; ↑ ↓ move between items. Choosing an item also returns focus to
+ *  the button. */
 function Menu({ label, open, onClose, style, children }: {
   label: string; open: boolean; onClose: () => void; style?: CSSProperties; children: ReactNode;
 }) {
@@ -103,6 +104,10 @@ function Menu({ label, open, onClose, style, children }: {
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
+      // The chosen item just unmounted and took focus with it. This cleanup runs
+      // before a ConfirmDialog opened in the same render mounts, so the dialog
+      // records the trigger as its opener and Esc/Cancel lands back on it.
+      returnFocus(trigger);
     };
   }, [open]);
   if (!open) return null;

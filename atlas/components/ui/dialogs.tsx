@@ -5,6 +5,15 @@
 // button on open, Tab stays inside, and focus returns to where it was on close.
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
+/**
+ * Put focus back on `to` (the control that opened a menu or confirmation) when it
+ * has fallen to <body> because the element holding it unmounted. Leaves it alone
+ * when the user has already moved it somewhere real.
+ */
+export function returnFocus(to: { focus(): void } | null | undefined, doc: Pick<Document, "activeElement" | "body"> = document) {
+  if (!doc.activeElement || doc.activeElement === doc.body) to?.focus();
+}
+
 function DialogShell({
   open,
   title,
