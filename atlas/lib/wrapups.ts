@@ -169,3 +169,12 @@ export function shotsSkipNote(noPm: number, noEmail: number): string {
   const them = total === 1 ? "it" : "them";
   return `${total} project${total === 1 ? " is" : "s are"} skipped because ${reasons}. Add ${them} on the row to include ${them}.`;
 }
+
+/** The rail's semester card: counts per state, and calendar days (local) until the
+ *  common due date; null when no open link has one, 0 on the day, negative if past. */
+export function semesterSummary(rows: BoardRow[], now: number = Date.now()) {
+  const due = commonDue(rows);
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  const days = due == null ? null : Math.round((new Date(`${due}T00:00:00`).getTime() - today) / 86_400_000);
+  return { total: rows.length, counts: stateCounts(rows, now), days };
+}

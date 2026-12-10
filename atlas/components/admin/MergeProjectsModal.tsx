@@ -251,17 +251,22 @@ function MergeStep({ a, b, onClose, onMerged }: { a: Project; b: Project; onClos
               {(["A", "B"] as Side[]).map((side) => {
                 const v = side === "A" ? va : vb;
                 const on = pick(f) === side;
+                const valueId = `${groupId}-${f}-${side}`;
                 return (
                   <label key={side} style={{ display: "flex", gap: 8, minWidth: 0, color: on ? "var(--ink)" : "var(--ink-3)", cursor: v && !busy ? "pointer" : "default" }}>
+                    {/* Explicit name: a long value (Public summary) as the label's text
+                        computed to an empty name in Chromium. The value is the description. */}
                     <input
                       type="radio"
                       name={`${groupId}-${f}`}
                       checked={on && !!v}
                       disabled={!v || busy}
                       onChange={() => setPicks((p) => ({ ...p, [f]: side }))}
+                      aria-label={`${label} from ${side === "A" ? a.title : b.title}`}
+                      aria-describedby={valueId}
                       style={radio}
                     />
-                    <span style={{ minWidth: 0, ...clamp }}>
+                    <span id={valueId} style={{ minWidth: 0, ...clamp }}>
                       {!v ? "Empty" : (
                         <>
                           {on && <strong style={{ fontWeight: 600, color: "var(--ink)" }}>Kept. </strong>}

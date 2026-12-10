@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { missingFields } from "@/lib/missing-info";
 import type { Project } from "@/lib/types";
 import {
-  DEFAULT_FILTERS, blockedSentence, coerceFilters, describeFilters, filtersFromParams, filtersToParams,
-  matchesFilters, moreFilterCount, planVisibility, semestersLabel, shortName, termShort, type Filters,
+  DEFAULT_FILTERS, blockedSentence, coerceFilters, describeFilters, filtersFromParams, filtersKey, filtersToParams,
+  matchesFilters, moreFilterCount, planVisibility, projectHref, semestersLabel, shortName, termShort, type Filters,
 } from "./list-logic";
 
 const proj = (over: Partial<Project> = {}): Project => ({
@@ -116,5 +116,35 @@ describe("display helpers", () => {
     const x = f({ term: "Fall 2026", vis: "public", miss: "repo", topic: "Transit" });
     expect(moreFilterCount(x)).toBe(1);
     expect(describeFilters(x).join(" · ")).toBe("Fall 2026 · Public · missing Repository · topic Transit");
+  });
+});
+
+describe("projectHref", () => {
+  // Missing Public summary and Final report (the latest semester has no report).
+  const miss = missingFields(proj({ blurb: "", runs: [{ term: "Fall 2026", course: "DS519", discipline: "", students: [] }] }));
+  const all = f({});
+  const missing = f({ view: "missing" });
+  const report = miss.find((m) => m.key === "report")!;
+
+  it("plain link outside Missing info", () => {
+    expect(projectHref("a b", all, miss)).toBe("/admin/projects/a%20b");
+  });
+  it("a chip starts the walk on its field", () => {
+    expect(projectHref("a b", all, miss, report)).toBe("/admin/projects/a%20b?missing=report#field-report");
+  });
+  it("from Missing info: the filtered field, else the first missing one", () => {
+    expect(projectHref("a b", missing, miss)).toBe("/admin/projects/a%20b?missing=summary#field-summary");
+    expect(projectHref("a b", f({ view: "missing", fields: ["report"] }), miss)).toBe("/admin/projects/a%20b?missing=report#field-report");
+    expect(projectHref("a b", f({ view: "missing", miss: "report" }), miss)).toBe("/admin/projects/a%20b?missing=report#field-report");
+  });
+  it("from Missing info with nothing missing: plain link", () => {
+    expect(projectHref("a b", missing, [])).toBe("/admin/projects/a%20b");
+  });
+});
+
+describe("filtersKey", () => {
+  it("is per admin, case-insensitive", () => {
+    expect(filtersKey("Super@bu.edu")).toBe(filtersKey("super@bu.edu"));
+    expect(filtersKey("super@bu.edu")).not.toBe(filtersKey("cds@bu.edu"));
   });
 });

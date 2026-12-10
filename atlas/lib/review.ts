@@ -3,6 +3,7 @@
 // does. No db/session/network, so it is unit-tested (lib/review.test.ts).
 import type { CloseoutContributor, CloseoutDiff } from "./closeout";
 import type { Visibility } from "./data";
+import { VISIBILITY_LABEL } from "./labels";
 
 /** The review page's field names, in the redesign's words. */
 export const REVIEW_LABEL: Record<string, string> = {
@@ -32,9 +33,13 @@ export const fieldLabel = (field: string) => REVIEW_LABEL[field.split(".")[0]] ?
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The three summary lines at the top of the review, each an anchor on the page. */
-export function summaryLines(diff: CloseoutDiff, newScreenshots: number): { anchor: string; text: string }[] {
-  const n = diff.fields.length;
+/** A new-project wrap-up shows these rows above the diff: they become the project. */
+export const NEW_PROJECT_FIELDS = ["title", "partner", "course"] as const;
+
+/** The three summary lines at the top of the review, each an anchor on the page.
+ *  isNew counts the NEW_PROJECT_FIELDS rows too, so "N fields change" matches the rows shown. */
+export function summaryLines(diff: CloseoutDiff, newScreenshots: number, isNew = false): { anchor: string; text: string }[] {
+  const n = diff.fields.length + (isNew ? NEW_PROJECT_FIELDS.length : 0);
   const { added, removed, changed } = diff.contributors;
   const team = [
     added.length && `${plural(added.length, "contributor")} added`,
@@ -59,6 +64,24 @@ export function savedSentence(fields: number, contributors: number, screenshots:
   const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
   const one = parts.length === 1 && /^1 /.test(parts[0]);
   return `${list} ${one ? "was" : "were"} saved to the project.`;
+}
+
+/** The approve result's line about visibility. Once a "Who should see this
+ *  project?" answer changed it (changedSince), the card only says what approving did. */
+export function approvedVisibilityLine(created: boolean, vis: Visibility | null, changedSince: boolean): string {
+  if (created) return changedSince ? "The project was created as a Draft." : "The project was created as a Draft: only admins can see it.";
+  if (changedSince || !vis) return "Approving did not change who can see it.";
+  return `It is still ${VISIBILITY_LABEL[vis]}: nothing went public.`;
+}
+
+/** Whether the current program lead got the "waiting for you" email for this
+ *  submission: a notice went to this lead, after any send-back.
+ *  ponytail: the notice is claimed before the send, so a failed send still counts; record the send result if that misleads. */
+export function leadWasEmailed(r: {
+  programLead?: string | null; leadNotifiedAt?: string | Date | null; leadNotifiedTo?: string | null; reviewedAt?: string | Date | null;
+}): boolean {
+  if (!r.programLead || !r.leadNotifiedAt || r.leadNotifiedTo?.toLowerCase() !== r.programLead.toLowerCase()) return false;
+  return !r.reviewedAt || new Date(r.leadNotifiedAt).getTime() > new Date(r.reviewedAt).getTime();
 }
 
 const personName = (c: CloseoutContributor) => `${c.firstName} ${c.lastName}`.trim() || c.email || c.githubUsername || "(no name)";

@@ -146,3 +146,22 @@ describe("shotsSkipNote", () => {
   it("splits mixed reasons", () =>
     expect(shotsSkipNote(1, 2)).toBe("3 projects are skipped because 1 has no PM, 2 have no PM email. Add them on the row to include them."));
 });
+
+describe("semesterSummary", () => {
+  it("counts states and days to the common due date", async () => {
+    const { semesterSummary } = await import("./wrapups");
+    const due = new Date(NOW + 9 * 86_400_000);
+    const iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, "0")}-${String(due.getDate()).padStart(2, "0")}T12:00:00`;
+    const s = semesterSummary(
+      [row({ request: { status: "approved" } }), row({ key: "p2", request: { expiresAt: iso, emailedAt: ago(1) } }), row({ key: "p3" })],
+      NOW
+    );
+    expect(s.total).toBe(3);
+    expect(s.counts).toEqual({ not_started: 1, with_pm: 1, with_lead: 0, signed_off: 1 });
+    expect(s.days).toBe(9);
+  });
+  it("has no days when nothing is open", async () => {
+    const { semesterSummary } = await import("./wrapups");
+    expect(semesterSummary([row()], NOW).days).toBeNull();
+  });
+});

@@ -8,7 +8,7 @@ export { QueueRow, SectionHeading } from "./QueueRow";
 export { VisibilityControl } from "./VisibilityControl";
 export { SearchPicker, type PickerOption } from "./SearchPicker";
 export { FieldDiff, diffKind } from "./FieldDiff";
-export { ConfirmDialog, UnsavedDialog, changedSentence } from "./dialogs";
+export { ConfirmDialog, UnsavedDialog, changedSentence, returnFocus } from "./dialogs";
 export { SaveBar } from "./SaveBar";
 export { LoadState, Skeleton, PartialLoad } from "./LoadState";
 export { PageTitle, Breadcrumb } from "./PageTitle";

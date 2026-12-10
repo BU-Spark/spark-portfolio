@@ -1,5 +1,24 @@
 import { describe, it, expect } from "vitest";
-import { cleanPersonName, normalizeName } from "./gdocs";
+import { cleanPersonName, normalizeName, personAliases } from "./gdocs";
+
+describe("personAliases", () => {
+  it("keeps other names as written, so a merged name is not lowercased", () => {
+    expect(personAliases(["Arti Ramanathan"], ["someone else"])).toEqual(["Arti Ramanathan"]);
+  });
+
+  it("tidies whitespace and quotes; the match key still equals normalizeName", () => {
+    const [a] = personAliases(['"Arti   Ramanathan "']);
+    expect(a).toBe("Arti Ramanathan");
+    expect(a.toLowerCase()).toBe(normalizeName('"Arti   Ramanathan "'));
+  });
+
+  it("dedupes by key (first spelling wins) and drops the person's own key", () => {
+    // merge order: target aliases, source name, source name_key, source aliases
+    expect(
+      personAliases(["Omar", "Arti Ramanathan", "arti ramanathan", "A. Ram", "", "Dan Oh"], ["dan oh"])
+    ).toEqual(["Omar", "Arti Ramanathan", "A. Ram"]);
+  });
+});
 
 describe("cleanPersonName", () => {
   it("keeps a plain name", () => {

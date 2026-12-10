@@ -26,7 +26,7 @@ import { ContribInputs, SemesterCard } from "./SemesterCard";
 import { Chips, Field, PAGE_CSS, Section, checkbox, help, labelText, monoUrl, textBtn, xBtn } from "./bits";
 import {
   BLANK_RUN, MAX_SCREENSHOTS, buildPayload, changedLabels, latestRunIndex, remapContribTerm, runProblems,
-  saveProblem, toContribRows, toEditState, urlOk, type ContribRow, type EditState,
+  saveBarError, saveProblem, toContribRows, toEditState, urlOk, type ContribRow, type EditState,
 } from "./form";
 import { historyItems, latestByTerm, viewOf, type Lead } from "./wrapups";
 
@@ -73,8 +73,8 @@ export default function ProjectPage(props: {
   const [contribBase, setContribBase] = useState<ContribRow[]>(() => toContribRows(props.contributors));
   const [contribs, setContribs] = useState<ContribRow[]>(contribBase);
   const [saving, setSaving] = useState(false);
+  // Only a failed request's message; a blocked save's reason is derived live (saveBarError).
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [problemAnchor, setProblemAnchor] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [origin, setOrigin] = useState("");
@@ -88,6 +88,7 @@ export default function ProjectPage(props: {
   const formDirty = useMemo(() => JSON.stringify(form) !== JSON.stringify(base), [form, base]);
   const contribDirty = useMemo(() => JSON.stringify(contribs) !== JSON.stringify(contribBase), [contribs, contribBase]);
   const dirty = editable && (formDirty || contribDirty);
+  const barError = saveBarError(form, { dirty, attempted, requestError: saveError });
 
   useEffect(() => {
     document.title = `${base.title || "Project"} · Atlas`;
@@ -122,15 +123,9 @@ export default function ProjectPage(props: {
     if (!editable || saving) return false;
     if (!formDirty && !contribDirty) return true;
     setAttempted(true);
-    const problem = saveProblem(form);
-    if (problem) {
-      setSaveError(problem.message.replace(/\.$/, ""));
-      setProblemAnchor(problem.anchor);
-      return false;
-    }
-    setSaving(true);
     setSaveError(null);
-    setProblemAnchor(null);
+    if (saveProblem(form)) return false;
+    setSaving(true);
     const sent = form;
     const sentContribs = contribs;
     try {
@@ -525,9 +520,9 @@ export default function ProjectPage(props: {
       </fieldset>
 
       {editable && (
-        <SaveBar onSave={() => void save()} saving={saving} dirty={dirty} savedAt={savedAt} error={saveError}>
-          {saveError && problemAnchor && (
-            <a href={`#${problemAnchor}`} className="link" style={{ color: "var(--red-ink)" }}>Go to it</a>
+        <SaveBar onSave={() => void save()} saving={saving} dirty={dirty} savedAt={savedAt} error={barError?.message}>
+          {barError?.anchor && (
+            <a href={`#${barError.anchor}`} className="link" style={{ color: "var(--red-ink)" }}>Go to it</a>
           )}
           <span className="pp-tab">{nextLink(true)}</span>
         </SaveBar>
