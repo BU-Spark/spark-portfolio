@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { CopyLinkButton, LoadState, ResultCard, StatePill, Tag } from "@/components/ui";
+import { ConfirmDialog, CopyLinkButton, LoadState, ResultCard, StatePill, Tag } from "@/components/ui";
 import { useActor } from "@/components/admin/ActorContext";
 import { canonicalTerm, currentTerm } from "@/lib/semester";
 import {
@@ -84,6 +84,9 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
   const [leadNote, setLeadNote] = useState<{ title: string; body: string; error?: boolean } | null>(null);
   const [rowBusy, setRowBusy] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [delRow, setDelRow] = useState<BoardRow | null>(null);
+  const [delErr, setDelErr] = useState<string | null>(null);
+  const [delBusy, setDelBusy] = useState(false);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setStatus("loading");
@@ -164,6 +167,26 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
       setLeadNote({ title: `${r.title}: the program lead didn't change.`, body: e instanceof Error ? e.message : "Try again.", error: true });
     } finally {
       setRowBusy(null);
+    }
+  };
+
+  const doDelete = async () => {
+    const r = delRow;
+    if (!r?.request) return;
+    setDelBusy(true);
+    setDelErr(null);
+    try {
+      const res = await fetch(`/api/closeout/${encodeURIComponent(r.request.token)}`, { method: "DELETE" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "Not deleted. Try again.");
+      setDelRow(null);
+      setResults(null);
+      setLeadNote({ title: `Deleted the wrap-up for ${r.title}.`, body: "Nobody was emailed. The project itself is not changed." });
+      await load(true);
+    } catch (e) {
+      setDelErr(e instanceof Error ? e.message : "Not deleted. Try again.");
+    } finally {
+      setDelBusy(false);
     }
   };
 
@@ -326,9 +349,29 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
               onSend={(remind) => { setRowBusy(r.key); void send([r.key], remind, false); }}
               onLead={(v) => changeLead(r, v)}
               onEmailSaved={() => load(true)}
+              onDelete={
+                r.request && r.request.status !== "approved" && (r.request.status === "open" || (!!actor && canChangeLead(actor, r.request)))
+                  ? () => { setDelErr(null); setDelRow(r); }
+                  : undefined
+              }
             />
           ))}
         </div>
+        <ConfirmDialog
+          open={!!delRow}
+          danger
+          title={delRow ? `Delete the ${term} wrap-up for ${delRow.title}?` : ""}
+          body={
+            delRow?.request?.status === "submitted"
+              ? "The PM's submitted answers and screenshots are deleted. The project itself is not changed. Nobody is emailed. This can't be undone."
+              : "The PM's draft and any screenshots are deleted, and their link stops working. The project itself is not changed. Nobody is emailed. This can't be undone."
+          }
+          confirmLabel="Delete wrap-up"
+          busy={delBusy}
+          error={delErr ?? undefined}
+          onConfirm={doDelete}
+          onCancel={() => setDelRow(null)}
+        />
         {!showAll && rows.length > PAGE && (
           <p style={{ margin: "16px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
             Showing {PAGE} of {rows.length}.{" "}
@@ -343,10 +386,10 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
 }
 
 function BoardRowView({
-  r, term, emailOn, leads, leadLabel, canLead, busy, onSend, onLead, onEmailSaved,
+  r, term, emailOn, leads, leadLabel, canLead, busy, onSend, onLead, onEmailSaved, onDelete,
 }: {
   r: BoardRow; term: string; emailOn: boolean; leads: { name: string; email: string }[]; leadLabel: string | null;
-  canLead: boolean; busy: boolean; onSend: (remind: boolean) => void; onLead: (lead: string) => void; onEmailSaved: () => void;
+  canLead: boolean; busy: boolean; onSend: (remind: boolean) => void; onLead: (lead: string) => void; onEmailSaved: () => void; onDelete?: () => void;
 }) {
   const s = rowState(r, leadLabel);
   const a = boardAction(r, { emailOn });
@@ -414,6 +457,12 @@ function BoardRowView({
       <span role="cell" style={mono}>{r.request?.expiresAt ? shortDate(r.request.expiresAt) : "—"}</span>
       <span role="cell" style={{ display: "grid", gap: 2 }}>
         <RowAction r={r} a={a} busy={busy} onSend={onSend} />
+        {onDelete && (
+          <button type="button" onClick={onDelete} disabled={busy} aria-label={`Delete the wrap-up for ${r.title}`}
+            style={{ background: "none", border: 0, padding: 0, font: "inherit", fontSize: 12, color: "var(--ink-3)", textDecoration: "underline", cursor: "pointer", justifySelf: "start" }}>
+            Delete…
+          </button>
+        )}
       </span>
     </div>
   );

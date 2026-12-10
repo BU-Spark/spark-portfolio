@@ -8,6 +8,7 @@
 // can approve" and may change the program lead.
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AdminOnly, Breadcrumb, ConfirmDialog, FieldDiff, FieldPill, LoadState, ResultCard, SearchPicker, StatePill,
   VisibilityLabel, monoLabel,
@@ -83,7 +84,10 @@ export default function ReviewClient({ token }: { token: string }) {
   const [loadErr, setLoadErr] = useState<{ status: number; text: string } | null>(null);
   const [keep, setKeep] = useState<string[]>([]);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState<null | "approve" | "send-back" | "edit" | "lead">(null);
+  const [busy, setBusy] = useState<null | "approve" | "send-back" | "edit" | "lead" | "delete">(null);
+  const router = useRouter();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
   const [target, setTarget] = useState<Target>(null);
   const [editing, setEditing] = useState<{ field: string; value: Val } | null>(null);
@@ -283,6 +287,43 @@ export default function ReviewClient({ token }: { token: string }) {
     setLeadResult({ name: res.j.leadName ?? res.j.programLead, emailed: !!res.j.emailed, url: window.location.href.split("#")[0] });
     await load(true);
   };
+
+  // ── Delete (not signed off; one waiting on sign-off is the lead's call) ──
+  const mayDelete = r.status === "open" || (r.status === "submitted" && d.canApprove);
+  const doDelete = async () => {
+    setBusy("delete");
+    setDeleteErr(null);
+    const res = await fetch(api, { method: "DELETE" }).then(async (x) => ({ ok: x.ok, j: await x.json().catch(() => ({})) })).catch(() => null);
+    setBusy(null);
+    if (!res?.ok) return setDeleteErr(res?.j.error || "Not deleted. Check your connection and try again.");
+    router.push(r.term ? `/admin/closeout?term=${encodeURIComponent(r.term)}` : "/admin/closeout");
+  };
+  const deleteBlock = r.status !== "approved" && (
+    <div style={{ marginTop: 44, paddingTop: 20, borderTop: "1px solid var(--line-soft)" }}>
+      {mayDelete ? (
+        <button type="button" className="btn btn-secondary" style={{ color: "var(--red-ink)" }} onClick={() => { setDeleteErr(null); setDeleting(true); }}>
+          Delete this wrap-up…
+        </button>
+      ) : (
+        <p style={{ margin: 0, color: "var(--ink-3)", fontSize: 13 }}>Only {lead} or a super admin can delete a wrap-up that is waiting on sign-off.</p>
+      )}
+      <ConfirmDialog
+        open={deleting}
+        danger
+        title={`Delete the ${r.term ? `${r.term} ` : ""}wrap-up for ${title}?`}
+        body={
+          (r.status === "submitted" ? `${pm}'s submitted answers and screenshots are deleted. ` : `${pm}'s draft and any screenshots are deleted, and their link stops working. `) +
+          (isNew ? "No project is created. " : "The project itself is not changed. ") +
+          "Nobody is emailed. This can't be undone."
+        }
+        confirmLabel="Delete wrap-up"
+        busy={busy === "delete"}
+        error={deleteErr ?? undefined}
+        onConfirm={doDelete}
+        onCancel={() => setDeleting(false)}
+      />
+    </div>
+  );
 
   // ── Pieces ──
   const header = (
@@ -600,6 +641,7 @@ export default function ReviewClient({ token }: { token: string }) {
 
         {changes}
         {leadCard}
+        {deleteBlock}
       </div>
       {aside}
     </div>
