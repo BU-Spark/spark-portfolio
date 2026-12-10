@@ -215,6 +215,22 @@ export function saveProblem(form: EditState): { message: string; anchor: string 
   return null;
 }
 
+/**
+ * What the save bar's error line shows now. A blocked save's reason is
+ * recomputed from the live form (fix or delete the bad card and it clears); a
+ * failed request's message is kept until the next save. With no unsaved edits
+ * left there is nothing "not saved", so nothing shows.
+ */
+export function saveBarError(
+  form: EditState,
+  { dirty, attempted, requestError }: { dirty: boolean; attempted: boolean; requestError: string | null }
+): { message: string; anchor: string | null } | null {
+  if (!dirty) return null;
+  if (requestError) return { message: requestError, anchor: null };
+  const problem = attempted ? saveProblem(form) : null;
+  return problem ? { message: problem.message.replace(/\.$/, ""), anchor: problem.anchor } : null;
+}
+
 /** The PATCH body for a save. `base` is the last saved state. */
 export function buildPayload(form: EditState, base: EditState | null, isSuper: boolean): Record<string, unknown> {
   const runs = form.runs
