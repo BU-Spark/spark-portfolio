@@ -43,7 +43,21 @@ type HyperdriveBinding = { connectionString?: string };
 
 type DatabaseClient = Client | PoolClient;
 
+/**
+ * Whether to look for the HYPERDRIVE binding at all. Under `next dev`,
+ * getCloudflareContext() goes through wrangler's platform proxy, which emulates
+ * HYPERDRIVE with the placeholder localConnectionString in wrangler.jsonc. Without
+ * this check local dev connects to whatever Postgres is on 127.0.0.1:5432 as role
+ * "placeholder" and never reads DATABASE_URL from .env.local. In dev the binding is
+ * used only when its emulation was deliberately pointed at a real database.
+ * Production and `npm run preview` run with NODE_ENV=production.
+ */
+export function hyperdriveApplies(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.NODE_ENV !== "development" || !!env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE;
+}
+
 async function getHyperdriveConnectionString(): Promise<string | undefined> {
+  if (!hyperdriveApplies()) return undefined;
   try {
     const { env } = await getCloudflareContext({ async: true });
     return (env as { HYPERDRIVE?: HyperdriveBinding }).HYPERDRIVE?.connectionString;

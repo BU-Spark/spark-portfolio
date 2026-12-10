@@ -2,7 +2,26 @@
 // Route-level error boundary for the public app. A transient DB/S3 hiccup (e.g.
 // a cold Railway proxy) used to crash the whole page with Next's bare error
 // screen; this renders a branded, retryable fallback instead.
-export default function Error({ reset }: { error: Error; reset: () => void }) {
+//
+// It is also the boundary for app/admin/layout.tsx: a segment's error.tsx cannot
+// catch its own layout, so when the admin shell fails (actor()/auth() threw) the
+// error lands here. On /admin paths this renders the admin error page (design:
+// global.html) without the rail, since the actor could not be resolved.
+//
+// `retry`, not `reset`: reset never re-fetches, so it cannot recover from a
+// Server Component error.
+import { usePathname } from "next/navigation";
+import AdminError from "./admin/error";
+
+export default function Error({ error, retry }: { error: unknown; retry: () => void }) {
+  const pathname = usePathname() || "";
+  if (pathname === "/admin" || pathname.startsWith("/admin/")) {
+    return (
+      <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "48px 16px", background: "var(--page)" }}>
+        <AdminError error={error} retry={retry} />
+      </main>
+    );
+  }
   return (
     <div
       style={{
@@ -25,7 +44,7 @@ export default function Error({ reset }: { error: Error; reset: () => void }) {
         blip — try again in a moment.
       </p>
       <button
-        onClick={reset}
+        onClick={retry}
         style={{
           padding: "11px 22px",
           border: "none",
