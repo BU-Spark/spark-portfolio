@@ -210,4 +210,7 @@ export interface UploadRequest {
   proposed?: { title: string; pdUrl: string } | null; // what the PM typed on /closeout
   startedBy?: string | null; // session email that started it on /closeout
   submittedBy?: string | null; // session email at submit, when signed in
+  // Lead "waiting for you" notice (013): when and to whom it was claimed.
+  leadNotifiedAt?: string | null;
+  leadNotifiedTo?: string | null;
 }

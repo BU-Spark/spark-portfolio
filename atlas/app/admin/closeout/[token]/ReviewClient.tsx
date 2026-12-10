@@ -6,7 +6,7 @@
 // Only the named program lead (or a super admin) may approve: canApprove from the
 // API, which enforces the same rule. Everyone else on the team sees "Only {lead}
 // can approve" and may change the program lead.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import {
   AdminOnly, Breadcrumb, ConfirmDialog, FieldDiff, FieldPill, LoadState, ResultCard, SearchPicker, StatePill,
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui";
 import { ageLabel, wrapUpState } from "@/lib/labels";
 import { LEAD_EDITABLE, type CloseoutContributor, type CloseoutDiff, type Problem } from "@/lib/closeout";
-import { REVIEW_LABEL, SHOT_CAP, fieldLabel, sayWrapUp, sentAgo, summaryLines } from "@/lib/review";
+import { NEW_PROJECT_FIELDS, REVIEW_LABEL, SHOT_CAP, fieldLabel, sayWrapUp, sentAgo, summaryLines } from "@/lib/review";
 import { Shots } from "./Shots";
 import { AfterApprove, type NextUp } from "./AfterApprove";
 
@@ -34,6 +34,8 @@ interface Detail {
     expiresAt: string | null;
     startedBy: string | null;
     programLead: string | null;
+    /** The current lead got the "waiting for you" email for this submission. */
+    leadEmailed: boolean;
     images: string[];
   };
   project: { id: string; title: string; images: string[] } | null;
@@ -231,7 +233,12 @@ export default function ReviewClient({ token }: { token: string }) {
       kind: "approved",
       projectId: res.j.projectId,
       emailed: !!res.j.emailed,
-      counts: { fields: d.diff.fields.length, contributors: added.length + changed.length, shots: keep.length },
+      // A created project also got its name, client and course from the new-project rows.
+      counts: {
+        fields: d.diff.fields.length + (isNew && target?.kind === "new" ? NEW_PROJECT_FIELDS.length : 0),
+        contributors: added.length + changed.length,
+        shots: keep.length,
+      },
       created: isNew && target?.kind === "new",
     });
     setD({ ...d, request: { ...r, status: "approved" } });
@@ -288,7 +295,7 @@ export default function ReviewClient({ token }: { token: string }) {
     </>
   );
 
-  const editRow = (field: string, label: ReactNode, before: Val, after: Val, last = false) => {
+  const editRow = (field: string, label: string, before: Val, after: Val, last = false) => {
     const canEditField = mayAct && EDITABLE.has(field);
     const isEditing = editing?.field === field;
     const edited = field in originals;
@@ -345,9 +352,9 @@ export default function ReviewClient({ token }: { token: string }) {
         <FieldDiff label={lab} before={before} after={after} last />
         {canEditField && (
           <div style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn btn-secondary" disabled={!!editing || !!busy} onClick={() => startEdit(field)}>Edit</button>
+            <button type="button" className="btn btn-secondary" disabled={!!editing || !!busy} aria-label={`Edit ${label}`} onClick={() => startEdit(field)}>Edit</button>
             {edited && (
-              <button type="button" className="btn btn-secondary" disabled={!!editing || !!busy} onClick={() => saveField(field, originals[field], true)}>Undo edit</button>
+              <button type="button" className="btn btn-secondary" disabled={!!editing || !!busy} aria-label={`Undo edit to ${label}`} onClick={() => saveField(field, originals[field], true)}>Undo edit</button>
             )}
           </div>
         )}
@@ -356,13 +363,13 @@ export default function ReviewClient({ token }: { token: string }) {
   };
 
   const newRows = isNew
-    ? (["title", "partner", "course"] as const).map((k) => editRow(k, REVIEW_LABEL[k], "", d.editable[k] ?? ""))
+    ? NEW_PROJECT_FIELDS.map((k) => editRow(k, REVIEW_LABEL[k], "", d.editable[k] ?? ""))
     : [];
   const fieldRows = d.diff.fields.map((f, i) => editRow(f.field, REVIEW_LABEL[f.field] ?? f.field, f.before, f.after, i === d.diff.fields.length - 1));
 
   const changes = (
     <>
-      <h2 id="rv-fields" style={h2}>{summaryLines(d.diff, r.images.length)[0].text}</h2>
+      <h2 id="rv-fields" style={h2}>{summaryLines(d.diff, r.images.length, isNew)[0].text}</h2>
       <div style={{ paddingBottom: 36 }}>
         {newRows}
         {fieldRows}
@@ -500,7 +507,8 @@ export default function ReviewClient({ token }: { token: string }) {
         <>
           <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>Only {lead} can approve.</p>
           <p style={{ margin: 0, color: "var(--ink-2)" }}>
-            They were emailed when {pm} sent it. If it should go to someone else,{" "}
+            {r.leadEmailed ? "They were emailed a link to this page." : "Nobody emailed them about it, so send them the link to this page."}{" "}
+            If it should go to someone else,{" "}
             {d.leads.length ? <a href="#rv-lead" className="link">change the program lead</a> : "a program lead can be added in Settings"}.
           </p>
         </>
@@ -562,7 +570,7 @@ export default function ReviewClient({ token }: { token: string }) {
 
         <div style={{ ...card, padding: "20px 24px", marginBottom: 36 }}>
           <ul style={{ margin: 0, padding: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 6, font: "500 20px/1.3 var(--display)" }}>
-            {summaryLines(d.diff, r.images.length).map((l) => (
+            {summaryLines(d.diff, r.images.length, isNew).map((l) => (
               <li key={l.anchor}><a href={`#${l.anchor}`} style={{ color: "var(--ink)" }}>{l.text}</a></li>
             ))}
           </ul>
