@@ -7,6 +7,7 @@ import { coerceDraft, googleDocId, pdSharingFromResponse, pdSharingProblem, vali
 import { buEmail } from "@/lib/closeout-start";
 import { auth } from "@/auth";
 import { ORGS } from "@/lib/authz";
+import { boardLeadToKeep } from "@/lib/wrapups";
 
 /**
  * The signed-in @bu.edu email, or null. IDENTITY ONLY — it grants nothing: admin
@@ -37,7 +38,7 @@ const fail = (status: number, error: string) => ({ res: Response.json({ error },
 export async function readCloseoutBody(
   req: Request,
   token: string
-): Promise<{ res: Response } | { draft: CloseoutDraft; problems: Problem[] }> {
+): Promise<{ res: Response } | { draft: CloseoutDraft; problems: Problem[]; leadChangedTo: string | null }> {
   const open = await getOpenUploadRequest(token);
   if (!open || open.kind !== "closeout") return fail(410, "This link has expired or was already submitted.");
 
@@ -55,6 +56,11 @@ export async function readCloseoutBody(
   }
   // The current form always shows the client cards, so its saves have "asked" them.
   const draft: CloseoutDraft = { ...coerceDraft((body as { draft?: unknown } | null)?.draft), clientFieldsV: 1 };
+  // An admin changed the lead on the Wrap-ups board after this form loaded: keep
+  // theirs instead of the form's stale copy, and tell the form (leadChangedTo).
+  // ponytail: read-then-write, not one SQL statement; the window is one request.
+  const leadChangedTo = boardLeadToKeep(open.draft, draft.programLead, (body as { leadBase?: unknown } | null)?.leadBase);
+  if (leadChangedTo !== null) draft.programLead = leadChangedTo;
 
   // projectId null: a PM-started close-out for a project not in Atlas yet. Its
   // title/partner/course come from the draft (required), not from a project.
@@ -77,7 +83,7 @@ export async function readCloseoutBody(
     const p = pdSharingProblem(s);
     if (p) problems.push(p);
   }
-  return { draft, problems };
+  return { draft, problems, leadChangedTo };
 }
 
 /** Ask Google, anonymously, whether the PD opens for anyone with the link. */

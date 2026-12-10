@@ -88,6 +88,13 @@ export async function POST(
   if (row?.kind === "closeout") {
     const r = await readCloseoutBody(req, token);
     if ("res" in r) return r.res;
+    // Never send it to a lead the PM isn't looking at: an admin changed it since.
+    if (typeof r.leadChangedTo === "string") {
+      return Response.json(
+        { error: "Spark staff changed your program lead since you opened this form. Check it, then submit again.", lead: r.leadChangedTo, leadChanged: true, problems: r.problems },
+        { status: 409 }
+      );
+    }
     if (hasBlockers(r.problems)) {
       return Response.json(
         { error: "Fix the highlighted problems before submitting.", problems: r.problems },

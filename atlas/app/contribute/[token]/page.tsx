@@ -206,8 +206,12 @@ export default async function ContributePage({ params }: { params: Promise<{ tok
       reportUrl: run?.reportUrl ?? "",
       pdUrl: run?.pdUrl ?? project.pdUrl ?? "",
     };
-    const saved = reqRow.draft && typeof reqRow.draft === "object" && Object.keys(reqRow.draft).length > 0;
-    draft = coerceDraft({ ...clientPrefill, ...(saved ? (reqRow.draft as object) : {}) });
+    // A draft holding only programLead was written by the Wrap-ups board's lead
+    // select before the PM opened the link: still a fresh link, but that lead wins.
+    const stored = reqRow.draft && typeof reqRow.draft === "object" ? (reqRow.draft as Record<string, unknown>) : {};
+    const saved = Object.keys(stored).some((k) => k !== "programLead");
+    const boardLead = typeof stored.programLead === "string" ? stored.programLead : "";
+    draft = coerceDraft({ ...clientPrefill, ...(saved ? stored : {}) });
     if (!saved) {
       const lead = normalizeName(run?.sparkProgramLead ?? "");
       draft = coerceDraft({
@@ -220,7 +224,7 @@ export default async function ContributePage({ params }: { params: Promise<{ tok
         contributors: contributors
           .filter((c) => termsEqual(c.term, term))
           .map((c) => ({ firstName: c.firstName ?? "", lastName: c.lastName ?? "", githubUsername: c.githubUsername ?? "", email: c.email ?? "" })),
-        programLead: (lead && leads.find((l) => normalizeName(l.name) === lead)?.email) || "",
+        programLead: boardLead || (lead && leads.find((l) => normalizeName(l.name) === lead)?.email) || "",
       });
     }
   }

@@ -185,6 +185,20 @@ export default function CloseoutClient({
   const [origin, setOrigin] = useState("");
 
   const draftRef = useRef(draft);
+  // The lead the server last confirmed, sent with every save so a lead an admin
+  // picked on the Wrap-ups board isn't overwritten by this form's older copy.
+  const leadBase = useRef(initialDraft.programLead);
+  const [leadNotice, setLeadNotice] = useState<string | null>(null);
+  const takeLead = (data: { lead?: unknown; leadChanged?: unknown }) => {
+    if (typeof data.lead !== "string") return;
+    leadBase.current = data.lead;
+    if (data.leadChanged) {
+      const lead = data.lead;
+      setDraft((d) => ({ ...d, programLead: lead }));
+      draftRef.current = { ...draftRef.current, programLead: lead };
+      setLeadNotice(`BU Spark! staff changed your program lead to ${leads.find((l) => l.email === lead)?.name ?? "someone else"}.`);
+    }
+  };
   const ver = useRef(0);
   const savedVer = useRef(0);
   const inflight = useRef<Promise<void> | null>(null);
@@ -237,10 +251,11 @@ export default function CloseoutClient({
         const res = await fetch(`${endpoint}/draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draft: body }),
+          body: JSON.stringify({ draft: body, leadBase: leadBase.current }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.status === 410) return markGone(body);
+        takeLead(data);
         if (!res.ok) throw new Error(data.error || `Not saved (error ${res.status}).`);
         savedVer.current = v;
         if (ver.current === v && Array.isArray(data.problems)) setProblems(data.problems);
@@ -264,7 +279,7 @@ export default function CloseoutClient({
         fetch(`${endpoint}/draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ draft: draftRef.current }),
+          body: JSON.stringify({ draft: draftRef.current, leadBase: leadBase.current }),
           keepalive: true,
         });
       } catch { /* best effort */ }
@@ -321,10 +336,16 @@ export default function CloseoutClient({
       const res = await fetch(`${endpoint}/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draft: body }),
+        body: JSON.stringify({ draft: body, leadBase: leadBase.current }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 410) return markGone(body);
+      takeLead(data);
+      if (res.status === 409 && data.leadChanged) {
+        setSubmitError(data.error || "Your program lead changed. Check it, then submit again.");
+        requestAnimationFrame(() => goTo("f-programLead"));
+        return;
+      }
       if (Array.isArray(data.problems) && ver.current === v) setProblems(data.problems);
       if (res.status === 422) {
         setSubmitError(data.error || "Fix the Required fields first.");
@@ -825,6 +846,7 @@ export default function CloseoutClient({
                 </select>
               )}
             </Field>
+            {leadNotice && <p role="status" style={{ fontSize: 13.5, color: "var(--ink)", margin: "8px 0 0" }}>{leadNotice}</p>}
           </div>
 
           <p style={{ margin: 0, color: "var(--ink-3)" }}>

@@ -10,8 +10,8 @@ export const HOME_HREF = {
   /** Match tracker rows: the old inbox URL, which redirects to Add projects, step 3. */
   match: () => "/admin/inbox",
   suggestion: (id: string) => `/admin/suggestions?id=${enc(id)}`,
-  /** Screenshot review still lives on the uploads page (its old URL redirects). */
-  screenshots: (token: string) => `/admin/uploads?token=${enc(token)}`,
+  /** Screenshot review: the review page for that screenshot request. */
+  screenshots: (token: string) => `/admin/closeout/${enc(token)}`,
   /** Completion check failed: the project's History section. */
   checkFailed: (projectId: string) => `/admin/projects/${enc(projectId)}#history`,
   /** A waiting row: that semester on the Wrap-ups board. */
@@ -19,3 +19,4 @@ export const HOME_HREF = {
   /** "N projects are missing info": the Projects list's Missing info view. */
   missingInfo: "/admin/projects?tab=needsInfo",
 } as const;
+
