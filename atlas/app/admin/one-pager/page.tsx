@@ -352,20 +352,23 @@ function Candidates({ list, ids, why, onToggle }: {
         const on = ids.includes(p.id);
         const off = !on && ids.length >= PICKS;
         return (
-          <label key={p.id} style={{ display: "grid", gridTemplateColumns: "20px minmax(0,1fr)", gap: 10, padding: "12px 4px", borderBottom: "1px solid var(--line)", cursor: off ? "default" : "pointer", color: off ? "var(--ink-3)" : undefined }}>
-            <input type="checkbox" style={box} checked={on} disabled={off} onChange={() => onToggle(p.id)} />
-            <span>
-              <span style={{ fontWeight: 600, color: off ? "var(--ink-2)" : undefined }}>{p.title}</span>{" "}
-              <VisibilityLabel value={(VISIBILITIES as readonly string[]).includes(p.visibility ?? "") ? (p.visibility as Visibility) : "hidden"} />{" "}
-              {p.visibility !== "public" && <Tag>not public</Tag>}{" "}
-              {!p.blurb && <Tag>no description</Tag>}{" "}
-              <Link href={`/admin/projects/${encodeURIComponent(p.id)}`} target="_blank" className="link" style={{ fontSize: 13 }}>Open ↗</Link>
+          <label key={p.id} style={{ display: "grid", gridTemplateColumns: "20px minmax(0,1fr) auto", alignItems: "start", gap: "4px 12px", padding: "12px 4px", borderBottom: "1px solid var(--line)", cursor: off ? "default" : "pointer", color: off ? "var(--ink-3)" : undefined }}>
+            <input type="checkbox" style={{ ...box, marginTop: 3 }} checked={on} disabled={off} onChange={() => onToggle(p.id)} />
+            <span style={{ minWidth: 0 }}>
+              <span style={{ fontWeight: 600, color: off ? "var(--ink-2)" : undefined }}>{p.title}</span>
+              {!p.blurb && <> <Tag>no description</Tag></>}
               {why.has(p.id) && <span style={{ display: "block", fontSize: 13, color: "var(--ink-2)" }}>Why: {why.get(p.id)}</span>}
               {p.id === firstBlocked && (
                 <span style={{ display: "block", fontSize: 13 }}>
                   Untick one above to pick this.{!p.blurb && " It has no Public summary to draw on."}
                 </span>
               )}
+            </span>
+            {/* Visibility already says "not public" for Draft and BU-visible; the note
+                under the picks explains what that means for the links. */}
+            <span style={{ display: "flex", gap: 12, alignItems: "center", whiteSpace: "nowrap" }}>
+              <VisibilityLabel value={(VISIBILITIES as readonly string[]).includes(p.visibility ?? "") ? (p.visibility as Visibility) : "hidden"} />
+              <Link href={`/admin/projects/${encodeURIComponent(p.id)}`} target="_blank" className="link" style={{ fontSize: 13 }} aria-label={`Open ${p.title} in a new tab`}>Open ↗</Link>
             </span>
           </label>
         );
