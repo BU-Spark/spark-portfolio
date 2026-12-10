@@ -308,7 +308,8 @@ export default function Gallery({
   // Mobile-only collapse of the filter sidebar (always visible on desktop via
   // CSS). Starts closed on both server + client → no hydration mismatch.
   const [showFilters, setShowFilters] = useState(false);
-  const f = useFilters(projects, initialFilters, view);
+  const courseNames = settings.courseNames;
+  const f = useFilters(projects, initialFilters, view, courseNames);
   const counts: FacetCounts = f.counts;
   // Program facet is grouped by friendly program NAME (one row per program, not
   // per course code — several codes map to one name). The label shows the codes,
@@ -320,12 +321,12 @@ export default function Gallery({
     new Set([...projects.flatMap((p) => projectTerms(p)), ...f.terms]),
   ).sort((a, b) => termRank(a) - termRank(b));
   const programOptions = Array.from(
-    new Set(projects.flatMap((p) => projectProgramLabels(p))),
+    new Set(projects.flatMap((p) => projectProgramLabels(p, courseNames))),
   ).sort();
   const codesByLabel = new Map<string, string[]>();
   projects.forEach((p) =>
     p.runs.forEach((r) => {
-      const label = courseLabel(r.course);
+      const label = courseLabel(r.course, courseNames);
       const code = courseCode(r.course);
       const arr = codesByLabel.get(label) ?? [];
       if (code && !arr.includes(code)) arr.push(code);
@@ -920,6 +921,7 @@ export default function Gallery({
                         ratio="54 / 40"
                         label={false}
                         badgeField={thumbBadge}
+                        courseNames={courseNames}
                       />
                     </div>
                     <div style={{ minWidth: 0 }}>
@@ -999,7 +1001,7 @@ export default function Gallery({
                     >
                       {[
                         p.clientType,
-                        projectPrograms(p).map((c) => courseLabel(c)).join(" / "),
+                        projectPrograms(p).map((c) => courseLabel(c, courseNames)).join(" / "),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -1047,7 +1049,7 @@ export default function Gallery({
                   }}
                 >
                   <div style={{ position: "relative" }}>
-                    <Thumb project={p} ratio="4 / 3" badgeField={thumbBadge} />
+                    <Thumb project={p} ratio="4 / 3" badgeField={thumbBadge} courseNames={courseNames} />
                     {p.featured && (
                       <FeaturedBadge
                         style={{

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { missingInfo, normalizeAliases, parseAliases, projectTerms, termRank } from "./project";
-import { SPARK_TERMS } from "./data";
+import { missingInfo, normalizeAliases, parseAliases, projectProgramLabels, projectTerms, termRank } from "./project";
+import { SPARK_TERMS, cleanCourseNames } from "./data";
 import type { Project, Run } from "./types";
 
 function run(over: Partial<Run> = {}): Run {
@@ -89,5 +89,20 @@ describe("parseAliases", () => {
     expect(parseAliases(Array(21).fill("a"))).toHaveProperty("error");
     expect(parseAliases(["a".repeat(201)])).toHaveProperty("error");
     expect(parseAliases(["ok"])).toEqual({ aliases: ["ok"] });
+  });
+});
+
+describe("program names", () => {
+  it("projectProgramLabels uses the Settings overrides, falling back to the built-in names", () => {
+    const p = project({ runs: [run({ course: "DD4G" }), run({ course: "DS519" }), run({ course: "CS501" })] });
+    expect(projectProgramLabels(p)).toEqual(["Data Days 4 Good", "Spark! Software Engineering Practicum", "CS501"]);
+    expect(projectProgramLabels(p, { DD4G: "Data Days for Good", CS501: "Web Apps" })).toEqual([
+      "Data Days for Good", "Spark! Software Engineering Practicum", "Web Apps",
+    ]);
+  });
+  it("cleanCourseNames keeps real overrides only", () => {
+    expect(cleanCourseNames({ " DD4G ": " DD 4 Good ", DS519: "Spark! Software Engineering Practicum", X: " ", Y: 3 })).toEqual({ DD4G: "DD 4 Good" });
+    expect(cleanCourseNames(["a"])).toEqual({});
+    expect(cleanCourseNames(null)).toEqual({});
   });
 });

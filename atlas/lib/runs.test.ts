@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyRunDeliverables, deliverableRuns, httpUrl, mergeRunLists, parseRunInput, projectRun } from "./runs";
+import { applyRunDeliverables, deliverableRuns, httpUrl, mergeRunLists, parseRunInput, projectRun, withoutPerson } from "./runs";
 import type { Run } from "./types";
 
 const P = "https://example.org/slides";
@@ -124,5 +124,22 @@ describe("applyRunDeliverables", () => {
   it("no term, or nothing changed → null", () => {
     expect(applyRunDeliverables([fall], "", links, { fillOnly: false, course: "" })).toBeNull();
     expect(applyRunDeliverables([fall], "Fall 2025", { presentationUrl: "https://old.org/p", reportUrl: "" }, { fillOnly: false, course: "" })).toBeNull();
+  });
+});
+
+describe("withoutPerson", () => {
+  it("clears every role and instructor entry that names them, on every run", () => {
+    const runs = [
+      { ...adminRun, pm: " pm  person ", eir: "Pm Person" },
+      { ...adminRun, term: "Spring 2026", pm: "Someone Else", classInstructors: ["PM Person", "Instructor Person"] },
+    ];
+    const { runs: next, removed } = withoutPerson(runs, new Set(["pm person"]));
+    expect(removed).toBe(3);
+    expect(next[0]).toMatchObject({ pm: null, eir: null, eirIsInstructor: false, tpm: "Tpm Person" });
+    expect(next[1]).toMatchObject({ pm: "Someone Else", classInstructors: ["Instructor Person"] });
+    expect(runs[0].pm).toBe(" pm  person "); // input untouched
+  });
+  it("reports 0 when they hold nothing", () => {
+    expect(withoutPerson([adminRun], new Set(["nobody"])).removed).toBe(0);
   });
 });

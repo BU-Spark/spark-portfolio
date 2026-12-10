@@ -102,6 +102,7 @@ export default async function ProjectPage({
       <ProjectView
         project={project}
         viewerEmail={viewerEmail}
+        courseNames={settings.courseNames}
         // Signed-in @bu.edu viewers can suggest a correction. Mounted server-side on
         // the session so an anonymous visitor never receives the form at all; the
         // API re-checks the session regardless. Only id + title cross to the client.

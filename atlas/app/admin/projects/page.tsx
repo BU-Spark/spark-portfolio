@@ -172,6 +172,7 @@ export default function ProjectsPage() {
   const [wrapUps, setWrapUps] = useState<Record<string, ListWrapUp>>({});
   const [wrapFailed, setWrapFailed] = useState(false);
   const [people, setPeople] = useState<{ name: string; aliases: string[] }[]>([]);
+  const [courseNames, setCourseNames] = useState<Record<string, string> | undefined>(undefined);
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   // State, not a ref: the save effect must first run with the restored values in
   // hand, or it would write the defaults over what was just read.
@@ -208,6 +209,11 @@ export default function ProjectsPage() {
     fetch("/api/people")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d?.people) setPeople(d.people); })
+      .catch(() => {});
+    // Program names edited in Settings → Lists; without them the codes' defaults show.
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d?.courseNames) setCourseNames(d.courseNames); })
       .catch(() => {});
   }, []);
 
@@ -274,8 +280,9 @@ export default function ProjectsPage() {
       isMine,
       isTeam: (p: Project) => (p.ownerOrg ?? "spark") === actor?.org,
       missing: (p: Project): readonly MissingField[] => missingById.get(p.id) ?? [],
+      courseNames,
     }),
-    [canonical, isMine, actor?.org, missingById]
+    [canonical, isMine, actor?.org, missingById, courseNames]
   );
 
   const options = useMemo(() => {
@@ -287,7 +294,7 @@ export default function ProjectsPage() {
       if (p.clientType) s.ctype.add(p.clientType);
       for (const t of p.topics ?? []) s.topic.add(t);
       s.org.add(p.ownerOrg ?? "spark");
-      for (const l of projectProgramLabels(p)) s.prog.add(l);
+      for (const l of projectProgramLabels(p, courseNames)) s.prog.add(l);
       for (const r of p.runs) {
         if (r.term) s.term.add(r.term);
         s.disc.add(r.discipline || "Misc");
@@ -303,7 +310,7 @@ export default function ProjectsPage() {
       disc: sorted(s.disc), prog: sorted(s.prog), ctype: sorted(s.ctype), topic: sorted(s.topic),
       org: sorted(s.org), lead: sorted(s.lead), pm: sorted(s.pm), tpm: sorted(s.tpm),
     };
-  }, [projects, canonical]);
+  }, [projects, canonical, courseNames]);
 
   const filtered = useMemo(() => projects.filter((p) => matchesFilters(p, filters, ctx)), [projects, filters, ctx]);
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));

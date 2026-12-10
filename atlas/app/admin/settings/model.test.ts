@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { teamRows, toItems, vocabEdits, withLead } from "./model";
+import { programEdits, programRows, sameNames, teamRows, toItems, vocabEdits, withLead } from "./model";
 
 const admins = [
   { id: 1, email: "b.tran@bu.edu", name: "b.tran", org: "spark", isSuper: false },
@@ -43,5 +43,32 @@ describe("vocabEdits", () => {
     expect(vocabEdits([{ orig: "UX", value: " " }], "discipline").error).toMatch(/blank/);
     expect(vocabEdits([...toItems(["UX"]), { orig: null, value: "ux" }], "discipline").error).toMatch(/twice/);
     expect(vocabEdits([{ orig: "A", value: "C" }, { orig: "B", value: "A" }], "topic").error).toMatch(/on its own/);
+  });
+});
+
+describe("programs", () => {
+  const defaults = { DD4G: "Data Days 4 Good", DS519: "Spark! SWE" };
+  it("lists built-in codes with saved names, then added codes", () => {
+    expect(programRows(defaults, { DS519: "Software Practicum", CS501: "Web Apps" })).toEqual([
+      { code: "DD4G", name: "Data Days 4 Good", isDefault: true },
+      { code: "DS519", name: "Software Practicum", isDefault: true },
+      { code: "CS501", name: "Web Apps", isDefault: false },
+    ]);
+  });
+  it("stores only renamed built-ins and added codes; a reset or untouched row stores nothing", () => {
+    const rows = programRows(defaults);
+    rows[0].name = " Data Days for Good ";
+    rows.push({ code: " CS501 ", name: "Web Apps", isDefault: false }, { code: "", name: "", isDefault: false });
+    expect(programEdits(rows, defaults)).toEqual({ courseNames: { DD4G: "Data Days for Good", CS501: "Web Apps" }, error: null });
+    expect(programEdits(programRows(defaults), defaults).courseNames).toEqual({});
+  });
+  it("refuses blanks, a name without a code, and a code twice", () => {
+    expect(programEdits([{ code: "DD4G", name: " ", isDefault: true }], defaults).error).toMatch(/Reset/);
+    expect(programEdits([{ code: "", name: "X", isDefault: false }], defaults).error).toMatch(/course code/);
+    expect(programEdits([...programRows(defaults), { code: "dd 4g", name: "X", isDefault: false }], defaults).error).toMatch(/twice/);
+  });
+  it("compares overrides regardless of order", () => {
+    expect(sameNames({ a: "1", b: "2" }, { b: "2", a: "1" })).toBe(true);
+    expect(sameNames({ a: "1" }, undefined)).toBe(false);
   });
 });

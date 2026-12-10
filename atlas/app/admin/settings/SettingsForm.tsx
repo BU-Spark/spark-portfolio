@@ -5,11 +5,11 @@
 // after the lists themselves are saved.
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { FacetKey, GallerySettings } from "@/lib/types";
-import { COURSE_NAMES } from "@/lib/data";
+import { COURSE_NAMES, cleanCourseNames } from "@/lib/data";
 import { useActor } from "@/components/admin/ActorContext";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
 import { ConfirmDialog, LoadState, SaveBar, monoLabel } from "@/components/ui";
-import { plural, toItems, vocabEdits, type VocabItem } from "./model";
+import { plural, programEdits, programRows, sameNames, toItems, vocabEdits, type ProgramRow, type VocabItem } from "./model";
 
 export type SettingsTab = "lists" | "gallery";
 type ListKey = "disciplines" | "clientTypes" | "topics";
@@ -79,6 +79,7 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   const [saved, setSaved] = useState<GallerySettings | null>(null);
   const [s, setS] = useState<GallerySettings | null>(null);
   const [items, setItems] = useState<Items | null>(null);
+  const [programs, setPrograms] = useState<ProgramRow[] | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -99,7 +100,7 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
       if (!r.ok) throw new Error();
       const got: GallerySettings = await r.json();
       const norm = { ...got, programs: got.programs ?? [], facetOrder: facetOrder(got) };
-      setSaved(norm); setS(norm); setItems(itemsFrom(norm));
+      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames));
     } catch {
       setFailed(true);
     }
@@ -112,23 +113,27 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
     () => (items ? LISTS.map((l) => ({ ...l, ...vocabEdits(items[l.key], l.noun) })) : []),
     [items]
   );
+  const progEdit = useMemo(() => programEdits(programs ?? [], COURSE_NAMES), [programs]);
   const next: GallerySettings | null = s && items
     ? {
         ...s,
+        courseNames: progEdit.courseNames,
         disciplines: edits[0].values,
         clientTypes: edits[1].values,
         topics: [...edits[2].values.filter((t) => t.toLowerCase() !== OTHER.toLowerCase()), OTHER],
       }
     : null;
   const savedTopics = saved ? [...(saved.topics ?? []).filter((t) => t !== OTHER), OTHER] : [];
-  const listsChanged = !!next && !!saved &&
-    JSON.stringify([next.disciplines, next.clientTypes, next.topics]) !== JSON.stringify([saved.disciplines, saved.clientTypes, savedTopics]);
+  const programsChanged = !!next && !!saved && !sameNames(next.courseNames, cleanCourseNames(saved.courseNames));
+  const listsChanged = programsChanged || (!!next && !!saved &&
+    JSON.stringify([next.disciplines, next.clientTypes, next.topics]) !== JSON.stringify([saved.disciplines, saved.clientTypes, savedTopics]));
   const galleryChanged = !!next && !!saved &&
     JSON.stringify([next.intro, next.heroStats, next.facetOrder, next.showFacets, next.thumbBadge]) !==
     JSON.stringify([saved.intro, saved.heroStats, saved.facetOrder, saved.showFacets, saved.thumbBadge]);
   const dirty = canEdit && (listsChanged || galleryChanged);
   const blocked =
     edits.find((e) => e.error)?.error ??
+    progEdit.error ??
     (edits.find((e) => e.values.length === 0 && e.key !== "topics") ? `Keep at least one ${edits.find((e) => !e.values.length)!.noun}.` : null);
 
   const applyRenames = async (renames: { list: ListKey; from: string; to: string }[]): Promise<string> => {
@@ -157,9 +162,9 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error ?? "the server said no");
       const norm = { ...d.settings, programs: d.settings.programs ?? [], facetOrder: facetOrder(d.settings) } as GallerySettings;
-      setSaved(norm); setS(norm); setItems(itemsFrom(norm));
+      setSaved(norm); setS(norm); setItems(itemsFrom(norm)); setPrograms(programRows(COURSE_NAMES, norm.courseNames));
       const note = await applyRenames(renames);
-      setSavedNote(`${note}${listsChanged && !galleryChanged ? "Nobody was emailed." : "The public gallery shows this now."}`);
+      setSavedNote(`${note}${listsChanged && !galleryChanged && !programsChanged ? "Nobody was emailed." : "The public gallery shows this now. Nobody was emailed."}`);
       setSavedAt(new Date());
       loadUsage();
       return true;
@@ -188,7 +193,7 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   const changed = [listsChanged && "Lists", galleryChanged && "Public gallery"].filter((x): x is string => !!x);
   const { dialog } = useUnsavedGuard(dirty, { onSave: save, changed });
 
-  if (!s || !items || !next) {
+  if (!s || !items || !programs || !next) {
     return <LoadState status={failed ? "error" : "loading"} what="settings" onRetry={load} />;
   }
 
@@ -205,7 +210,6 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   const setFacets = (shownKeys: FacetKey[], show: Record<FacetKey, boolean>) =>
     setS({ ...s, facetOrder: [...shownKeys, ...ALL_FACETS.filter((k) => !shownKeys.includes(k))], showFacets: show });
   const intro = s.intro ?? { eyebrow: "", heading: "", body: "" };
-  const programs = [...new Set(Object.values({ ...COURSE_NAMES, ...(s.courseNames ?? {}) }))].sort();
 
   const lists = (
     <>
@@ -252,8 +256,8 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
               </div>
             </section>
           );
-          // Programs sit second, as in the design: read-only, derived from course codes.
-          return li === 0 ? [card_, <ProgramsCard key="programs" programs={programs} />] : card_;
+          // Programs sit second, as in the design.
+          return li === 0 ? [card_, <ProgramsCard key="programs" rows={programs} onChange={setPrograms} />] : card_;
         })}
       </div>
       <p style={{ margin: "12px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
@@ -409,20 +413,50 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
   );
 }
 
-function ProgramsCard({ programs }: { programs: string[] }) {
+// Course code → program name. Built-in names (COURSE_NAMES) can be renamed and
+// reset; added codes can be deleted. Saved as settings.courseNames with the rest.
+function ProgramsCard({ rows, onChange }: { rows: ProgramRow[]; onChange: (rows: ProgramRow[]) => void }) {
+  const set = (i: number, patch: Partial<ProgramRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const codeLabel: CSSProperties = { font: "400 12px var(--mono)", color: "var(--ink-2)", padding: "0 6px", overflowWrap: "anywhere" };
   return (
     <section style={card} aria-labelledby="ls-programs">
       <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--line)", display: "flex", justifyContent: "space-between" }}>
         <h2 id="ls-programs" style={{ margin: 0, font: "600 16px var(--display)" }}>Programs</h2>
-        <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)" }}>{programs.length}</span>
+        <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)" }}>{new Set(rows.map((r) => r.name.trim()).filter(Boolean)).size}</span>
       </div>
-      {programs.map((p) => (
-        <div key={p} style={{ ...itemRow, gridTemplateColumns: "1fr" }}>
-          <span style={{ padding: "0 6px", lineHeight: "32px" }}>{p}</span>
-        </div>
-      ))}
-      <p style={{ margin: 0, padding: "8px 16px", fontSize: 13, color: "var(--ink-3)" }}>
-        Programs come from each semester&rsquo;s course code, so they can&rsquo;t be edited here. A new course code shows up as its own program.
+      {rows.map((r, i) => {
+        const builtIn = r.isDefault ? COURSE_NAMES[r.code] : undefined;
+        return (
+          <div key={i} style={itemRow}>
+            <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+              {r.isDefault ? (
+                <span style={codeLabel}>{r.code}</span>
+              ) : (
+                <input aria-label={`Course code ${i + 1}`} placeholder="Course code" style={{ ...inlineInput, height: 24, font: "400 12px var(--mono)" }}
+                  value={r.code} onChange={(e) => set(i, { code: e.target.value })} />
+              )}
+              <input aria-label={`Program name for ${r.code || `row ${i + 1}`}`} placeholder="Program name" style={inlineInput}
+                value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
+            </div>
+            {builtIn !== undefined ? (
+              r.name !== builtIn ? (
+                <button type="button" className="tlink" style={{ fontSize: 13 }} aria-label={`Reset ${r.code} to ${builtIn}`}
+                  onClick={() => set(i, { name: builtIn })}>Reset</button>
+              ) : <span />
+            ) : (
+              <button type="button" style={iconBtn} aria-label={`Delete ${r.code || "this program"}`}
+                onClick={() => onChange(rows.filter((_, j) => j !== i))}>×</button>
+            )}
+          </div>
+        );
+      })}
+      <div style={{ padding: "8px 16px" }}>
+        <button type="button" style={addLink} onClick={() => onChange([...rows, { code: "", name: "", isDefault: false }])}>
+          + Add a program
+        </button>
+      </div>
+      <p style={{ margin: 0, padding: "0 16px 8px", fontSize: 13, color: "var(--ink-3)" }}>
+        Each semester&rsquo;s course code shows as its program name on the gallery filters, cards and project pages. Projects keep their codes; a code with no name here shows as itself.
       </p>
     </section>
   );

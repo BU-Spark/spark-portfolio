@@ -2,7 +2,8 @@
 // Settings → Team (design: team.html). One table of admins with a "Program lead"
 // tick, plus any program lead who can't sign in. Leads stay stored where they
 // were (settings.programLeads, written by PUT /api/settings, super-only); admins
-// in `users` (POST /api/users any admin into their own team, DELETE super-only).
+// in `users` (POST /api/users any admin into their own team; PATCH name/team and
+// DELETE /api/users/[id] super-only).
 // Everything here is presentation: the routes enforce the same rules.
 import { useCallback, useEffect, useState } from "react";
 import { orgLabel, useActor } from "@/components/admin/ActorContext";
@@ -32,8 +33,10 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
   const [result, setResult] = useState<Result | null>(null);
   useEffect(() => { if (!active) setResult(null); }, [active]);
   const [busy, setBusy] = useState(false);
-  // Inline "name PMs will see" form, for making someone a lead or renaming one.
-  const [leadForm, setLeadForm] = useState<{ email: string; name: string; adding: boolean } | null>(null);
+  // Inline name form: making someone a lead or renaming one ("name PMs will see"),
+  // or, with adminId, renaming an admin who isn't a lead (their name in `users`).
+  const [leadForm, setLeadForm] = useState<{ email: string; name: string; adding: boolean; adminId?: number } | null>(null);
+  const [move, setMove] = useState<{ row: TeamRow; org: string } | null>(null);
   const [unlead, setUnlead] = useState<TeamRow | null>(null);
   const [del, setDel] = useState<TeamRow | null>(null);
   const [dialogError, setDialogError] = useState("");
@@ -74,10 +77,43 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
     }
   };
 
+  const patchAdmin = async (adminId: number, patch: { name?: string; org?: string }, done: Result): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/users/${adminId}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Not saved. Try again.");
+      setResult(done);
+      await load();
+      return true;
+    } catch (e) {
+      setResult({ title: e instanceof Error ? e.message : "Not saved. Try again.", tone: "error" });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doMove = async () => {
+    if (!move?.row.adminId) return;
+    const ok = await patchAdmin(move.row.adminId, { org: move.org }, {
+      title: `${move.row.name} is now on ${orgLabel(move.org)}.`,
+      body: `They can edit ${orgLabel(move.org)} projects only. Nobody was emailed.`,
+      tone: "neutral",
+    });
+    if (ok) setMove(null);
+    else setDialogError("Not saved. Try again.");
+  };
+
   const submitLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!data || !leadForm?.name.trim()) return;
     const name = leadForm.name.trim();
+    if (leadForm.adminId !== undefined) {
+      if (await patchAdmin(leadForm.adminId, { name }, { title: `Saved. They show as "${name}".`, body: "Nobody was emailed.", tone: "neutral" })) setLeadForm(null);
+      return;
+    }
     const ok = await saveLeads(withLead(data.leads, leadForm.email, name), {
       title: leadForm.adding ? `${name} is now a program lead.` : `Saved. PMs now see "${name}".`,
       body: "Nobody was emailed.",
@@ -147,7 +183,7 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
     <>
       <p style={{ margin: "0 0 16px", color: "var(--ink-2)", maxWidth: 680 }}>
         Everyone here is an admin. Tick &ldquo;Program lead&rdquo; for people who sign off wrap-ups and decide who sees a project.
-        {!isSuper && " Only super admins can change program leads or delete admins."}
+        {!isSuper && " Only super admins can change program leads, change an admin's name or team, or delete admins."}
       </p>
       {result && (
         <div style={{ marginBottom: 16 }}>
@@ -178,7 +214,15 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
                     )}
                   </span>
                   <span role="cell" style={{ color: "var(--ink-2)", whiteSpace: "nowrap" }}>{r.email}</span>
-                  <span role="cell" style={{ whiteSpace: "nowrap" }}>{r.isSuper ? "All teams" : r.org ? orgLabel(r.org) : "—"}</span>
+                  <span role="cell" style={{ whiteSpace: "nowrap" }}>
+                    {isSuper && r.adminId !== null && !r.isSuper && r.org ? (
+                      <select className="fld" aria-label={`${r.name}'s team`} value={r.org} disabled={busy}
+                        onChange={(e) => { setDialogError(""); setMove({ row: r, org: e.target.value }); }}>
+                        <option value="spark">Spark!</option>
+                        <option value="cds">CDS</option>
+                      </select>
+                    ) : r.isSuper ? "All teams" : r.org ? orgLabel(r.org) : "—"}
+                  </span>
                   <span role="cell">
                     <input
                       type="checkbox" style={check} checked={r.isLead || leadForm?.email === r.email}
@@ -196,8 +240,8 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
                   <span role="cell" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
                     {leadForm?.email === r.email ? (
                       <form onSubmit={submitLead} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        <label htmlFor={`ln-${r.key}`} style={srOnly}>Name PMs will see</label>
-                        <input id={`ln-${r.key}`} className="fld" autoFocus value={leadForm.name} placeholder="Name PMs will see"
+                        <label htmlFor={`ln-${r.key}`} style={srOnly}>{leadForm.adminId !== undefined ? "Name" : "Name PMs will see"}</label>
+                        <input id={`ln-${r.key}`} className="fld" autoFocus value={leadForm.name} placeholder={leadForm.adminId !== undefined ? "Name" : "Name PMs will see"}
                           onChange={(e) => setLeadForm({ ...leadForm, name: e.target.value })} style={{ width: 150 }} />
                         <button type="submit" className="btn btn-primary" disabled={busy || !leadForm.name.trim()}>Save</button>
                         <button type="button" className="btn btn-secondary" onClick={() => setLeadForm(null)}>Cancel</button>
@@ -207,6 +251,9 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
                         {otherTeam(r) && <><LockIcon /> Another team</>}
                         {isSuper && r.isLead && (
                           <button type="button" className="tlink" onClick={() => setLeadForm({ email: r.email, name: r.name, adding: false })}>Edit name</button>
+                        )}
+                        {isSuper && !r.isLead && r.adminId !== null && (
+                          <button type="button" className="tlink" onClick={() => setLeadForm({ email: r.email, name: r.name, adding: false, adminId: r.adminId! })}>Edit name</button>
                         )}
                         {isSuper && r.cannotSignIn === "not_admin" && (
                           <button type="button" className="tlink" onClick={() => { setEmail(r.email); document.getElementById("st-em")?.focus(); }}>Add as admin</button>
@@ -251,6 +298,14 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
         confirmLabel="Stop being program lead"
         busy={busy} error={dialogError || undefined}
         onConfirm={() => unlead && stopLead(unlead)} onCancel={() => setUnlead(null)}
+      />
+      <ConfirmDialog
+        open={!!move}
+        title={move ? `Move ${move.row.name} to ${orgLabel(move.org)}?` : ""}
+        body={move ? `They can then edit ${orgLabel(move.org)} projects only, not ${orgLabel(move.row.org ?? "")} ones. Nobody is emailed. You can move them back here.` : null}
+        confirmLabel={move ? `Move to ${orgLabel(move.org)}` : "Move"}
+        busy={busy} error={dialogError || undefined}
+        onConfirm={doMove} onCancel={() => setMove(null)}
       />
       <ConfirmDialog
         open={!!del}

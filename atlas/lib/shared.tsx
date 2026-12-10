@@ -33,12 +33,15 @@ export function Thumb({
   rounded = 0,
   label = true,
   badgeField = "discipline",
+  courseNames,
 }: {
   project: Project;
   ratio?: string;
   rounded?: number;
   label?: boolean;
   badgeField?: "discipline" | "course" | "program";
+  /** GallerySettings.courseNames, so a "program" badge uses the edited names. */
+  courseNames?: Record<string, string>;
 }) {
   const pd = primaryDiscipline(project);
   const color = disciplineColor(pd);
@@ -54,7 +57,7 @@ export function Thumb({
     badgeField === "course"
       ? primaryCourseCode(project) || disciplineAbbr
       : badgeField === "program"
-        ? courseLabel(primaryRun(project)?.course || "") || disciplineAbbr
+        ? courseLabel(primaryRun(project)?.course || "", courseNames) || disciplineAbbr
         : disciplineAbbr;
   // Up to 3 topic pills at the bottom-left; the rest collapse into a "+N".
   const topics = project.topics ?? [];
@@ -241,7 +244,10 @@ export function useFilters(
   projects: Project[],
   initial: InitialFilters = {},
   // The view is owned by the caller but participates in the shareable URL.
-  view?: "grid" | "list"
+  view?: "grid" | "list",
+  // GallerySettings.courseNames: program options, counts and filtering all name
+  // programs the same way.
+  courseNames?: Record<string, string>
 ) {
   const [query, setQuery] = useState(initial.query ?? "");
   const [disciplines, setDisciplines] = useState<Set<string>>(
@@ -294,7 +300,7 @@ export function useFilters(
     const q = query.trim().toLowerCase();
     let list = projects.filter((p) => {
       const pd = projectDisciplines(p);
-      const pp = projectProgramLabels(p);
+      const pp = projectProgramLabels(p, courseNames);
       const pt = projectTerms(p);
       if (disciplines.size && !pd.some((d) => disciplines.has(d))) return false;
       if (programs.size && !pp.some((x) => programs.has(x))) return false;
@@ -330,7 +336,7 @@ export function useFilters(
       );
     }
     return list;
-  }, [projects, query, disciplines, programs, clientTypes, terms, topics, sort]);
+  }, [projects, query, disciplines, programs, clientTypes, terms, topics, sort, courseNames]);
 
   // Counts over the full dataset. A project contributes once per unique facet
   // value across its runs (not re-narrowed by other active filters).
@@ -347,13 +353,13 @@ export function useFilters(
     };
     projects.forEach((p) => {
       projectDisciplines(p).forEach((d) => bump(c.discipline, d));
-      projectProgramLabels(p).forEach((x) => bump(c.program, x));
+      projectProgramLabels(p, courseNames).forEach((x) => bump(c.program, x));
       projectTerms(p).forEach((t) => bump(c.term, t));
       (p.topics ?? []).forEach((t) => bump(c.topic, t));
       bump(c.clientType, p.clientType);
     });
     return c;
-  }, [projects]);
+  }, [projects, courseNames]);
 
   const activeCount =
     (query ? 1 : 0) +
