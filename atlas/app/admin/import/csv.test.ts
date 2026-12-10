@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasProjectColumn, mapHeaders, parseCSV, parseRows } from "./csv";
+import { applyChoices, hasProjectColumn, mapHeaders, parseCSV, parseLines, parseRows } from "./csv";
 
 describe("CSV header mapping", () => {
   it("imports the PM tracker's own export", () => {
@@ -34,5 +34,13 @@ describe("CSV header mapping", () => {
 
   it("flags a file with no project column", () => {
     expect(hasProjectColumn(mapHeaders(["Name", "PM"]))).toBe(false);
+  });
+
+  it("maps a column the admin chose, never onto a field another column holds", () => {
+    const raw = [["Name", "Staff POC", "PM", "Notes"], ["Food Map", "M. Chen", "Ana", "x"]];
+    const keys = applyChoices(mapHeaders(raw[0]), { 0: "project", 1: "pm", 3: "skip" });
+    expect(keys).toEqual(["project", null, "pm", null]);
+    expect(hasProjectColumn(keys)).toBe(true);
+    expect(parseLines(raw, keys)).toEqual([{ row: { project: "Food Map", pm: "Ana" }, line: 2 }]);
   });
 });
