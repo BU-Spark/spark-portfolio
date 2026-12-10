@@ -14,7 +14,6 @@ import { answeredClientQuestions, hasBlockers } from "@/lib/closeout";
 import { newProjectRun, pmNameFor } from "@/lib/closeout-start";
 import { clientName, clientTitle } from "@/lib/project-title";
 import { emailConfigured, sendWrapUpNotice } from "@/lib/email";
-import { BU_VISIBLE, type Visibility } from "@/lib/data";
 
 export async function POST(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -101,10 +100,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       await sendWrapUpNotice({
         kind: "approved",
         to,
-        url: `${baseUrl(req)}/projects/${encodeURIComponent(r.projectId)}`,
+        // The PM's own read-only signed-off view, not the project page: that one is
+        // not open to them until someone decides who sees the project.
+        url: `${baseUrl(req)}/contribute/${encodeURIComponent(token)}`,
         projectTitle: p?.title || (target.kind === "create" ? target.title : draft.title) || "your project",
         term: c.request.term,
-        visible: !!p && BU_VISIBLE.includes(p.visibility as Visibility),
+        fromName: c.leadName && c.leadName.includes("@") ? null : c.leadName,
       })
     ).sent;
   }

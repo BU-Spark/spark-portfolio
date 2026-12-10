@@ -50,6 +50,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     kind: "closeout" as const,
     term: c.request.term,
     note,
+    // A name, never an address (leadName falls back to the lead's email).
+    fromName: c.leadName && !c.leadName.includes("@") ? c.leadName : null,
   };
   const sends = await sendUploadInvites([invite]);
   const [row] = await recordSends([{ id: c.project?.id ?? token, title: c.project?.title ?? (c.draft.title || "your project"), to, token }], sends, markUploadRequestEmailed);

@@ -160,7 +160,7 @@ export async function POST(req: Request) {
       to: pmEmail,
       token,
       url,
-      invite: { to: pmEmail, url, projectTitle: project.title, expiresAt, kind: "closeout", term },
+      invite: { to: pmEmail, url, projectTitle: project.title, expiresAt, kind: "closeout", term, toName: row.pm },
     });
   }
 
