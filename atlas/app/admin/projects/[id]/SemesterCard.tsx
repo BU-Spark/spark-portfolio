@@ -181,11 +181,11 @@ export function SemesterCard({
             </div>
             {contribs.length > 0 ? (
               <div className="pp-people">
-                <span style={head}>First name</span>
-                <span style={head}>Last name</span>
-                <span style={head}>GitHub</span>
-                <span style={head}>BU email</span>
-                <span />
+                <span className="pp-colhead" style={head}>First name</span>
+                <span className="pp-colhead" style={head}>Last name</span>
+                <span className="pp-colhead" style={head}>GitHub</span>
+                <span className="pp-colhead" style={head}>BU email</span>
+                <span className="pp-colhead" />
                 {contribs.map(({ row, at }, n) => (
                   <ContribInputs key={at} n={n + 1} row={row} disabled={disabled}
                     onChange={(p) => onContrib(at, p)} onDelete={() => onContribDelete(at)} />
@@ -243,13 +243,13 @@ export function ContribInputs({ n, row, disabled, onChange, onDelete }: {
   const name = [row.firstName, row.lastName].filter(Boolean).join(" ") || `contributor ${n}`;
   return (
     <>
-      <input className="fld" aria-label={`Contributor ${n} first name`} value={row.firstName} disabled={disabled}
+      <input className="fld" aria-label={`Contributor ${n} first name`} placeholder="First name" value={row.firstName} disabled={disabled}
         onChange={(e) => onChange({ firstName: e.target.value })} />
-      <input className="fld" aria-label={`Contributor ${n} last name`} value={row.lastName} disabled={disabled}
+      <input className="fld" aria-label={`Contributor ${n} last name`} placeholder="Last name" value={row.lastName} disabled={disabled}
         onChange={(e) => onChange({ lastName: e.target.value })} />
-      <input className="fld" aria-label={`Contributor ${n} GitHub`} value={row.githubUsername} disabled={disabled}
+      <input className="fld" aria-label={`Contributor ${n} GitHub`} placeholder="GitHub" value={row.githubUsername} disabled={disabled}
         style={monoUrl} onChange={(e) => onChange({ githubUsername: e.target.value })} />
-      <input className="fld" type="email" aria-label={`Contributor ${n} BU email`} value={row.email} disabled={disabled}
+      <input className="fld" type="email" aria-label={`Contributor ${n} BU email`} placeholder="BU email" value={row.email} disabled={disabled}
         onChange={(e) => onChange({ email: e.target.value })} />
       <button type="button" style={xBtn} disabled={disabled} aria-label={`Delete ${name}`} onClick={onDelete}>×</button>
     </>

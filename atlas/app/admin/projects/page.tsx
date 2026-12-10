@@ -45,9 +45,15 @@ const DONE: Record<VisTarget, string> = {
 type Result = { title: ReactNode; body?: ReactNode; tone: "success" | "neutral" | "error" } | null;
 
 // ── Styles (from projects.html) ─────────────────────────────────────────────
-const GRID = "20px 24px minmax(0,1.6fr) 130px 104px 180px minmax(0,1fr) 36px";
+// One grid for the whole table; each row is a subgrid of it (as closeout/parts.tsx),
+// so Semesters, Who can see it and Wrap-up are as wide as their widest cell. The
+// first and last tracks carry the row's 16px side padding (a subgrid's padding
+// sits in its edge tracks): 36px = 16 + 20 checkbox, 52px = 36 menu + 16. The
+// title and Missing info mins keep them readable at 901-1100px, where the auto
+// columns take their content width first.
+const GRID = "36px 24px minmax(180px,1.6fr) fit-content(190px) auto fit-content(260px) minmax(110px,1fr) 52px";
 const rowBase: CSSProperties = {
-  display: "grid", gridTemplateColumns: GRID, gap: 12, alignItems: "center", padding: "11px 16px",
+  display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center", padding: "11px 16px",
   borderBottom: "1px solid var(--line-soft)",
 };
 const check: CSSProperties = { width: 16, height: 16, accentColor: "var(--teal-deep)", margin: 0, flex: "none" };
@@ -572,11 +578,10 @@ export default function ProjectsPage() {
             </span>
           )}
         </Link>
-        <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
-          <VisibilityLabel value={visOf(p)} />
-          {wrapCell(p)}
-        </span>
+        <VisibilityLabel value={visOf(p)} />
         {rowMenu(p)}
+        {/* Its own line under the title (not inside the Link: the pill can be a link). */}
+        <span style={{ gridColumn: 1 }}>{wrapCell(p)}</span>
         {(missingById.get(p.id) ?? []).length > 0 && <span style={{ gridColumn: "1 / -1" }}>{chips(p)}</span>}
       </div>
     );
@@ -721,7 +726,7 @@ export default function ProjectsPage() {
     );
   } else {
     body = (
-      <div role="table" aria-label="Projects" style={card}>
+      <div role="table" aria-label="Projects" style={{ ...card, display: "grid", gridTemplateColumns: GRID }}>
         <div role="row" style={{ ...rowBase, padding: "10px 16px", borderBottom: "1px solid var(--line)", ...monoLabel }}>
           <span role="columnheader">
             {selectableOnPage.length > 0 && (
