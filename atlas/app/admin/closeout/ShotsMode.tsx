@@ -11,11 +11,11 @@ import { wrapUpState } from "@/lib/labels";
 import { termsEqual } from "@/lib/semester";
 import { remindAgainAt, shotsSkipNote } from "@/lib/wrapups";
 import {
-  InlineConfirm, PmEmailCell, ResultsRow, bodyRow, clock, headRow, shortDate, smallBtn, table, titleLink,
+  InlineConfirm, PmEmailCell, ResultsRow, bodyRow, fullRow, clock, headRow, shortDate, smallBtn, table, titleLink,
   type SendResult,
 } from "./parts";
 
-const COLS = "20px minmax(0,1.5fr) 1fr 1.2fr 110px";
+const COLS = "20px minmax(220px,1fr) fit-content(260px) auto minmax(110px,auto)";
 
 interface Candidate {
   id: string;
@@ -248,8 +248,8 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
           action: <button type="button" className="btn btn-secondary" onClick={onBack}>Back to the board</button>,
         }}
       >
-        <div role="table" aria-label={`${term} projects without screenshots`} style={table}>
-          <div role="row" style={{ ...headRow, gridTemplateColumns: COLS }}>
+        <div role="table" aria-label={`${term} projects without screenshots`} style={{ ...table, gridTemplateColumns: COLS }}>
+          <div role="row" style={headRow}>
             <span role="columnheader" style={{ display: "flex" }}><input
               type="checkbox"
               aria-label={`Select all ${tickable.length}`}
@@ -264,7 +264,7 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
             <span role="columnheader">Action</span>
           </div>
           {results && results.list.length > 0 && (
-            <div role="row">
+            <div role="row" style={fullRow}>
               <ResultsRow results={results.list} at={results.at} names={Object.fromEntries(rows.map((c) => [c.id, c.pm]))} />
             </div>
           )}
@@ -274,7 +274,7 @@ export default function ShotsMode({ term, semesterPicker, onBack }: { term: stri
             const canTick = tickable.includes(c);
             const needsEmail = !c.pmEmail && !(s.key === "with_pm" && c.request?.emailedTo);
             return (
-              <div key={c.id} role="row" style={{ ...bodyRow, gridTemplateColumns: COLS }}>
+              <div key={c.id} role="row" style={bodyRow}>
                 <span role="cell" style={{ display: "flex" }}><input
                   type="checkbox"
                   aria-label={`Select ${c.title}`}

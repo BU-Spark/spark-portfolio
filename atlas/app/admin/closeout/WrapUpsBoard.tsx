@@ -14,12 +14,13 @@ import {
   type BoardRow,
 } from "@/lib/wrapups";
 import {
-  InlineConfirm, PmEmailCell, ResultsRow, bodyRow, cellSelect, clock, headRow, mono, shortDate, smallBtn,
+  InlineConfirm, PmEmailCell, ResultsRow, bodyRow, fullRow, cellSelect, clock, headRow, mono, shortDate, smallBtn,
   table, titleLink, type SendResult,
 } from "./parts";
 import ShotsMode from "./ShotsMode";
 
-const COLS = "minmax(0,1.5fr) minmax(0,1.15fr) 110px minmax(0,1.2fr) 100px 80px 92px";
+// Project takes what is left; names fit their widest (capped); the rest fit content.
+const COLS = "minmax(220px,1fr) fit-content(220px) fit-content(220px) auto auto auto minmax(92px,auto)";
 // Rows shown before "Show all": sorted, so the lead's and PMs' work is on top.
 const PAGE = 50;
 
@@ -292,8 +293,8 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
           action: <Link href="/admin/import" className="btn btn-secondary">Add projects</Link>,
         }}
       >
-        <div role="table" aria-label={`${term} wrap-ups`} style={table}>
-          <div role="row" style={{ ...headRow, gridTemplateColumns: COLS }}>
+        <div role="table" aria-label={`${term} wrap-ups`} style={{ ...table, gridTemplateColumns: COLS }}>
+          <div role="row" style={headRow}>
             <span role="columnheader">Project</span>
             <span role="columnheader">PM</span>
             <span role="columnheader">Program lead</span>
@@ -303,7 +304,7 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
             <span role="columnheader">Action</span>
           </div>
           {results && (
-            <div role="row">
+            <div role="row" style={fullRow}>
               <ResultsRow
                 results={results.list}
                 at={results.at}
@@ -359,7 +360,7 @@ function BoardRowView({
     : !canLead ? `Only ${leadLabel ?? "the program lead"} or a super admin can hand this on` : undefined;
 
   return (
-    <div role="row" style={{ ...bodyRow, gridTemplateColumns: COLS }}>
+    <div role="row" style={bodyRow}>
       <span role="cell" style={{ minWidth: 0 }}>
         {r.projectId ? (
           <Link href={`/admin/projects/${encodeURIComponent(r.projectId)}`} style={titleLink}>{r.title}</Link>
