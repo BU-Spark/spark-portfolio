@@ -73,8 +73,8 @@ export function boardAction(r: BoardRow, opts: { emailOn: boolean; now?: number 
   }
   // with_pm
   if (s.tags.includes("link_expired")) {
-    // A fresh link is a first send again: it goes to the PM on file.
-    return r.pmEmail ? { kind: "resend" } : { kind: "resend", disabledReason: "Add the PM's email first" };
+    // The same link is renewed and goes where a reminder would (the server's rule).
+    return remindRecipient(r) ? { kind: "resend" } : { kind: "resend", disabledReason: "Add the PM's email first" };
   }
   if (!opts.emailOn) return { kind: "remind", disabledReason: "Email isn't set up here" };
   if (!remindRecipient(r)) return { kind: "remind", disabledReason: "Add the PM's email first" };

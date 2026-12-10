@@ -15,6 +15,7 @@ const db = {
   getProgramLeads: vi.fn<Fn>(async () => []),
   listCloseoutRequests: vi.fn<Fn>(async () => []),
   createCloseoutRequest: vi.fn<Fn>(async () => ({ token: "NEW", expiresAt: inDays(14) })),
+  renewCloseoutRequest: vi.fn<Fn>(async () => ({ expiresAt: inDays(14) })),
   markUploadRequestEmailed: vi.fn<Fn>(async () => {}),
 };
 vi.mock("server-only", () => ({}));
@@ -63,6 +64,24 @@ describe("POST /api/closeout", () => {
     db.listCloseoutRequests.mockResolvedValueOnce([open({ startedBy: "starter@bu.edu", emailedAt: null })]);
     await post(true);
     expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "starter@bu.edu" });
+  });
+
+  it("Resend on an expired link renews the same row (draft kept) and emails that link where it last went", async () => {
+    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1), emailedAt: ago(2), emailedTo: "other@bu.edu" })]);
+    const d = await (await post(false)).json();
+    expect(db.renewCloseoutRequest).toHaveBeenCalledWith("LIVE");
+    expect(db.createCloseoutRequest).not.toHaveBeenCalled();
+    expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "other@bu.edu", url: "https://atlas.test/contribute/LIVE", reminder: false });
+    expect(d.sent).toBe(1);
+  });
+
+  it("an expired link that moved on before the renew (renewed, submitted, deleted) is not emailed", async () => {
+    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1) })]);
+    db.renewCloseoutRequest.mockResolvedValueOnce(null);
+    const d = await (await post(false)).json();
+    expect(sendUploadInvites).toHaveBeenCalledWith([]);
+    expect(db.createCloseoutRequest).not.toHaveBeenCalled();
+    expect(d.results[0]).toMatchObject({ sent: false, reason: "it changed in the meantime; reload" });
   });
 
   it("a first send (no link yet) mints one and goes to the PM on file", async () => {

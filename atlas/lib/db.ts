@@ -2994,6 +2994,43 @@ export async function createCloseoutRequest(
   return { token, expiresAt: rows[0].expires_at };
 }
 
+/**
+ * The board's Resend on an expired wrap-up link: the same row gets another 14 days,
+ * so the PM's draft and screenshots come with it (a fresh row would strand them).
+ * Guarded to an open, expired close-out; null when it is not one any more.
+ */
+export async function renewCloseoutRequest(token: string): Promise<{ expiresAt: string } | null> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ expires_at: string }>(
+    `UPDATE upload_requests SET expires_at = now() + interval '14 days'
+      WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at <= now()
+      RETURNING expires_at`,
+    [token]
+  );
+  return rows[0] ? { expiresAt: rows[0].expires_at } : null;
+}
+
+/**
+ * The chosen lead (or a super) reopens a signed-off wrap-up: back to 'submitted',
+ * waiting on that lead again, so they can edit, send it back or approve it again.
+ * What approval already wrote to the project stays. The screenshots list keeps only
+ * keys the project still uses: approval deleted the rest from storage. The status
+ * guard is in the UPDATE so two reopens (or a delete) can't both act.
+ */
+export async function reopenApprovedCloseout(token: string): Promise<boolean> {
+  await ensureUploadRequestsTable();
+  const rows = await query<{ token: string }>(
+    `UPDATE upload_requests u
+        SET status = 'submitted',
+            images = ARRAY(SELECT k FROM unnest(u.images) AS k
+                            WHERE k = ANY(coalesce((SELECT p.images FROM projects p WHERE p.id = u.project_id), '{}')))
+      WHERE u.token = $1 AND u.kind = 'closeout' AND u.status = 'approved'
+      RETURNING u.token`,
+    [token]
+  );
+  return rows.length > 0;
+}
+
 // --- PM-started close-outs (/closeout, 010) ----------------------------------
 
 /**
