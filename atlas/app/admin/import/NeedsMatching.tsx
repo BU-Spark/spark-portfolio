@@ -268,7 +268,8 @@ export function NotAProject({
               }}>
                 <span style={{ ...mono13, overflowWrap: "anywhere" }}>“{r.rawName}”</span>
                 <span style={{ color: "var(--ink-3)" }}>Last seen {new Date(r.lastSeen).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
-                <button type="button" className="btn" disabled={busy !== null} onClick={() => undo(r)}>
+                <button type="button" className="btn" disabled={busy !== null} onClick={() => undo(r)}
+                  aria-label={busy === r.id ? undefined : `Undo: needs matching again, “${r.rawName}”`}>
                   {busy === r.id ? "Moving…" : "Undo: needs matching again"}
                 </button>
               </div>
