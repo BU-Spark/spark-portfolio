@@ -98,11 +98,14 @@ export default function PeoplePage() {
   return (
     <div className="content">
       <style>{`
-        .pe-row { display: grid; grid-template-columns: 1.1fr 1.3fr 1.3fr 110px 16px; gap: 12px; align-items: center;
+        /* One grid for the list, rows are subgrids (as in closeout/parts.tsx), so columns size to the data. */
+        .pe-list { display: grid; grid-template-columns: minmax(140px, 1fr) fit-content(280px) fit-content(320px) auto auto; }
+        .pe-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: 12px; align-items: center;
           padding: 13px 16px; border-bottom: 1px solid var(--line-soft); color: var(--ink); text-decoration: none; }
         .pe-row:last-child { border-bottom: 0; }
         .pe-add { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
         @media (max-width: 1100px) {
+          .pe-list { display: block; }
           .pe-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 6px; }
           .pe-row > :last-child { display: none; }
           .pe-add { grid-template-columns: 1fr; }
@@ -184,7 +187,7 @@ export default function PeoplePage() {
           ),
         }}
       >
-        <div role="list" style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8 }}>
+        <div role="list" className="pe-list" style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8 }}>
           {filtered.slice(0, shown).map((p) => (
             <Link key={p.id} role="listitem" href={`/admin/people/${p.id}`} className="pe-row row-hover">
               <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{p.name}</span>

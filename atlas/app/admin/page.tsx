@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useActor, orgLabel } from "@/components/admin/ActorContext";
-import { SectionHeading, StatePill, Tag, ResultCard, Skeleton, LoadState, PartialLoad } from "@/components/ui";
+import { SectionHeading, Tag, ResultCard, Skeleton, LoadState, PartialLoad } from "@/components/ui";
 import { ageLabel } from "@/lib/labels";
 import { currentTerm } from "@/lib/semester";
 import { HOME_HREF } from "@/lib/approval-links";
@@ -22,6 +22,9 @@ type Result =
 const mono: CSSProperties = { font: "500 11px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ink-3)" };
 const ageStyle: CSSProperties = { font: "500 12px var(--mono)", letterSpacing: ".06em", textTransform: "uppercase", color: "var(--ink-2)", textAlign: "right" };
 const rowLine: CSSProperties = { borderBottom: "1px solid var(--line)" };
+// Right-hand meta (tag, action, age): one line beside the title, which wraps alone
+// (the one-pager Candidates layout). It only wraps when the row is phone-narrow.
+const meta: CSSProperties = { display: "flex", gap: 12, alignItems: "center", justifyContent: "flex-end", flexWrap: "wrap" };
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
@@ -30,13 +33,13 @@ async function post(url: string, body: unknown) {
   return { ok: r.ok, status: r.status, d: await r.json().catch(() => ({})) };
 }
 
-function Sentence({ row }: { row: Pick<HomeRow, "verb" | "text" | "note" | "tag"> }) {
+/** Verb + title; the note sits under it as its own line. The tag goes in the meta column. */
+function Sentence({ row }: { row: Pick<HomeRow, "verb" | "text" | "note"> }) {
   return (
     <>
       <strong style={{ fontWeight: 600 }}>{row.verb}</strong>
       {row.text}
-      {row.note && <span style={{ color: "var(--ink-3)" }}> · {row.note}</span>}
-      {row.tag && <span style={{ marginLeft: 6 }}><Tag tone="neutral">{row.tag}</Tag></span>}
+      {row.note && <span style={{ display: "block", marginTop: 2, fontSize: 14, color: "var(--ink-3)" }}>{row.note}</span>}
     </>
   );
 }
@@ -199,9 +202,12 @@ export default function HomePage() {
     const r = results[row.key];
     if (row.kind !== "decide") {
       return (
-        <Link key={row.key} href={row.href} className="row-hover" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 80px 16px", alignItems: "center", gap: 16, padding: "16px 4px", ...rowLine, textDecoration: "none", color: "var(--ink)", fontSize: 16 }}>
-          <span style={{ minWidth: 0 }}><Sentence row={row} /></span>
-          <span style={ageStyle}>{ageLabel(row.since)}</span>
+        <Link key={row.key} href={row.href} className="row-hover" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) fit-content(50%) 16px", alignItems: "center", gap: 16, padding: "16px 4px", ...rowLine, textDecoration: "none", color: "var(--ink)", fontSize: 16 }}>
+          <span style={{ minWidth: 0, overflowWrap: "break-word" }}><Sentence row={row} /></span>
+          <span style={meta}>
+            {row.tag && <Tag tone="neutral">{row.tag}</Tag>}
+            <span style={ageStyle}>{ageLabel(row.since)}</span>
+          </span>
           <span style={{ color: "var(--teal-deep)" }} aria-hidden="true">→</span>
         </Link>
       );
@@ -209,15 +215,18 @@ export default function HomePage() {
     // "Decide who sees" also offers Not now, so the link is the sentence, not the row.
     return (
       <div key={row.key} style={{ padding: "10px 4px", ...rowLine }}>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto 80px 16px", alignItems: "center", gap: 16 }}>
-          <Link href={row.href} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none", padding: "6px 0" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) fit-content(50%) 16px", alignItems: "center", gap: 16 }}>
+          <Link href={row.href} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none", padding: "6px 0", overflowWrap: "break-word" }}>
             <Sentence row={row} />
           </Link>
-          <button type="button" className="btn btn-secondary" disabled={busy === row.key} onClick={() => notNow(row)}
-            aria-label={`Not now: ${row.title ?? "this project"}`}>
-            {busy === row.key ? "Saving…" : "Not now"}
-          </button>
-          <span style={ageStyle}>{ageLabel(row.since)}</span>
+          <span style={meta}>
+            {row.tag && <Tag tone="neutral">{row.tag}</Tag>}
+            <button type="button" className="btn btn-secondary" disabled={busy === row.key} onClick={() => notNow(row)}
+              aria-label={`Not now: ${row.title ?? "this project"}`}>
+              {busy === row.key ? "Saving…" : "Not now"}
+            </button>
+            <span style={ageStyle}>{ageLabel(row.since)}</span>
+          </span>
           <span style={{ color: "var(--teal-deep)" }} aria-hidden="true">→</span>
         </div>
         {r?.kind === "error" && <p role="alert" style={{ margin: "8px 0 0", color: "var(--red-ink)", fontSize: 13 }}>✕ {r.text}</p>}
@@ -255,12 +264,16 @@ export default function HomePage() {
     }
     return (
       <div key={w.key} style={{ padding: "12px 4px", ...rowLine, display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) auto auto", alignItems: "center", gap: 16 }}>
-          <Link href={HOME_HREF.waiting(w.term)} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) fit-content(50%)", alignItems: "center", gap: 16 }}>
+          <Link href={HOME_HREF.waiting(w.term)} className="row-hover" style={{ fontSize: 16, color: "var(--ink)", textDecoration: "none", overflowWrap: "break-word" }}>
             <strong style={{ fontWeight: 600 }}>{w.verb}</strong>{w.text}
           </Link>
-          <StatePill state={w.state} withTags />
-          {action}
+          {/* The verb already reads "With {PM} for N days", so only the tags (sent back,
+              link expired) go here, not a state pill repeating it. */}
+          <span style={meta}>
+            {w.state.tags.map((t) => <Tag key={t} kind={t} />)}
+            {action}
+          </span>
         </div>
         {reason && <p style={{ margin: 0, fontSize: 13, color: "var(--ink-3)" }}>{reason}</p>}
         {r?.kind === "reminded" && (

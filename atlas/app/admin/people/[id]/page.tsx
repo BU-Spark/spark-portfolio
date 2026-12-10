@@ -333,18 +333,33 @@ export default function PersonPage() {
       <SectionHeading count={p.projects.length}>Projects</SectionHeading>
       {p.projects.length === 0 ? (
         <p style={{ color: "var(--ink-3)" }}>No projects yet. They appear here when this person is named on a project&rsquo;s semester.</p>
-      ) : p.projects.map((proj) => {
-        const terms = [...(termsByTitle.get(proj.title) ?? new Set([proj.term]))].filter(Boolean).sort((a, b) => semesterRank(a) - semesterRank(b));
-        return (
-          <Link key={proj.id} href={`/admin/projects/${encodeURIComponent(proj.id)}`} className="row-hover"
-            style={{ display: "grid", gridTemplateColumns: "minmax(0,1.5fr) 140px minmax(0,1fr) 16px", gap: 12, alignItems: "center", padding: "14px 4px", borderBottom: "1px solid var(--line)", color: "var(--ink)", textDecoration: "none" }}>
-            <span style={{ fontWeight: 600 }}>{proj.title}</span>
-            <span>{roleLabel(proj.role)}</span>
-            <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", textTransform: "uppercase" }}>{terms.join(" · ") || "No semester"}</span>
-            <span aria-hidden="true" style={{ color: "var(--teal-deep)" }}>→</span>
-          </Link>
-        );
-      })}
+      ) : (
+        <div className="pp-list">
+          {/* One grid, rows are subgrids (as in closeout/parts.tsx); on a phone role and semesters stack under the title. */}
+          <style>{`
+            .pp-list { display: grid; grid-template-columns: minmax(220px, 1fr) fit-content(160px) auto auto; }
+            .pp-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: 4px 12px; align-items: center;
+              padding: 14px 4px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+            @media (max-width: 760px) {
+              .pp-list { display: block; }
+              .pp-row { grid-template-columns: minmax(0, 1fr) 16px; }
+              .pp-row > * { grid-column: 1; }
+              .pp-row > :last-child { grid-column: 2; grid-row: 1 / span 3; }
+            }
+          `}</style>
+          {p.projects.map((proj) => {
+            const terms = [...(termsByTitle.get(proj.title) ?? new Set([proj.term]))].filter(Boolean).sort((a, b) => semesterRank(a) - semesterRank(b));
+            return (
+              <Link key={proj.id} href={`/admin/projects/${encodeURIComponent(proj.id)}`} className="pp-row row-hover">
+                <span style={{ fontWeight: 600 }}>{proj.title}</span>
+                <span>{roleLabel(proj.role)}</span>
+                <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", textTransform: "uppercase" }}>{terms.join(" · ") || "No semester"}</span>
+                <span aria-hidden="true" style={{ color: "var(--teal-deep)" }}>→</span>
+              </Link>
+            );
+          })}
+        </div>
+      )}
 
       <SaveBar onSave={save} saving={saving} dirty={dirty} savedAt={savedAt} error={saveError}
         disabledReason={!name.trim() ? "A person needs a name." : null} />
