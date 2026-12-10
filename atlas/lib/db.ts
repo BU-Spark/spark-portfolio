@@ -2611,6 +2611,8 @@ interface UploadReqRow {
   proposed?: unknown;
   started_by?: string | null;
   submitted_by?: string | null;
+  lead_notified_at?: string | null;
+  lead_notified_to?: string | null;
 }
 
 function rowToUploadRequest(r: UploadReqRow): UploadRequest {
@@ -2636,6 +2638,8 @@ function rowToUploadRequest(r: UploadReqRow): UploadRequest {
     proposed: coerceProposed(r.proposed),
     startedBy: r.started_by ?? null,
     submittedBy: r.submitted_by ?? null,
+    leadNotifiedAt: r.lead_notified_at ?? null,
+    leadNotifiedTo: r.lead_notified_to ?? null,
   };
 }
 
@@ -2663,7 +2667,7 @@ export async function markUploadRequestEmailed(token: string, to: string): Promi
 }
 
 const UPLOAD_REQ_COLS =
-  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by";
+  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by, lead_notified_at, lead_notified_to";
 
 export async function createUploadRequest(
   projectId: string,
