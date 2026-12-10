@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { driveHeadsUp, fieldsWith, nextForPm, pmAction, sentenceCount, shortDate, shortName, summaryHeadsUp } from "./wrap-up-pm";
+import { driveHeadsUp, fieldsWith, leadEditFlags, nextForPm, pmAction, sentenceCount, shortDate, shortName, summaryHeadsUp } from "./wrap-up-pm";
+import { leadEditedKeys, emptyDraft } from "./closeout";
 import type { Problem } from "./closeout";
 
 describe("sentenceCount / summaryHeadsUp", () => {
@@ -77,5 +78,27 @@ describe("shortDate", () => {
     expect(shortDate("2026-12-12T17:00:00Z")).toBe("12 Dec");
     expect(shortDate(null)).toBe("");
     expect(shortDate("nope")).toBe("");
+  });
+});
+
+describe("lead edits on a sent-back wrap-up", () => {
+  it("leadEditedKeys names only the editable fields whose value changed", () => {
+    const before = { ...emptyDraft(), blurb: "A.", tech: ["React"], repoUrl: "https://x" };
+    const after = { ...before, blurb: "A. Used by BU language classes.", tech: ["React"], contributors: [] };
+    expect(leadEditedKeys(before, after)).toEqual(["blurb"]);
+    expect(leadEditedKeys(before, { ...before, tech: ["React", "Go"] })).toEqual(["tech"]);
+  });
+
+  it("leadEditFlags: one Heads-up per edited field, in form order, so the list and outline show", () => {
+    const flags = leadEditFlags(["repoUrl", "blurb"], "M. Chen", false);
+    expect(flags.map((f) => f.field)).toEqual(["blurb", "repoUrl"]);
+    expect(flags.every((f) => f.severity === "warning" && f.lead)).toBe(true);
+    expect(flags[0].message).toMatch(/^M\. Chen changed this/);
+    expect(fieldsWith(flags, "warning").map((f) => f.label)).toEqual(["Public summary", "Repository"]);
+  });
+
+  it("an existing project's read-only name fields are never flagged; a new project's are", () => {
+    expect(leadEditFlags(["title", "partner", "course"], "M. Chen", false)).toEqual([]);
+    expect(leadEditFlags(["title"], "your program lead", true)[0].message).toMatch(/^Your program lead changed this/);
   });
 });

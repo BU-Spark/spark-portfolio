@@ -82,6 +82,13 @@ describe("decideStart", () => {
     const d = decideStart({ ...base, aliases: { "pantry app": "pantry" }, name: "Pantry App", onFile: () => new Set(["pat@bu.edu"]) });
     expect(d.kind).toBe("project");
   });
+  it("a project the PM confirmed stands in for the name match, under the same rules", () => {
+    // The name alone matches nothing, but the PM said "Yes, this is it".
+    const yes = { ...base, name: "Something Else Entirely", confirmed: pantry };
+    expect(decideStart({ ...yes, onFile: () => new Set(["pat@bu.edu"]) })).toEqual({ kind: "project", project: pantry });
+    // Not on file: never bound, but kept as the suggestion for the lead.
+    expect(decideStart({ ...yes, onFile: () => new Set() })).toEqual({ kind: "new", suggestion: pantry });
+  });
   it("starts a project-less request when nothing matches", () => {
     expect(decideStart({ ...base, name: "Brand New Thing", onFile: () => new Set() })).toEqual({ kind: "new", suggestion: null });
   });

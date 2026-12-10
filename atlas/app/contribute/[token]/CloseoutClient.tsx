@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import Link from "next/link";
 import { clientTitle } from "@/lib/project-title";
 import { wrapUpState } from "@/lib/labels";
-import { driveHeadsUp, fieldRoot, fieldsWith, shortDate, summaryHeadsUp, PM_FIELDS } from "@/lib/wrap-up-pm";
+import { driveHeadsUp, fieldRoot, fieldsWith, leadEditFlags, shortDate, summaryHeadsUp, PM_FIELDS } from "@/lib/wrap-up-pm";
 import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
 import { FieldPill, ResultCard, StatePill, Tag } from "@/components/ui";
 import { PmLogo, PmStyles, eyebrow } from "../../wrap-up/PmChrome";
@@ -76,8 +76,10 @@ function Field({
   const pill = blockers.length ? "required" : warnings.length || local ? "heads-up" : null;
   const msgId = `${id}-msg`;
   const hasMsg = blockers.length + warnings.length > 0 || !!local || !!help;
+  // The lead edited this field: outlined, as the sent-back screen asks.
+  const leadChanged = warnings.some((p) => "lead" in p);
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, ...style }}>
+    <div className={leadChanged ? "pm-lead" : undefined} style={{ display: "flex", flexDirection: "column", gap: 6, minWidth: 0, ...style }}>
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <label htmlFor={id} style={{ fontWeight: 600 }}>
           {label}
@@ -134,6 +136,7 @@ export default function CloseoutClient({
   leads,
   reviewNote,
   reviewedAt,
+  leadEdited = [],
   initialSubmitted,
   expiresAt,
   replyTo,
@@ -159,6 +162,8 @@ export default function CloseoutClient({
   leads: { name: string; email: string }[];
   reviewNote: string | null;
   reviewedAt?: string | null;
+  /** Draft keys the program lead changed while reviewing, since the PM last submitted. */
+  leadEdited?: string[];
   initialSubmitted: boolean;
   expiresAt: string;
   replyTo: string;
@@ -308,15 +313,21 @@ export default function CloseoutClient({
     if (live.current) timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
   }, [saveNow]);
 
+  // The server's problems plus a Heads-up on each field the lead edited. The flags
+  // stay until the PM sends it again (lead_edited resets on submit).
+  const shown = useMemo(
+    () => (status === "open" ? [...problems, ...leadEditFlags(leadEdited, lead, newProject)] : problems),
+    [problems, status, leadEdited, lead, newProject]
+  );
   const byField = useMemo(() => {
     const m = new Map<string, Problem[]>();
-    for (const p of problems) m.set(p.field, [...(m.get(p.field) ?? []), p]);
+    for (const p of shown) m.set(p.field, [...(m.get(p.field) ?? []), p]);
     return m;
-  }, [problems]);
+  }, [shown]);
   const at = (f: string) => byField.get(f) ?? [];
-  const under = (root: string) => problems.filter((p) => fieldRoot(p.field) === root);
-  const required = fieldsWith(problems, "blocker");
-  const headsUps = fieldsWith(problems, "warning");
+  const under = (root: string) => shown.filter((p) => fieldRoot(p.field) === root);
+  const required = fieldsWith(shown, "blocker");
+  const headsUps = fieldsWith(shown, "warning");
 
   const goTo = (anchor: string) => {
     const el = document.getElementById(anchor);
@@ -411,6 +422,8 @@ export default function CloseoutClient({
       <span className="pm-right" role="status" style={{ fontSize: 13 }}>
         {status === "open" ? statusText : me ?? null}
       </span>
+      {/* Outside the live region. Phone: "Your projects" (the ← link) has Sign out. */}
+      {me && <span className="pm-desk" style={{ color: "var(--ink-2)", marginLeft: -6 }}>· <a href="/api/auth/signout">Sign out</a></span>}
     </header>
   );
 
@@ -678,7 +691,7 @@ export default function CloseoutClient({
             <div id="f-tech" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                 <label htmlFor="f-tech-in" style={{ fontWeight: 600 }}>Tech</label>
-                {at("tech").some((p) => p.severity === "blocker") && <FieldPill kind="required" />}
+                {at("tech").some((p) => p.severity === "blocker") ? <FieldPill kind="required" /> : at("tech").length > 0 && <FieldPill kind="heads-up" />}
               </div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {draft.tech.map((t) => (
@@ -708,7 +721,7 @@ export default function CloseoutClient({
             <div id="f-topics" tabIndex={-1} style={{ display: "flex", flexDirection: "column", gap: 8, minWidth: 0 }}>
               <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
                 <span id="f-topics-l" style={{ fontWeight: 600 }}>Topics <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>from the list</span></span>
-                {at("topics").some((p) => p.severity === "blocker") && <FieldPill kind="required" />}
+                {at("topics").some((p) => p.severity === "blocker") ? <FieldPill kind="required" /> : at("topics").length > 0 && <FieldPill kind="heads-up" />}
               </div>
               <div role="group" aria-labelledby="f-topics-l" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 {topicVocabulary.map((t) => {

@@ -9,6 +9,9 @@
 //       → that project's close-out for the term (reused exactly as "Send links" does)
 //   - anything else → a close-out with NO project; the program lead creates the
 //       project on approval, or attaches it to an existing one
+//   - `match` (a project id) is the PM's "Yes" on "Is this it?": it is the candidate
+//       instead of the name match, under the same rules, and an unbound start keeps
+//       it as proposed.matchId so the lead's attach choice comes pre-selected
 // Repeat starts for the same account + project + term reuse the live request, and
 // an expired open one this account started is revived for 14 days so its draft is kept.
 import {
@@ -66,9 +69,12 @@ export async function POST(req: Request) {
   const [projects, aliases, people] = await Promise.all([getProjectsForList(), getAliasMap(), getPeopleMap()]);
   const own = projects.filter((p) => (p.ownerOrg ?? "spark") === org);
   const index = buildIndex(own);
+  // Same org only: an id from elsewhere is ignored, as if "No" had been pressed.
+  const matchId = form.get("match");
+  const confirmed = (matchId && own.find((p) => p.id === matchId)) || null;
 
   // Only the exact/alias candidate needs its contributors, so look them up first.
-  const exact = decideStart({ index, aliases, name: input.name, term, email, onFile: () => new Set() });
+  const exact = decideStart({ index, aliases, name: input.name, term, email, onFile: () => new Set(), confirmed });
   let onFile = new Set<string>();
   let latest: Awaited<ReturnType<typeof latestCloseoutForProject>> = null;
   const candidate = exact.kind === "new" ? exact.suggestion : exact.project;
@@ -87,7 +93,7 @@ export async function POST(req: Request) {
       ]
     );
   }
-  const decision = decideStart({ index, aliases, name: input.name, term, email, onFile: () => onFile });
+  const decision = decideStart({ index, aliases, name: input.name, term, email, onFile: () => onFile, confirmed });
 
   if (decision.kind === "project") {
     // Reuse exactly as "Send links" does: a submitted or signed-off close-out is
@@ -113,7 +119,7 @@ export async function POST(req: Request) {
     org,
     term,
     startedBy: email,
-    proposed: { title: input.name, pdUrl: input.pdUrl },
+    proposed: { title: input.name, pdUrl: input.pdUrl, ...(confirmed ? { matchId: confirmed.id } : {}) },
   });
   return back(req, `/contribute/${token}`);
 }

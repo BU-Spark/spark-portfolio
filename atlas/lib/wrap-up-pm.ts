@@ -42,6 +42,25 @@ export function fieldsWith(problems: readonly Problem[], severity: Problem["seve
   return PM_FIELDS.filter((f) => roots.has(f.root));
 }
 
+/** A Heads-up on a field the program lead edited while reviewing (lead_edited). */
+export type LeadFlag = Problem & { lead: true };
+
+/**
+ * Heads-ups for the fields the lead changed before sending the wrap-up back, so the
+ * form never claims "everything else is as you left it" over a lead's edit. The
+ * name fields of an existing project are left out: the PM sees them read-only.
+ */
+export function leadEditFlags(edited: readonly string[], lead: string, newProject: boolean): LeadFlag[] {
+  const hidden: string[] = newProject ? [] : ["title", "partner", "course"];
+  const who = lead.charAt(0).toUpperCase() + lead.slice(1); // "your program lead" starts a sentence
+  return PM_FIELDS.filter((f) => edited.includes(f.root) && !hidden.includes(f.root)).map((f) => ({
+    field: f.root,
+    severity: "warning",
+    message: `${who} changed this. Check it before you send it again.`,
+    lead: true,
+  }));
+}
+
 // ── Browser-side heads-ups (never block) ────────────────────────────────────
 
 /** Sentences in a summary: runs of text ending in . ! ? (or the end), with a letter in them. */

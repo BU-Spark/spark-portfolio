@@ -131,6 +131,11 @@ export const LEAD_EDITABLE = [
   "clientUrl", "clientDesc", "presentationUrl", "reportUrl", "pdUrl",
 ] as const satisfies readonly (keyof CloseoutDraft)[];
 
+/** The lead-editable keys whose value differs between two drafts, in form order. */
+export function leadEditedKeys(before: CloseoutDraft, after: CloseoutDraft): string[] {
+  return LEAD_EDITABLE.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]));
+}
+
 /** Untrusted input → a well-formed draft. Unknown keys are dropped. */
 export function coerceDraft(raw: unknown): CloseoutDraft {
   const o = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
@@ -219,12 +224,12 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   const warn = (field: string, message: string) => out.push({ field, message, severity: "warning" });
 
   // Description: the same rules the PD sync refuses to write, plus the publish gate.
-  if (d.blurb.length > LIMITS.blurb) block("blurb", `Keep the description under ${LIMITS.blurb} characters.`);
+  if (d.blurb.length > LIMITS.blurb) block("blurb", `Keep the public summary under ${LIMITS.blurb} characters.`);
   for (const m of syncHolds(d.blurb, "").blurb) block("blurb", m);
   if (ctx.newProject) {
     for (const [f, label, max] of [
       ["title", "the project name", LIMITS.title],
-      ["partner", "the client or partner", LIMITS.partner],
+      ["partner", "the client organisation", LIMITS.partner],
       ["course", "the course", LIMITS.course],
     ] as const) {
       if (!d[f]) block(f, `Add ${label}.`);
@@ -234,13 +239,13 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
   if (d.pdUrl) {
     if (d.pdUrl.length > LIMITS.url) block("pdUrl", `Keep the link under ${LIMITS.url} characters.`);
     else if (!isHttpUrl(d.pdUrl)) block("pdUrl", "Must be a full http(s):// link.");
-  } else if (ctx.requirePd) block("pdUrl", "Add the link to your project description (PD).");
+  } else if (ctx.requirePd) block("pdUrl", "Add the link to your project brief (PD).");
   if (ctx.requirePd && !d.pdPublic) {
-    block("pdPublic", "Confirm the PD is shared as \"Anyone with the link\" can view.");
+    block("pdPublic", "Confirm the project brief (PD) is shared as \"Anyone with the link\" can view.");
   }
   const runs = ctx.newProject ? [{ term: ctx.newProject.term, course: d.course, discipline: "", students: [] }] : ctx.runs;
   for (const b of publishBlockers({ blurb: d.blurb, partner: d.partner, runs })) {
-    if (b === "Public summary") block("blurb", "Add a description of the project.");
+    if (b === "Public summary") block("blurb", "Add a public summary of the project.");
     // Client organisation is the lead's to fix at sign-off for an existing project,
     // and a new one is already blocked on it above, so it never blocks the PM here.
     else if (b === LEAVE_DRAFT_SEMESTER && !ctx.newProject) block("project", `This project has no course & term on record. Email ${CONTACT_EMAIL} with the project name and we'll fix it.`);
@@ -296,7 +301,7 @@ export function validateCloseout(d: CloseoutDraft, ctx: ValidateContext): Proble
 
   // About the client is shown publicly.
   if (d.clientDesc.length > LIMITS.clientDesc) {
-    block("clientDesc", `Keep the description under ${LIMITS.clientDesc} characters.`);
+    block("clientDesc", `Keep "About the client" under ${LIMITS.clientDesc} characters.`);
   }
   if (/[^\s@]+@[^\s@]+\.[^\s@]+/.test(d.clientDesc)) {
     block("clientDesc", "Remove email addresses — this is shown publicly.");

@@ -2573,6 +2573,9 @@ export async function ensureUploadRequestsTable(): Promise<void> {
   // Lead "waiting for you" email — mirrors db/migrations/013_closeout_lead_notice.sql.
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_notified_at timestamptz`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_notified_to text`);
+  // Send-back follow-ups — mirrors db/migrations/014_closeout_sendback.sql.
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS first_submitted_at timestamptz`);
+  await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_edited text[] NOT NULL DEFAULT '{}'`);
   await query(
     `DO $$ BEGIN
        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'upload_requests_project_or_org_chk') THEN
@@ -2613,6 +2616,7 @@ interface UploadReqRow {
   proposed?: unknown;
   started_by?: string | null;
   submitted_by?: string | null;
+  lead_edited?: string[] | null;
 }
 
 function rowToUploadRequest(r: UploadReqRow): UploadRequest {
@@ -2638,14 +2642,15 @@ function rowToUploadRequest(r: UploadReqRow): UploadRequest {
     proposed: coerceProposed(r.proposed),
     startedBy: r.started_by ?? null,
     submittedBy: r.submitted_by ?? null,
+    leadEdited: r.lead_edited ?? [],
   };
 }
 
-function coerceProposed(v: unknown): { title: string; pdUrl: string } | null {
+function coerceProposed(v: unknown): { title: string; pdUrl: string; matchId?: string } | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   const s = (x: unknown) => (typeof x === "string" ? x : "");
-  return { title: s(o.title), pdUrl: s(o.pdUrl) };
+  return { title: s(o.title), pdUrl: s(o.pdUrl), ...(o.matchId && typeof o.matchId === "string" ? { matchId: o.matchId } : {}) };
 }
 
 /**
@@ -2665,7 +2670,7 @@ export async function markUploadRequestEmailed(token: string, to: string): Promi
 }
 
 const UPLOAD_REQ_COLS =
-  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by";
+  "token, project_id, recipient, status, images, created_at, expires_at, submitted_at, review_note, last_emailed_at, last_emailed_to, kind, term, program_lead, draft, reviewed_at, org, proposed, started_by, submitted_by, lead_edited";
 
 export async function createUploadRequest(
   projectId: string,
@@ -2999,7 +3004,7 @@ export async function createSelfStartedCloseout(r: {
   org: string;
   term: string;
   startedBy: string;
-  proposed: { title: string; pdUrl: string } | null;
+  proposed: { title: string; pdUrl: string; matchId?: string } | null;
 }): Promise<string> {
   await ensureUploadRequestsTable();
   const token = randomUUID();
@@ -3098,6 +3103,15 @@ export interface MyCloseout {
 }
 
 /**
+ * SQL (alias `u`, email `$1`): a close-out this PM may discard — one they started
+ * and never submitted. submitted_at alone is not enough: a send-back and a pull-back
+ * both clear it, and a sent-back row carries the lead's note and edits.
+ * reviewed_at also covers rows sent back before first_submitted_at existed.
+ */
+export const DISCARDABLE_SQL = `(u.kind = 'closeout' AND u.status = 'open' AND u.submitted_at IS NULL
+  AND u.first_submitted_at IS NULL AND u.reviewed_at IS NULL AND u.started_by = $1)`;
+
+/**
  * "Your close-outs" on /closeout: ONLY rows this email started, or that a link was
  * minted for / sent to. Title, term and status — nothing else from the row.
  */
@@ -3106,7 +3120,7 @@ export async function listMyCloseouts(email: string): Promise<MyCloseout[]> {
   const rows = await query<{ token: string; title: string | null; term: string | null; status: string; expires_at: string; new_project: boolean; discardable: boolean }>(
     `SELECT u.token, coalesce(p.title, u.proposed->>'title') AS title, u.term, u.status, u.expires_at,
             (u.project_id IS NULL) AS new_project,
-            (u.status = 'open' AND u.submitted_at IS NULL AND u.started_by = $1) AS discardable
+            ${DISCARDABLE_SQL} AS discardable
        FROM upload_requests u LEFT JOIN projects p ON p.id = u.project_id
       WHERE u.kind = 'closeout'
         AND (u.started_by = $1 OR lower(u.recipient) = $1 OR lower(u.last_emailed_to) = $1)
@@ -3132,11 +3146,10 @@ export async function listMyCloseouts(email: string): Promise<MyCloseout[]> {
 export async function discardCloseout(token: string, email: string): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ images: string[] }>(
-    `DELETE FROM upload_requests
-      WHERE token = $1 AND kind = 'closeout' AND status = 'open'
-        AND submitted_at IS NULL AND started_by = $2
-      RETURNING images`,
-    [token, email]
+    `DELETE FROM upload_requests u
+      WHERE u.token = $2 AND ${DISCARDABLE_SQL}
+      RETURNING u.images`,
+    [email, token]
   );
   if (!rows[0]) return false;
   const keys = rows[0].images ?? [];
@@ -3170,21 +3183,31 @@ export async function saveCloseoutDraft(token: string, draft: unknown): Promise<
 /**
  * The program lead edits a SUBMITTED close-out before signing it off. Pinned to the
  * submission on screen (same rule as approveCloseout), so it never writes over a
- * version the lead has not seen. Status and submitted_at are left alone.
+ * version the lead has not seen. Status and submitted_at are left alone. `edited`
+ * (the draft keys the lead actually changed) is added to lead_edited, so a send-back
+ * shows the PM which fields are no longer as they left them.
  */
-export async function editSubmittedCloseout(token: string, draft: unknown, submittedAt: string): Promise<boolean> {
+export async function editSubmittedCloseout(
+  token: string,
+  draft: unknown,
+  submittedAt: string,
+  edited: readonly string[] = []
+): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ token: string }>(
-    `UPDATE upload_requests SET draft = $2::jsonb
+    `UPDATE upload_requests
+        SET draft = $2::jsonb,
+            lead_edited = ARRAY(SELECT DISTINCT unnest(lead_edited || $4::text[]))
       WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'
         AND date_trunc('milliseconds', submitted_at) = $3::timestamptz
       RETURNING token`,
-    [token, JSON.stringify(draft), submittedAt || null]
+    [token, JSON.stringify(draft), submittedAt || null, [...edited]]
   );
   return rows.length > 0;
 }
 
-/** PM submits: draft + chosen lead stored, status → submitted, in one guarded write. */
+/** PM submits: draft + chosen lead stored, status → submitted, in one guarded write.
+ *  A new round starts: the lead's edits from the last one are the PM's own now. */
 export async function submitCloseout(
   token: string,
   draft: unknown,
@@ -3196,7 +3219,8 @@ export async function submitCloseout(
   const rows = await query<{ token: string }>(
     `UPDATE upload_requests
         SET draft = $2::jsonb, program_lead = $3, status = 'submitted', submitted_at = now(),
-            submitted_by = $4
+            submitted_by = $4, first_submitted_at = coalesce(first_submitted_at, now()),
+            lead_edited = '{}'
       WHERE token = $1 AND kind = 'closeout' AND status = 'open' AND expires_at > now()
       RETURNING token`,
     [token, JSON.stringify(draft), programLead, submittedBy]

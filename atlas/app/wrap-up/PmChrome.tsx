@@ -45,6 +45,7 @@ button.pm-chip{cursor:pointer}
 .pm-team-row{display:grid;grid-template-columns:1fr 1fr 1.3fr 150px 40px;gap:8px;align-items:start}
 .pm-contact-row{display:grid;grid-template-columns:1fr 1.3fr 1fr 40px;gap:8px;align-items:start;max-width:720px}
 .pm-team-row .btn,.pm-contact-row .btn{height:40px}
+.pm-lead .fld{border:2px solid var(--amber-ink)}
 .pm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pm-phone{display:none}
 @media (max-width:1240px){.pm-grid{padding-left:28px;padding-right:28px;gap:40px}}
@@ -91,17 +92,16 @@ export function PmLogo() {
   );
 }
 
-/** Who is signed in, and Sign out. `prefix` for the home page's "Signed in as". */
+/** Who is signed in, and Sign out (at every width: a phone needs a way out too).
+ *  `prefix` for the home page's "Signed in as". */
 export function SignedIn({ name, prefix = false }: { name: string; prefix?: boolean }) {
   return (
     <>
       <span className="pm-desk">{prefix ? `Signed in as ${name}` : name}</span>
       <span className="pm-phone" style={{ fontSize: 13 }}>{name}</span>
-      {!prefix && (
-        <span className="pm-desk">
-          · <a href="/api/auth/signout">Sign out</a>
-        </span>
-      )}
+      <span>
+        · <a href="/api/auth/signout">Sign out</a>
+      </span>
     </>
   );
 }

@@ -21,8 +21,8 @@ describe.skipIf(!URL_)("close-out SQL (real Postgres)", () => {
     admin = new Client({ connectionString: URL_ });
     await admin.connect();
     await admin.query(`CREATE SCHEMA ${SCHEMA}`);
-    await admin.query(`CREATE TABLE ${SCHEMA}.projects (id text PRIMARY KEY, owner_org text)`);
-    await admin.query(`INSERT INTO ${SCHEMA}.projects VALUES ('p1', 'spark')`);
+    await admin.query(`CREATE TABLE ${SCHEMA}.projects (id text PRIMARY KEY, owner_org text, title text)`);
+    await admin.query(`INSERT INTO ${SCHEMA}.projects VALUES ('p1', 'spark', 'Client: App')`);
     const u = new URL(URL_!);
     u.searchParams.set("options", `-c search_path=${SCHEMA}`);
     process.env.DATABASE_URL = u.toString();
@@ -84,6 +84,44 @@ describe.skipIf(!URL_)("close-out SQL (real Postgres)", () => {
     expect(await db.rejectUploadRequest(token, lead, "fix the blurb", "closeout")).toBe(true);
     await db.submitCloseout(token, {}, "lead2@bu.edu");
     expect(await db.claimLeadNotice(token)).toBe(true);
+  });
+
+  it("Discard is only for a draft never submitted: not after a send-back or a pull-back", async () => {
+    const lead = { id: 1, email: "lead@bu.edu", org: "spark", isSuper: false };
+    const discardable = async (t: string) =>
+      (await db.listMyCloseouts("pm@bu.edu")).find((r) => r.token === t)?.discardable;
+
+    const draft = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    expect(await discardable(draft)).toBe(true);
+
+    const sentBack = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    await db.submitCloseout(sentBack, {}, "lead@bu.edu");
+    expect(await db.rejectUploadRequest(sentBack, lead, "add a report", "closeout")).toBe(true);
+    expect(await discardable(sentBack)).toBe(false);
+    expect(await db.discardCloseout(sentBack, "pm@bu.edu")).toBe(false);
+
+    const pulled = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    await db.submitCloseout(pulled, {}, "lead@bu.edu");
+    expect(await db.reopenUploadRequest(pulled)).toBe(true);
+    expect(await discardable(pulled)).toBe(false);
+    expect(await db.discardCloseout(pulled, "pm@bu.edu")).toBe(false);
+
+    expect(await db.discardCloseout(draft, "pm@bu.edu")).toBe(true);
+  });
+
+  it("lead_edited collects the lead's edited fields and resets when the PM sends it again", async () => {
+    const edited = async (t: string) => (await db.getUploadRequest(t))?.leadEdited;
+    const at = async (t: string) => (await db.getUploadRequest(t))!.submittedAt!;
+    const token = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    await db.submitCloseout(token, {}, "lead@bu.edu");
+    const iso = new Date(await at(token)).toISOString();
+    expect(await db.editSubmittedCloseout(token, { blurb: "x" }, iso, ["blurb"])).toBe(true);
+    expect(await db.editSubmittedCloseout(token, { blurb: "y" }, iso, ["blurb", "repoUrl"])).toBe(true);
+    expect((await edited(token))?.sort()).toEqual(["blurb", "repoUrl"]);
+    await db.rejectUploadRequest(token, { id: 1, email: "lead@bu.edu", org: "spark", isSuper: false }, "see edits", "closeout");
+    expect((await edited(token))?.length).toBe(2); // the PM sees them after the send-back
+    await db.submitCloseout(token, {}, "lead@bu.edu");
+    expect(await edited(token)).toEqual([]);
   });
 
   it("setCloseoutLead: open rows change program_lead and the draft; a row that moved on is untouched", async () => {
