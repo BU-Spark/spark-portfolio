@@ -4,7 +4,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
 import CDSGallery, { type CdsProject } from "@/components/CDSGallery";
-import { getProjects } from "@/lib/db";
+import { getGallerySettings, getProjects } from "@/lib/db";
 import {
   primaryDiscipline,
   primaryRun,
@@ -37,7 +37,8 @@ export const metadata: Metadata = {
 };
 
 export default async function CDSPage() {
-  const all = await getProjects();
+  const [all, settings] = await Promise.all([getProjects(), getGallerySettings()]);
+  const names = settings.courseNames;
   // Only projects tagged for the CDS surface. Map the real (runs-based) Project
   // onto the flat shape the CDS gallery renders. Never exposes admin-only fields.
   const projects: CdsProject[] = all
@@ -49,10 +50,10 @@ export default async function CDSPage() {
       discipline: primaryDiscipline(p),
       topics: p.topics ?? [],
       term: latestTerm(p),
-      program: courseLabel(primaryRun(p)?.course ?? ""),
+      program: courseLabel(primaryRun(p)?.course ?? "", names),
       disciplines: projectDisciplines(p),
       terms: projectTerms(p),
-      programs: projectProgramLabels(p),
+      programs: projectProgramLabels(p, names),
       partner: p.partner,
       partnerUrl: p.clientUrl ?? undefined,
       clientDesc: p.clientDesc ?? undefined,

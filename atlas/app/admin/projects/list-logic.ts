@@ -158,6 +158,8 @@ export interface FilterContext {
   isMine: (p: Project) => boolean;
   isTeam: (p: Project) => boolean;
   missing: (p: Project) => readonly MissingField[];
+  /** GallerySettings.courseNames, so the Program filter matches its options. */
+  courseNames?: Record<string, string>;
 }
 
 export function visOf(p: Pick<Project, "visibility" | "published">): Visibility {
@@ -177,7 +179,7 @@ export function matchesFilters(p: Project, f: Filters, ctx: FilterContext): bool
   if (f.whose === "team" && !ctx.isTeam(p)) return false;
   if (f.whose === "mine" && !ctx.isMine(p)) return false;
   if (f.disc && !p.runs.some((r) => (r.discipline || "Misc") === f.disc)) return false;
-  if (f.prog && !projectProgramLabels(p).includes(f.prog)) return false;
+  if (f.prog && !projectProgramLabels(p, ctx.courseNames).includes(f.prog)) return false;
   if (f.ctype && p.clientType !== f.ctype) return false;
   if (f.topic && !(p.topics ?? []).includes(f.topic)) return false;
   if (f.org && (p.ownerOrg ?? "spark") !== f.org) return false;

@@ -32,12 +32,15 @@ export default function ProjectView({
   project,
   viewerEmail = null,
   suggest = null,
+  courseNames,
 }: {
   project: Project;
   /** Signed-in BU viewer, or null. Decides the header and the "Not public yet" line. */
   viewerEmail?: string | null;
   /** "Suggest a correction", mounted only for signed-in viewers by the page. */
   suggest?: ReactNode;
+  /** GallerySettings.courseNames, so program names match the gallery. */
+  courseNames?: Record<string, string>;
 }) {
   const discipline = primaryDiscipline(project);
   const color = disciplineColor(discipline);
@@ -100,7 +103,7 @@ export default function ProjectView({
               {hasDeliverables && (
                 <>
                   <h2 className="pp-h2">By semester</h2>
-                  <SemesterDeliverables runs={project.runs} />
+                  <SemesterDeliverables runs={project.runs} courseNames={courseNames} />
                 </>
               )}
               {!!project.aliases?.length && (

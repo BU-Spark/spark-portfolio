@@ -97,3 +97,47 @@ export function vocabEdits(
   else if (chain) error = `Save the rename of "${chain.from}" on its own first, then rename the others.`;
   return { values, renames, error };
 }
+
+// ── Programs (course code → program name) ────────────────────────────────────
+/** A built-in code (`isDefault`) can be renamed and reset; an added one can be deleted. */
+export interface ProgramRow { code: string; name: string; isDefault: boolean }
+
+const codeKey = (c: string) => c.trim().replace(/\s+/g, "").toUpperCase();
+
+/** Built-in codes in their own order (with any saved name), then added codes A–Z. */
+export function programRows(defaults: Record<string, string>, overrides: Record<string, string> = {}): ProgramRow[] {
+  const builtIn = Object.entries(defaults).map(([code, name]) => ({ code, name: overrides[code] ?? name, isDefault: true }));
+  const added = Object.entries(overrides)
+    .filter(([code]) => !(code in defaults))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, name]) => ({ code, name, isDefault: false }));
+  return [...builtIn, ...added];
+}
+
+/**
+ * What saving these rows stores as settings.courseNames: only names that differ
+ * from the built-in default, plus added codes. Blank names, a name with no code
+ * and a code listed twice are refused.
+ */
+export function programEdits(
+  rows: ProgramRow[],
+  defaults: Record<string, string>
+): { courseNames: Record<string, string>; error: string | null } {
+  const courseNames: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const code = r.code.trim();
+    const name = r.name.trim();
+    if (!r.isDefault && !code && !name) continue; // an untouched "+ Add" row
+    if (!code) return { courseNames, error: `"${name}" needs a course code.` };
+    if (!name) return { courseNames, error: `${code} needs a program name${r.isDefault ? ". Press Reset to use the built-in one" : ", or delete it"}.` };
+    if (seen.has(codeKey(code))) return { courseNames, error: `${code} is in the program list twice.` };
+    seen.add(codeKey(code));
+    if (defaults[code] !== name) courseNames[code] = name;
+  }
+  return { courseNames, error: null };
+}
+
+/** Same overrides regardless of key order. */
+export const sameNames = (a: Record<string, string> = {}, b: Record<string, string> = {}) =>
+  JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());

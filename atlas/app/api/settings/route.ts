@@ -6,6 +6,7 @@ import { revalidateTag } from "next/cache";
 import { requireAdmin, requireSuper } from "@/lib/actor";
 import { getGallerySettings, saveGallerySettings, getProgramLeads } from "@/lib/db";
 import { cleanProgramLeads } from "@/lib/closeout";
+import { cleanCourseNames } from "@/lib/data";
 import type { GallerySettings } from "@/lib/types";
 
 export async function GET(req: Request) {
@@ -87,11 +88,13 @@ export async function PUT(req: Request) {
       clientType: Boolean(body.showFacets?.clientType ?? current.showFacets.clientType),
       term: Boolean(body.showFacets?.term ?? current.showFacets.term),
     },
+    // Settings → Lists → Programs. Cleaned so only real overrides of the built-in
+    // names are stored; absent → keep what's stored.
     courseNames:
       body.courseNames !== null &&
       typeof body.courseNames === "object" &&
       !Array.isArray(body.courseNames)
-        ? (body.courseNames as Record<string, string>)
+        ? cleanCourseNames(body.courseNames)
         : current.courseNames,
     intro:
       body.intro && typeof body.intro === "object"

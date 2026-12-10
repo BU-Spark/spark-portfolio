@@ -28,7 +28,7 @@ import {
 } from "./data";
 import { deleteObject } from "./s3";
 import { ensureRunForTerm } from "./import-match";
-import { applyRunDeliverables, httpUrl, mergeRunLists, projectRun } from "./runs";
+import { RUN_ROLE_FIELDS, applyRunDeliverables, httpUrl, mergeRunLists, projectRun, withoutPerson } from "./runs";
 import { connectOnceMore, isReadOnly } from "./retry";
 import { normalizeName, matchKey, PROJECT_ALIASES, cleanPersonName, personAliases } from "./gdocs";
 import { semesterRank, termsEqual, canonicalTerm } from "./semester";
@@ -547,16 +547,6 @@ function cleanContacts(list: ProjectContact[] | undefined | null): ProjectContac
     .filter((c) => c.name || c.email);
 }
 
-// Per-run single-name role fields (Run key → directory label). class_instructors
-// (array) + eirIsInstructor (bool) are handled separately.
-const RUN_ROLE_FIELDS: [keyof Run, string][] = [
-  ["sparkProgramLead", "Program Lead"],
-  ["pm", "PM"],
-  ["tpm", "TPM"],
-  ["seniorAdvisor", "Senior Advisor"],
-  ["techAdvisor", "Tech Advisor"],
-  ["eir", "EIR"],
-];
 
 // Sanitize the per-run admin-only role fields before persisting the runs jsonb:
 // placeholder names (N/A, TBD, …) become null and class-instructor lists are
@@ -1982,6 +1972,49 @@ export async function deletePerson(id: number): Promise<void> {
   await query(`DELETE FROM people WHERE id = $1`, [id]);
 }
 
+/**
+ * Takes a person off one project: every role field and class-instructor entry on
+ * its semesters that names them (name, name key or other name), and their
+ * person_roles timeline rows for it. The project row is locked while its runs are
+ * rewritten, so a concurrent edit waits instead of being overwritten. Returns how
+ * many places they were taken off (0 when they were no longer on it), or null when
+ * the person does not exist. A deleted project's leftover timeline rows are still
+ * removed (the route's team check lets only a super admin reach a missing project).
+ */
+export async function removePersonFromProject(personId: number, projectId: string): Promise<number | null> {
+  await ensurePersonRolesTable();
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    const { rows: people } = await client.query<{ name: string; name_key: string; aliases: string[] | null }>(
+      `SELECT name, name_key, aliases FROM people WHERE id = $1`,
+      [personId]
+    );
+    const { rows: projects } = await client.query<{ runs: Run[] | null }>(
+      `SELECT runs FROM projects WHERE id = $1 FOR UPDATE`,
+      [projectId]
+    );
+    if (!people[0]) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const p = people[0];
+    const keys = new Set([p.name, p.name_key, ...(p.aliases ?? [])].map(normalizeName).filter(Boolean));
+    const { runs, removed } = withoutPerson(projects[0]?.runs ?? [], keys);
+    if (removed) {
+      await client.query(`UPDATE projects SET runs = $2::jsonb WHERE id = $1`, [projectId, JSON.stringify(runs)]);
+    }
+    const del = await client.query(`DELETE FROM person_roles WHERE person_id = $1 AND project_id = $2`, [personId, projectId]);
+    await client.query("COMMIT");
+    return removed + (del.rowCount ?? 0);
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await release();
+  }
+}
+
 // Merge the source person into the target: the source's name (as written),
 // name_key + aliases become aliases of the target, then the source row is deleted. This survives
 // re-sync because upsertPersonStub skips any name_key already held as an alias.
@@ -2306,6 +2339,18 @@ export async function addAdminEmail(
      ON CONFLICT (lower(email)) DO NOTHING
      RETURNING true AS inserted`,
     [email, name, org]
+  );
+  return rows.length > 0;
+}
+
+// Settings → Team (super-only route): an admin's display name and/or team. is_super
+// is not a parameter, for the same reason as addAdminEmail. Returns false when no
+// such admin exists.
+export async function updateAdminUser(id: number, patch: { name?: string; org?: string }): Promise<boolean> {
+  if (patch.org !== undefined && !ORGS.includes(patch.org as never)) throw new Error(`Unknown org: ${patch.org}`);
+  const rows = await query<{ id: number }>(
+    `UPDATE users SET name = COALESCE($2, name), org = COALESCE($3, org) WHERE id = $1 RETURNING id`,
+    [id, patch.name ?? null, patch.org ?? null]
   );
   return rows.length > 0;
 }

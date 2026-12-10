@@ -34,8 +34,9 @@ export function projectPrograms(p: Project): string[] {
 // The Program facet groups by friendly program NAME: several course codes can
 // map to one program (DS488 + DS688 -> "Spark! UX Practicum"), so this yields
 // one facet row per program instead of one per code (fixes the visual dupes).
-export function projectProgramLabels(p: Project): string[] {
-  return uniq(p.runs.map((r) => courseLabel(r.course)));
+// `courseNames` is GallerySettings.courseNames (Settings → Lists → Programs).
+export function projectProgramLabels(p: Project, courseNames?: Record<string, string>): string[] {
+  return uniq(p.runs.map((r) => courseLabel(r.course, courseNames)));
 }
 export function projectCourses(p: Project): string[] {
   return uniq(p.runs.map((r) => r.course));

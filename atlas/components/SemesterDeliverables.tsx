@@ -15,8 +15,11 @@ export interface DeliverablesPalette {
 
 export default function SemesterDeliverables({
   runs,
+  courseNames,
 }: {
   runs: Run[];
+  /** GallerySettings.courseNames (Settings → Lists → Programs). */
+  courseNames?: Record<string, string>;
   // ponytail: still accepted so the admin page's existing call compiles; the
   // redesign has one look, drawn from the CSS tokens.
   palette?: DeliverablesPalette;
@@ -44,7 +47,7 @@ export default function SemesterDeliverables({
             {r.term || "Semester"}
             {r.course && (perTerm.get(r.term) ?? 0) > 1 && (
               <span style={{ display: "block", fontWeight: 400, fontSize: 13, color: "var(--ink-3)" }}>
-                {courseLabel(r.course)}
+                {courseLabel(r.course, courseNames)}
               </span>
             )}
           </strong>

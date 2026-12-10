@@ -1,7 +1,46 @@
-// Remove an admin user. Guards against locking everyone out: you can't delete
-// your own account, and you can't delete the last remaining user.
+// PATCH { name?, org? } → change an admin's display name and/or team (super-only,
+// like removing admins: the team is what they may edit). is_super is refused here
+// too; it is granted by SQL only.
+// DELETE → remove an admin user. Guards against locking everyone out: you can't
+// delete your own account, and you can't delete the last remaining user.
 import { requireSuper } from "@/lib/actor";
-import { countSuperAdmins, countUsers, listUsers, removeUser } from "@/lib/db";
+import { ORGS } from "@/lib/authz";
+import { countSuperAdmins, countUsers, listUsers, removeUser, updateAdminUser } from "@/lib/db";
+
+export async function PATCH(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const g = await requireSuper();
+  if (!g.ok) return g.res;
+  const id = Number((await params).id);
+  if (!Number.isInteger(id) || id <= 0) return Response.json({ error: "Invalid id" }, { status: 400 });
+
+  let body: { name?: unknown; org?: unknown; isSuper?: unknown; is_super?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return Response.json({ error: "Invalid body" }, { status: 400 });
+  }
+  if (body.isSuper !== undefined || body.is_super !== undefined) {
+    return Response.json({ error: "Super admin is granted in the database only." }, { status: 403 });
+  }
+  const patch: { name?: string; org?: string } = {};
+  if (body.name !== undefined) {
+    const name = String(body.name ?? "").trim();
+    if (!name || name.length > 80) return Response.json({ error: "A name needs 1 to 80 characters." }, { status: 400 });
+    patch.name = name;
+  }
+  if (body.org !== undefined) {
+    const org = String(body.org ?? "").trim();
+    if (!ORGS.includes(org as never)) return Response.json({ error: "Choose Spark! or CDS." }, { status: 400 });
+    patch.org = org;
+  }
+  if (!patch.name && !patch.org) return Response.json({ error: "Nothing to change." }, { status: 400 });
+
+  if (!(await updateAdminUser(id, patch))) return Response.json({ error: "That admin no longer exists." }, { status: 404 });
+  return Response.json({ ok: true });
+}
 
 export async function DELETE(
   _req: Request,

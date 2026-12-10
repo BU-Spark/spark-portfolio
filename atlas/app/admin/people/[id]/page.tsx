@@ -1,7 +1,8 @@
 "use client";
 // Person page (design: person.html). Name, email, other names and the internal
 // note save explicitly (Save / ⌘S). "Merge with…" folds a duplicate INTO this
-// person. Delete stays off while the person has roles. Admin-only data.
+// person. Delete stays off while the person has roles; "Remove from this project"
+// on each project row takes them off it (needs that project's team). Admin-only data.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -62,6 +63,11 @@ export default function PersonPage() {
   const [askDelete, setAskDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
+
+  const [askRemove, setAskRemove] = useState<{ id: string; title: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState("");
+  const [removedFrom, setRemovedFrom] = useState<string | null>(null);
 
   const reset = (x: Profile) => {
     setName(x.name); setEmail(x.email ?? ""); setAliases(x.aliases); setNotes(x.notes ?? "");
@@ -127,7 +133,7 @@ export default function PersonPage() {
   const deleteBlocked = !actor?.isSuper
     ? "Only a super admin can delete people."
     : roleCount > 0
-      ? `Delete needs 0 roles. ${p?.name} has ${roleCount}.`
+      ? `Delete needs 0 roles. ${p?.name} has ${roleCount}; remove them from each project below first.`
       : null;
 
   const options: PickerOption[] = useMemo(
@@ -184,6 +190,28 @@ export default function PersonPage() {
     } catch (e) {
       setDeleteError(e instanceof Error ? e.message : "Not deleted. Try again.");
       setDeleting(false);
+    }
+  };
+
+  // Takes them off one project, then re-reads their roles without touching unsaved edits.
+  const doRemove = async () => {
+    if (!askRemove || !p) return;
+    setRemoving(true);
+    setRemoveError("");
+    try {
+      const r = await fetch(`/api/people/${id}`, {
+        method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ projectId: askRemove.id }),
+      });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Not removed. Try again.");
+      setRemovedFrom(askRemove.title);
+      setAskRemove(null);
+      const [pr, l] = await Promise.all([fetch(`/api/people/${id}`), fetch("/api/people")]);
+      if (pr.ok) setP((await pr.json()).profile);
+      if (l.ok) setPeople((await l.json()).people ?? []);
+    } catch (e) {
+      setRemoveError(e instanceof Error ? e.message : "Not removed. Try again.");
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -245,6 +273,13 @@ export default function PersonPage() {
       {merged && (
         <div style={{ marginBottom: 20 }}>
           <ResultCard title={merged} tone="neutral">Their roles moved here and their name is kept under Other names. Nobody was emailed.</ResultCard>
+        </div>
+      )}
+      {removedFrom && (
+        <div style={{ marginBottom: 20 }}>
+          <ResultCard title={`${p.name} is off ${removedFrom}.`} tone="neutral">
+            Their roles on every semester of it were cleared. Nobody was emailed. To put them back, pick them again on that project&rsquo;s semester.
+          </ResultCard>
         </div>
       )}
 
@@ -338,24 +373,27 @@ export default function PersonPage() {
           {/* One grid, rows are subgrids (as in closeout/parts.tsx); on a phone role and semesters stack under the title. */}
           <style>{`
             .pp-list { display: grid; grid-template-columns: minmax(220px, 1fr) fit-content(160px) auto auto; }
+            .pp-row .tlink { justify-self: end; white-space: nowrap; }
             .pp-row { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: 4px 12px; align-items: center;
               padding: 14px 4px; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
             @media (max-width: 760px) {
               .pp-list { display: block; }
-              .pp-row { grid-template-columns: minmax(0, 1fr) 16px; }
-              .pp-row > * { grid-column: 1; }
-              .pp-row > :last-child { grid-column: 2; grid-row: 1 / span 3; }
+              .pp-row { grid-template-columns: minmax(0, 1fr); }
+              .pp-row .tlink { justify-self: start; }
             }
           `}</style>
           {p.projects.map((proj) => {
             const terms = [...(termsByTitle.get(proj.title) ?? new Set([proj.term]))].filter(Boolean).sort((a, b) => semesterRank(a) - semesterRank(b));
             return (
-              <Link key={proj.id} href={`/admin/projects/${encodeURIComponent(proj.id)}`} className="pp-row row-hover">
-                <span style={{ fontWeight: 600 }}>{proj.title}</span>
+              <div key={proj.id} className="pp-row">
+                <Link href={`/admin/projects/${encodeURIComponent(proj.id)}`} className="link" style={{ fontWeight: 600 }}>{proj.title}</Link>
                 <span>{roleLabel(proj.role)}</span>
                 <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", textTransform: "uppercase" }}>{terms.join(" · ") || "No semester"}</span>
-                <span aria-hidden="true" style={{ color: "var(--teal-deep)" }}>→</span>
-              </Link>
+                <button type="button" className="tlink" style={{ color: "var(--danger)" }}
+                  onClick={() => { setRemoveError(""); setRemovedFrom(null); setAskRemove({ id: proj.id, title: proj.title }); }}>
+                  Remove from this project
+                </button>
+              </div>
             );
           })}
         </div>
@@ -371,6 +409,14 @@ export default function PersonPage() {
         confirmLabel="Delete (permanent)"
         danger busy={deleting} error={deleteError || undefined}
         onConfirm={doDelete} onCancel={() => { setAskDelete(false); setDeleteError(""); }}
+      />
+      <ConfirmDialog
+        open={!!askRemove}
+        title={askRemove ? `Remove ${p.name} from ${askRemove.title}?` : ""}
+        body="They come off every role they hold on it, in every semester. Nobody is emailed. It can't be undone here: to put them back, pick them again on the project's semester. If the PD tracker still names them, the next import adds them back."
+        confirmLabel="Remove from this project"
+        danger busy={removing} error={removeError || undefined}
+        onConfirm={doRemove} onCancel={() => { setAskRemove(null); setRemoveError(""); }}
       />
       {dialog}
     </div>

@@ -174,6 +174,20 @@ export function courseLabel(code: string, overrides?: Record<string, string>): s
   );
 }
 
+// What may be stored as GallerySettings.courseNames (Settings → Lists → Programs):
+// trimmed code → name pairs, blanks dropped, and any name equal to the code's
+// built-in default dropped, so an override exists only while it differs.
+export function cleanCourseNames(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>).slice(0, 200)) {
+    const code = k.trim().slice(0, 120);
+    const name = typeof v === "string" ? v.trim().slice(0, 120) : "";
+    if (code && name && COURSE_NAMES[code] !== name) out[code] = name;
+  }
+  return out;
+}
+
 // Compact display of a set of course codes, grouped by 2-letter prefix:
 //   ["DS488","DS688"] -> "DS 488/688"   ["DS519"] -> "DS 519"
 //   mixed prefixes    -> "DS 519 / CS 506"

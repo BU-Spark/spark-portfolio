@@ -3,10 +3,51 @@
 // session — the parts of the run pipeline that can be unit-tested.
 import { disciplineFromCourse } from "./data";
 import { canonicalTerm, termsEqual } from "./semester";
-import { normalizeName } from "./gdocs";
+import { cleanPersonName, normalizeName } from "./gdocs";
 import { ensureRunForTerm } from "./import-match";
 import { termRank } from "./project";
 import type { Run } from "./types";
+
+// Per-run single-name role fields (Run key → directory label). class_instructors
+// (array) + eirIsInstructor (bool) are handled separately.
+export const RUN_ROLE_FIELDS: [keyof Run, string][] = [
+  ["sparkProgramLead", "Program Lead"],
+  ["pm", "PM"],
+  ["tpm", "TPM"],
+  ["seniorAdvisor", "Senior Advisor"],
+  ["techAdvisor", "Tech Advisor"],
+  ["eir", "EIR"],
+];
+
+/**
+ * The runs with one person taken off every role: each role field and class
+ * instructor whose name matches one of `keys` (normalizeName of their name, name
+ * key and other names, the same match listPeople counts roles by). `removed` is
+ * how many places they were taken off.
+ */
+export function withoutPerson(runs: Run[], keys: Set<string>): { runs: Run[]; removed: number } {
+  let removed = 0;
+  const hit = (v: unknown) => {
+    const name = cleanPersonName(String(v ?? ""));
+    return !!name && keys.has(normalizeName(name));
+  };
+  const next = runs.map((run) => {
+    const out: Run = { ...run };
+    for (const [field] of RUN_ROLE_FIELDS) {
+      if (!hit(out[field])) continue;
+      (out[field] as string | null) = null;
+      if (field === "eir") out.eirIsInstructor = false;
+      removed++;
+    }
+    if (out.classInstructors?.some(hit)) {
+      const kept = out.classInstructors.filter((n) => !hit(n));
+      removed += out.classInstructors.length - kept.length;
+      out.classInstructors = kept;
+    }
+    return out;
+  });
+  return { runs: next, removed };
+}
 
 /** Trimmed http(s) URL, or null. These render as public hrefs — never javascript:/data:. */
 export function httpUrl(v: unknown): string | null {
