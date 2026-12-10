@@ -226,10 +226,9 @@ export default function SuggestEdit({
         >
           <span aria-hidden="true">✓</span>
           <div>
-            <div style={{ fontWeight: 600 }}>Sent for review.</div>
-            {/* ponytail: no accept/decline email exists yet (suggest.html promises one);
-                restore "staff will email {email}" once the decision email ships. */}
-            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff review every suggestion; nothing on this page changes until they accept it. Sent as {email}.</div>
+            <div style={{ fontWeight: 600 }}>Sent for review; you&rsquo;ll hear back.</div>
+            {/* The decision email is sendSuggestionNotice, sent from /api/suggestions. */}
+            <div style={{ overflowWrap: "anywhere" }}>BU Spark! staff will email {email} when they accept or decline it.</div>
             <button
               type="button"
               className="btn btn-secondary"
