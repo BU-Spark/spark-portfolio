@@ -184,30 +184,30 @@ function Row({ r, showTerm = false }: { r: RowData; showTerm?: boolean }) {
     <div className="pm-row">
       <div style={{ minWidth: 0 }}>
         <h2>{r.title}</h2>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", color: "var(--ink-2)" }}>
-          <StatePill state={{ ...r.state, tags: r.state.tags.filter((t) => t !== "started_by_pm") }} withTags />
-          <span>{meta}</span>
-          {r.discardable && <DiscardButton token={r.token} title={r.title} images={r.imageCount} />}
-        </div>
+        <StatePill state={{ ...r.state, tags: r.state.tags.filter((t) => t !== "started_by_pm") }} withTags />
+        <div style={{ marginTop: 6, color: "var(--ink-2)" }}>{meta}</div>
         {r.state.tags.includes("sent_back") && r.reviewNote && (
           <p style={{ margin: "10px 0 0", paddingLeft: 12, borderLeft: "2px solid var(--amber-ink)", color: "var(--ink-2)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
             {r.lead ?? "Your program lead"}: &ldquo;{r.reviewNote}&rdquo;
           </p>
         )}
       </div>
-      {action === "start_again" ? (
-        // Same door as "My project isn't listed": an expired draft this PM started is
-        // revived with its edits; an emailed one is replaced by a fresh link.
-        <form method="post" action="/api/closeout/start">
-          <input type="hidden" name="name" value={r.startName || r.title} />
-          {r.term && <input type="hidden" name="term" value={r.term} /> /* honoured for admins only */}
-          <button type="submit" className="btn btn-primary">Start again</button>
-        </form>
-      ) : (
-        <Link className={`btn ${primary ? "btn-primary" : "btn-secondary"}`} href={`/contribute/${r.token}`}>
-          {PM_ACTION_LABEL[action]}
-        </Link>
-      )}
+      <div className="pm-act">
+        {action === "start_again" ? (
+          // Same door as "My project isn't listed": an expired draft this PM started is
+          // revived with its edits; an emailed one is replaced by a fresh link.
+          <form method="post" action="/api/closeout/start">
+            <input type="hidden" name="name" value={r.startName || r.title} />
+            {r.term && <input type="hidden" name="term" value={r.term} /> /* honoured for admins only */}
+            <button type="submit" className="btn btn-primary">Start again</button>
+          </form>
+        ) : (
+          <Link className={`btn ${primary ? "btn-primary" : "btn-secondary"}`} href={`/contribute/${r.token}`}>
+            {PM_ACTION_LABEL[action]}
+          </Link>
+        )}
+        {r.discardable && <DiscardButton token={r.token} title={r.title} images={r.imageCount} />}
+      </div>
     </div>
   );
 }

@@ -42,9 +42,10 @@ button.pm-chip{cursor:pointer}
 .pm-shots{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 .pm-unlisted{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:16px;align-items:end}
 .pm-unlisted .btn{height:40px}
-.pm-team-row{display:grid;grid-template-columns:1fr 1fr 1.3fr 150px 40px;gap:8px;align-items:start}
-.pm-contact-row{display:grid;grid-template-columns:1fr 1.3fr 1fr 40px;gap:8px;align-items:start;max-width:720px}
-.pm-team-row .btn,.pm-contact-row .btn{height:40px}
+.pm-team-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) 40px;gap:8px;align-items:start}
+.pm-contact-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr)) 40px;gap:8px;align-items:start;max-width:720px}
+.pm-team-row .btn,.pm-contact-row .btn{height:40px;grid-column:-2;grid-row:1}
+.pm-act{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .pm-lead .fld{border:2px solid var(--amber-ink)}
 .pm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pm-phone{display:none}
@@ -72,7 +73,8 @@ button.pm-chip{cursor:pointer}
 .pm-unlisted{grid-template-columns:1fr}
 .pm-team-row{grid-template-columns:1fr 1fr}
 .pm-contact-row{grid-template-columns:1fr 1fr}
-.pm-team-row .btn,.pm-contact-row .btn{height:48px;width:100%!important}
+.pm-team-row .btn,.pm-contact-row .btn{height:48px;width:100%!important;grid-column:auto;grid-row:auto}
+.pm-act{align-items:stretch}
 .pm-unlisted .btn{height:48px;font-size:16px}
 .pm-foot{flex-direction:column;align-items:stretch;gap:6px;padding:12px 0 20px;text-align:center}
 .pm-foot .btn{height:48px;font-size:16px}
