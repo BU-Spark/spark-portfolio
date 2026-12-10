@@ -157,3 +157,15 @@ export function commonDue(rows: BoardRow[]): string | null {
   for (const [d, k] of n) if (!best || k > (n.get(best) ?? 0)) best = d;
   return best;
 }
+
+/** "Request screenshots only" confirmation (README #shots-mode): names the projects
+ *  that can't be sent for lack of a PM or a PM email and are skipped; "" when none. */
+export function shotsSkipNote(noPm: number, noEmail: number): string {
+  const total = noPm + noEmail;
+  if (!total) return "";
+  const why = (n: number, what: string) =>
+    `${n === total ? (n === 1 ? "it" : "they") : n} ${n === 1 ? "has" : "have"} ${what}`;
+  const reasons = [noPm ? why(noPm, "no PM") : "", noEmail ? why(noEmail, "no PM email") : ""].filter(Boolean).join(", ");
+  const them = total === 1 ? "it" : "them";
+  return `${total} project${total === 1 ? " is" : "s are"} skipped because ${reasons}. Add ${them} on the row to include ${them}.`;
+}
