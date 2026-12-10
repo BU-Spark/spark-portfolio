@@ -3538,6 +3538,16 @@ export async function dismissPublishPrompt(projectId: string): Promise<boolean> 
   return rows.length > 0;
 }
 
+/** The lazy DDL behind Home's queue (lib/queries/home.ts), so its SQL never hits a
+ *  table a fresh database has not created yet. Sequential: each may ALTER. */
+export async function ensureHomeTables(): Promise<void> {
+  await ensureIngestTables();
+  await ensureUploadRequestsTable();
+  await ensureSuggestionsTable();
+  await ensurePdCompletionTable();
+  await ensurePeopleTable();
+}
+
 // --- Escalation queue + weekly digest ---------------------------------------
 // One list of everything currently waiting on a human, plus the standing
 // data-quality backlog. Both live here rather than in a lib/approvals.ts because

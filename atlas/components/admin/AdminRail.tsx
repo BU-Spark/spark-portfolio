@@ -5,8 +5,8 @@
 // name, team and role, and Sign out. The rail is the only navigation. At tablet
 // widths it collapses to a 76px rail with short mono labels (spark-control.css).
 //
-// Badge = Needs you + Needs your team: the approvals the actor can act on plus the
-// tracker rows waiting to be matched. Both endpoints are org-scoped server-side.
+// Badge = Needs you + Needs your team, from /api/approvals?count=1 (org-scoped
+// server-side). Waiting on someone else is not counted.
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -18,24 +18,27 @@ import { ENTRIES, TOOLS, activeEntry, type Entry } from "@/components/admin/rail
 export default function AdminRail() {
   const pathname = usePathname() || "";
   const actor = useActor();
-  const [inboxCount, setInboxCount] = useState(0);
-  const [approvalCount, setApprovalCount] = useState(0);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setTick((n) => n + 1);
+    window.addEventListener("atlas:queue-changed", bump);
+    return () => window.removeEventListener("atlas:queue-changed", bump);
+  }, []);
+  const [badge, setBadge] = useState(0);
 
   useEffect(() => {
     const ac = new AbortController();
-    fetch("/api/inbox", { signal: ac.signal }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-      if (d?.count != null) setInboxCount(d.count);
-    }).catch(() => {});
-    fetch("/api/approvals?items=1", { signal: ac.signal }).then((r) => (r.ok ? r.json() : null)).then((d) => {
-      if (Array.isArray(d?.items)) setApprovalCount(d.items.length);
+    // The same sections Home shows, counted server-side (lib/queries/home.ts).
+    fetch("/api/approvals?count=1", { signal: ac.signal }).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (typeof d?.count === "number") setBadge(d.count);
     }).catch(() => {});
     return () => ac.abort();
     // Refetch on navigation: the rail stays mounted across admin pages, so without
-    // this the badge keeps its first-load count after work is cleared.
-  }, [pathname]);
+    // this the badge keeps its first-load count after work is cleared. Home also
+    // fires "atlas:queue-changed" after Not now, so the badge follows at once.
+  }, [pathname, tick]);
 
   const active = activeEntry(pathname);
-  const badge = approvalCount + inboxCount;
   const link = (e: Entry, extra?: React.ReactNode, className = "rail-link") => (
     <Link key={e.href} href={e.href} className={className} aria-current={active === e.href ? "page" : undefined}>
       <span>{e.label}</span>
