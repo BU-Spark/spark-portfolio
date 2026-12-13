@@ -3292,6 +3292,13 @@ export async function ensureUploadRequestsTable(): Promise<void> {
   // Send-back follow-ups — mirrors db/migrations/014_closeout_sendback.sql.
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS first_submitted_at timestamptz`);
   await query(`ALTER TABLE upload_requests ADD COLUMN IF NOT EXISTS lead_edited text[] NOT NULL DEFAULT '{}'`);
+  // 014's backfill, idempotent: a wrap-up submitted before first_submitted_at existed
+  // must not become a discardable "never submitted" draft once pulled back.
+  await query(
+    `UPDATE upload_requests SET first_submitted_at = coalesce(submitted_at, reviewed_at)
+      WHERE kind = 'closeout' AND first_submitted_at IS NULL
+        AND (submitted_at IS NOT NULL OR reviewed_at IS NOT NULL)`
+  );
   await query(
     `DO $$ BEGIN
        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'upload_requests_project_or_org_chk') THEN
@@ -3495,7 +3502,8 @@ export async function reopenUploadRequest(token: string): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ token: string }>(
     `UPDATE upload_requests
-       SET status = 'open', submitted_at = NULL
+       SET status = 'open', submitted_at = NULL,
+           first_submitted_at = coalesce(first_submitted_at, submitted_at)
      WHERE token = $1 AND status = 'submitted' AND expires_at > now()
      RETURNING token`,
     [token]
@@ -3950,13 +3958,16 @@ async function dropUnusedImages(keys: string[]): Promise<void> {
  * An admin deletes a wrap-up that is not signed off (open or waiting on the lead).
  * A signed-off one stays: it is the record of sign-off and its changes are already
  * on the project. The status guard is in the DELETE so a sign-off that lands between
- * the caller's check and here wins. Returns false when nothing was deleted.
+ * the caller's check and here wins. One waiting on sign-off goes only when
+ * allowSubmitted (the actor may sign it off), checked here too so a PM submit that
+ * lands after the caller's read wins. Returns false when nothing was deleted.
  */
-export async function deleteCloseout(token: string): Promise<boolean> {
+export async function deleteCloseout(token: string, allowSubmitted: boolean): Promise<boolean> {
   await ensureUploadRequestsTable();
   const rows = await query<{ images: string[] }>(
-    `DELETE FROM upload_requests WHERE token = $1 AND kind = 'closeout' AND status <> 'approved' RETURNING images`,
-    [token]
+    `DELETE FROM upload_requests WHERE token = $1 AND kind = 'closeout'
+        AND (status = 'open' OR ($2::boolean AND status = 'submitted')) RETURNING images`,
+    [token, allowSubmitted]
   );
   if (!rows[0]) return false;
   await dropUnusedImages(rows[0].images ?? []);

@@ -142,7 +142,9 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ toke
   if (c.request.status === "submitted" && !c.canApprove) {
     return Response.json({ error: `It's waiting on ${c.leadName ?? "the program lead"}'s sign-off. Only they or a super admin can delete it.` }, { status: 403 });
   }
-  const ok = await deleteCloseout(token);
-  if (!ok) return Response.json({ error: "It was signed off or deleted in the meantime. Reload." }, { status: 409 });
+  // The rule is re-applied in SQL: a PM submit between the read above and here must
+  // not let a non-lead delete what is now waiting on sign-off.
+  const ok = await deleteCloseout(token, c.canApprove);
+  if (!ok) return Response.json({ error: "It was submitted, signed off or deleted in the meantime. Reload." }, { status: 409 });
   return Response.json({ ok: true });
 }

@@ -138,6 +138,32 @@ describe.skipIf(!URL_)("close-out SQL (real Postgres)", () => {
     expect(await db.discardCloseout(draft, "pm@bu.edu")).toBe(true);
   });
 
+  it("a pull-back keeps a pre-migration submission non-discardable (first_submitted_at backfilled)", async () => {
+    const t = await db.createSelfStartedCloseout({ projectId: "p1", org: "spark", term: "Fall 2026", startedBy: "pm@bu.edu", proposed: null });
+    await db.submitCloseout(t, {}, "lead@bu.edu");
+    // As if submitted before 014: no first_submitted_at.
+    await db.query(`UPDATE upload_requests SET first_submitted_at = NULL WHERE token = $1`, [t]);
+    expect(await db.reopenUploadRequest(t)).toBe(true);
+    const [r] = await db.query<{ f: string | null }>(`SELECT first_submitted_at AS f FROM upload_requests WHERE token = $1`, [t]);
+    expect(r.f).not.toBeNull();
+    expect(await db.discardCloseout(t, "pm@bu.edu")).toBe(false);
+  });
+
+  it("delete: open always; submitted only when allowed, so a submit after the caller's read wins", async () => {
+    const { token } = await db.createCloseoutRequest("p1", "pm@bu.edu", "Fall 2026");
+    await db.submitCloseout(token, {}, "lead@bu.edu"); // PM submits after a non-lead read it as open
+    expect(await db.deleteCloseout(token, false)).toBe(false);
+    expect(await db.getUploadRequest(token)).not.toBeNull();
+    expect(await db.deleteCloseout(token, true)).toBe(true);
+
+    const open = await db.createCloseoutRequest("p1", "pm@bu.edu", "Fall 2026");
+    expect(await db.deleteCloseout(open.token, false)).toBe(true);
+
+    const signed = await db.createCloseoutRequest("p1", "pm@bu.edu", "Fall 2026");
+    await db.query(`UPDATE upload_requests SET status = 'approved' WHERE token = $1`, [signed.token]);
+    expect(await db.deleteCloseout(signed.token, true)).toBe(false);
+  });
+
   it("lead_edited collects the lead's edited fields and resets when the PM sends it again", async () => {
     const edited = async (t: string) => (await db.getUploadRequest(t))?.leadEdited;
     const at = async (t: string) => (await db.getUploadRequest(t))!.submittedAt!;

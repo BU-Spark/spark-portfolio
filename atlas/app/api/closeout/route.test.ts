@@ -66,17 +66,26 @@ describe("POST /api/closeout", () => {
     expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "starter@bu.edu" });
   });
 
-  it("Resend on an expired link renews the same row (draft kept) and emails that link where it last went", async () => {
-    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1), emailedAt: ago(2), emailedTo: "other@bu.edu" })]);
+  it("Resend on an expired link held by the PM on file renews the same row (draft kept)", async () => {
+    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1), emailedAt: ago(2), emailedTo: "Pat@bu.edu" })]);
     const d = await (await post(false)).json();
     expect(db.renewCloseoutRequest).toHaveBeenCalledWith("LIVE");
     expect(db.createCloseoutRequest).not.toHaveBeenCalled();
-    expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "other@bu.edu", url: "https://atlas.test/contribute/LIVE", reminder: false });
+    expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "pat@bu.edu", url: "https://atlas.test/contribute/LIVE", reminder: false });
+    expect(d.sent).toBe(1);
+  });
+
+  it("Resend on an expired link held by an address no longer on file mints a fresh link to the current PM", async () => {
+    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1), emailedAt: ago(2), emailedTo: "old@bu.edu" })]);
+    const d = await (await post(false)).json();
+    expect(db.renewCloseoutRequest).not.toHaveBeenCalled();
+    expect(db.createCloseoutRequest).toHaveBeenCalledWith("p1", "pat@bu.edu", "Fall 2026");
+    expect(sendUploadInvites.mock.calls[0][0][0]).toMatchObject({ to: "pat@bu.edu", url: "https://atlas.test/contribute/NEW" });
     expect(d.sent).toBe(1);
   });
 
   it("an expired link that moved on before the renew (renewed, submitted, deleted) is not emailed", async () => {
-    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1) })]);
+    db.listCloseoutRequests.mockResolvedValueOnce([open({ expiresAt: ago(1), recipient: "pat@bu.edu" })]);
     db.renewCloseoutRequest.mockResolvedValueOnce(null);
     const d = await (await post(false)).json();
     expect(sendUploadInvites).toHaveBeenCalledWith([]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  REMIND_GAP_MS, boardAction, boardLeadToKeep, bulkPlan, canChangeLead, commonDue, remindAgainAt, shotsSkipNote, sortRows, stateCounts,
+  REMIND_GAP_MS, boardAction, boardLeadToKeep, bulkPlan, canChangeLead, commonDue, remindAgainAt, remindRecipient, shotsSkipNote, sortRows, stateCounts,
   type BoardRequest, type BoardRow,
 } from "./wrapups";
 
@@ -47,12 +47,15 @@ describe("boardAction", () => {
   it("turns reminders off without email", () => {
     expect(boardAction(row({ request: { emailedAt: ago(30) } }), { emailOn: false, now: NOW }).disabledReason).toMatch(/Email/);
   });
-  it("resends an expired link where a reminder would go: last email, then starter, then the PM on file", () => {
+  it("resends an expired link only to the PM on file, never to an old address", () => {
     const r = row({ request: { emailedAt: ago(400), expiresAt: ago(1) } });
     expect(boardAction(r, on)).toEqual({ kind: "resend" });
     expect(boardAction({ ...r, pmEmail: null }, on).disabledReason).toBe("Add the PM's email first");
     const emailed = row({ pmEmail: null, request: { emailedAt: ago(400), emailedTo: "a@bu.edu", expiresAt: ago(1) } });
-    expect(boardAction(emailed, on)).toEqual({ kind: "resend" });
+    expect(boardAction(emailed, on).disabledReason).toBe("Add the PM's email first");
+    expect(remindRecipient({ ...emailed, pmEmail: "new@bu.edu" }, NOW)).toBe("new@bu.edu");
+    // A live link still follows its holder.
+    expect(remindRecipient(row({ pmEmail: "new@bu.edu", request: { emailedTo: "a@bu.edu" } }), NOW)).toBe("a@bu.edu");
   });
   it("reviews submitted, opens signed off, nothing for a PM-started row outside the semester", () => {
     expect(boardAction(row({ request: { status: "submitted" } }), on).kind).toBe("review");
