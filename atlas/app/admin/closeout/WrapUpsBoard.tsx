@@ -9,6 +9,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ConfirmDialog, CopyLinkButton, LoadState, ResultCard, StatePill, Tag } from "@/components/ui";
 import { useActor } from "@/components/admin/ActorContext";
 import { canonicalTerm, currentTerm } from "@/lib/semester";
+import { canApprove } from "@/lib/closeout";
 import {
   boardAction, bulkPlan, canChangeLead, commonDue, remindRecipient, rowState, sortRows, stateCounts,
   type BoardRow,
@@ -350,7 +351,8 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
               onLead={(v) => changeLead(r, v)}
               onEmailSaved={() => load(true)}
               onDelete={
-                r.request && r.request.status !== "approved" && (r.request.status === "open" || (!!actor && canChangeLead(actor, r.request)))
+                // The server's rule (DELETE /api/closeout/[token]): open, or submitted and this actor may sign off.
+                r.request && (r.request.status === "open" || (r.request.status === "submitted" && !!actor && canApprove(actor, r.request.programLead)))
                   ? () => { setDelErr(null); setDelRow(r); }
                   : undefined
               }

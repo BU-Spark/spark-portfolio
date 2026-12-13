@@ -40,8 +40,20 @@ export interface BoardRow {
   request: BoardRequest | null;
 }
 
-/** Who a reminder goes to: where the last email went, else who started it, else the PM on file. */
-export function remindRecipient(r: Pick<BoardRow, "pmEmail" | "request">): string | null {
+/** Same address, ignoring case and spaces; false when either is missing. */
+export function sameEmail(a: string | null | undefined, b: string | null | undefined): boolean {
+  return !!a?.trim() && !!b?.trim() && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/**
+ * Who Remind / Resend emails. A live link: where the last email went, else who
+ * started it, else the PM on file. An expired link always goes to the PM on file:
+ * /api/closeout renews it only when that is who held it, and otherwise mints a
+ * fresh link, so a corrected PM email never revives the old address's link.
+ */
+export function remindRecipient(r: Pick<BoardRow, "pmEmail" | "request">, now: number = Date.now()): string | null {
+  const exp = r.request?.expiresAt ? Date.parse(r.request.expiresAt) : NaN;
+  if (!Number.isNaN(exp) && exp <= now) return r.pmEmail || null;
   return r.request?.emailedTo || r.request?.startedBy || r.pmEmail || null;
 }
 
@@ -73,11 +85,11 @@ export function boardAction(r: BoardRow, opts: { emailOn: boolean; now?: number 
   }
   // with_pm
   if (s.tags.includes("link_expired")) {
-    // The same link is renewed and goes where a reminder would (the server's rule).
-    return remindRecipient(r) ? { kind: "resend" } : { kind: "resend", disabledReason: "Add the PM's email first" };
+    // Goes to the PM on file: renewed if they held it, else a fresh link (the server's rule).
+    return remindRecipient(r, now) ? { kind: "resend" } : { kind: "resend", disabledReason: "Add the PM's email first" };
   }
   if (!opts.emailOn) return { kind: "remind", disabledReason: "Email isn't set up here" };
-  if (!remindRecipient(r)) return { kind: "remind", disabledReason: "Add the PM's email first" };
+  if (!remindRecipient(r, now)) return { kind: "remind", disabledReason: "Add the PM's email first" };
   const again = remindAgainAt(r.request?.emailedAt, now);
   if (again) return { kind: "remind", disabledReason: "Reminded in the last 24 hours", againAt: again };
   return { kind: "remind" };
@@ -88,7 +100,7 @@ export function bulkPlan(rows: BoardRow[], now: number = Date.now()) {
   const notStarted = rows.filter((r) => r.inTerm && rowState(r, null, now).key === "not_started" && r.pm);
   const waiting = rows.filter((r) => r.inTerm && rowState(r, null, now).key === "with_pm");
   const recent = waiting.filter((r) => remindAgainAt(r.request?.emailedAt, now) !== null);
-  const remindable = waiting.filter((r) => !recent.includes(r) && remindRecipient(r));
+  const remindable = waiting.filter((r) => !recent.includes(r) && remindRecipient(r, now));
   return {
     sendIds: notStarted.map((r) => r.key),
     sendEmails: notStarted.filter((r) => r.pmEmail).length,
