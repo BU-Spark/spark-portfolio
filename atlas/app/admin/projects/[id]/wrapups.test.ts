@@ -57,7 +57,7 @@ describe("historyItems", () => {
   });
 
   it("adds undoable merges in date order, carrying the record for the Undo button", () => {
-    const merge = { id: 9, title: "Client: Old App", at: "2026-12-07T10:00:00Z", by: "lead@bu.edu", blocker: null };
+    const merge = { id: 9, title: "Client: Old App", at: "2026-12-07T10:00:00Z", by: "lead@bu.edu", ownerOrg: "spark", blocker: null };
     const items = historyItems([req({ token: "a", createdAt: "2026-12-08T10:00:00Z" })], [], runs, leads, "", NOW, [merge]);
     expect(items.map((i) => i.text)).toEqual(["Fall 2026 wrap-up link created, not sent yet", "Client: Old App merged in by lead@bu.edu"]);
     expect(items[1]).toMatchObject({ key: "merge-9", href: null, merge });

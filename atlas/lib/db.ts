@@ -835,7 +835,7 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
   );
 }
 
-// --- Recently deleted + undo merge (project_trash, migration 015) -------------
+// --- Recently deleted + undo merge (project_trash, migration 018) -------------
 // Deleting a project and merging two projects both used to destroy rows for good.
 // Now each stores a snapshot first, in ONE transaction with the destructive
 // writes, so it can be put back for TRASH_DAYS:
@@ -1201,15 +1201,17 @@ export interface MergeRecord {
   title: string;
   at: string;
   by: string | null;
-  /** Why it can't be undone right now, or null. */
-  blocker: "edited" | "taken" | null;
+  /** The absorbed project's team (undo needs canMerge across both teams). */
+  ownerOrg: string;
+  /** Why it can't be undone right now, or null. "team" is set by the page, not here. */
+  blocker: "edited" | "taken" | "team" | null;
 }
 
 /** Merges into this project still inside TRASH_DAYS, newest first. Metadata only. */
 export async function listProjectMerges(survivorId: string): Promise<MergeRecord[]> {
   try {
-    const rows = await query<{ id: string; title: string; deleted_at: Date | string; deleted_by: string | null; unchanged: boolean; taken: boolean }>(
-      `SELECT t.id, t.title, t.deleted_at, t.deleted_by,
+    const rows = await query<{ id: string; title: string; owner_org: string; deleted_at: Date | string; deleted_by: string | null; unchanged: boolean; taken: boolean }>(
+      `SELECT t.id, t.title, t.owner_org, t.deleted_at, t.deleted_by,
               t.survivor_hash = md5(to_jsonb(p)::text) AS unchanged,
               EXISTS (SELECT 1 FROM projects x WHERE x.id = t.project_id) AS taken
          FROM project_trash t JOIN projects p ON p.id = t.survivor_id
@@ -1219,7 +1221,7 @@ export async function listProjectMerges(survivorId: string): Promise<MergeRecord
       [survivorId]
     );
     return rows.map((r) => ({
-      id: Number(r.id), title: r.title, by: r.deleted_by, at: isoOf(r.deleted_at),
+      id: Number(r.id), title: r.title, ownerOrg: r.owner_org, by: r.deleted_by, at: isoOf(r.deleted_at),
       blocker: r.taken ? "taken" : r.unchanged ? null : "edited",
     }));
   } catch (e) {
@@ -2778,7 +2780,8 @@ export interface PersonProfile {
   notes: string | null;
   roles: { role: string; start: string; end: string | null }[];
   detail: Record<string, { kind: "projects"; label: string; byTerm: Record<string, string[]> }>;
-  projects: { id: string; title: string; term: string; role: string }[];
+  /** ownerOrg: the project's team (null if the project is gone), so the UI offers Remove only where it can. */
+  projects: { id: string; title: string; term: string; role: string; ownerOrg: string | null }[];
   stats: { rolesHeld: number; termsActive: number; projects: number; sinceTerm: string | null };
 }
 
@@ -2791,8 +2794,8 @@ export async function getPersonProfile(personId: string): Promise<PersonProfile 
   if (!prow.length) return null;
   const p = prow[0];
 
-  const rows = await query<{ project_id: string; title: string | null; term: string; role: string }>(
-    `SELECT pr.project_id, pj.title, pr.term, pr.role
+  const rows = await query<{ project_id: string; title: string | null; owner_org: string | null; term: string; role: string }>(
+    `SELECT pr.project_id, pj.title, pj.owner_org, pr.term, pr.role
      FROM person_roles pr
      LEFT JOIN projects pj ON pj.id = pr.project_id
      WHERE pr.person_id = $1`,
@@ -2827,12 +2830,12 @@ export async function getPersonProfile(personId: string): Promise<PersonProfile 
   }
 
   // Distinct projects, keyed to the person's most-recent term + role on each.
-  const projMap = new Map<string, { id: string; title: string; term: string; role: string; rank: number }>();
+  const projMap = new Map<string, { id: string; title: string; term: string; role: string; ownerOrg: string | null; rank: number }>();
   for (const r of rows) {
     const rank = semesterRank(r.term);
     const cur = projMap.get(r.project_id);
     if (!cur || rank > cur.rank) {
-      projMap.set(r.project_id, { id: r.project_id, title: r.title ?? r.project_id, term: r.term, role: r.role, rank });
+      projMap.set(r.project_id, { id: r.project_id, title: r.title ?? r.project_id, term: r.term, role: r.role, ownerOrg: r.owner_org, rank });
     }
   }
   const projects = [...projMap.values()]
@@ -4873,14 +4876,14 @@ async function ensureSuggestionsTable(): Promise<void> {
   );
   // What an accept wrote: { field: the project's value BEFORE the write }. The value
   // written is payload[field]. NULL = accepted before this was recorded (or the
-  // record failed after the project write). Migration 015.
+  // record failed after the project write). Migration 016.
   await query(`ALTER TABLE project_suggestions ADD COLUMN IF NOT EXISTS applied jsonb`);
   suggestionsEnsured = true;
 }
 
 // status: 'pending' | 'accepted' | 'rejected' (declined, suggester emailed) |
 // 'dismissed' (declined as spam, nobody emailed) | 'withdrawn' (by the suggester;
-// reviewed_by = the suggester). Rows dismissed before 015 are 'rejected'.
+// reviewed_by = the suggester). Rows dismissed before 016 are 'rejected'.
 
 export interface ProjectSuggestion {
   id: number;

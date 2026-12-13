@@ -231,13 +231,15 @@ export default function SettingsForm({ tab }: { tab: SettingsTab }) {
     const to = a.choice === "replace" ? a.to || targets(a)[0]?.orig : null;
     setList(a.list, items[a.list].filter((_, j) => j !== a.i));
     if (a.choice !== "list" && to !== undefined) {
-      setRemovals({ ...removals, [a.list]: [...removals[a.list].filter((r) => r.from !== a.value), { from: a.value, to }] });
+      setRemovals({ ...removals, [a.list]: [...removals[a.list].filter((r) => r.from !== a.value), { from: a.value, to, at: a.i }] });
     }
     setAskDelete(null);
   };
   const undoRemoval = (k: ListKey, r: VocabRemoval) => {
     setRemovals({ ...removals, [k]: removals[k].filter((x) => x !== r) });
-    if (!items[k].some((x) => x.value.trim() === r.from)) setList(k, [...items[k], { orig: r.from, value: r.from }]);
+    if (items[k].some((x) => x.value.trim() === r.from)) return;
+    const at = Math.min(r.at ?? items[k].length, items[k].length);
+    setList(k, [...items[k].slice(0, at), { orig: r.from, value: r.from }, ...items[k].slice(at)]);
   };
   const queued = LISTS.flatMap(({ key }) =>
     removals[key].filter((r) => !items[key].some((x) => x.value.trim() === r.from)).map((r) => ({ key, r }))

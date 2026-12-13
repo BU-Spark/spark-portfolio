@@ -14,14 +14,14 @@ import {
 import RolesOverTime from "@/components/admin/SparkFlow";
 import { roleLabel } from "@/components/admin/rolesGrid";
 import { useUnsavedGuard } from "@/components/admin/useUnsavedGuard";
-import { useActor } from "@/components/admin/ActorContext";
+import { canEditHere, useActor } from "@/components/admin/ActorContext";
 import { plural } from "@/app/admin/settings/model";
 import { semesterRank } from "@/lib/semester";
 
 interface Profile {
   id: string; name: string; email: string | null; aliases: string[]; notes: string | null;
   detail: Record<string, { byTerm: Record<string, string[]> }>;
-  projects: { id: string; title: string; term: string; role: string }[];
+  projects: { id: string; title: string; term: string; role: string; ownerOrg: string | null }[];
 }
 interface UndoableMerge { id: string; sourceName: string; mergedAt: string }
 interface Person { id: string; name: string; email: string | null; roles: string[]; projectCount: number }
@@ -460,10 +460,12 @@ export default function PersonPage() {
                 <Link href={`/admin/projects/${encodeURIComponent(proj.id)}`} className="link" style={{ fontWeight: 600 }}>{proj.title}</Link>
                 <span>{roleLabel(proj.role)}</span>
                 <span style={{ font: "400 12px var(--mono)", color: "var(--ink-2)", textTransform: "uppercase" }}>{terms.join(" · ") || "No semester"}</span>
-                <button type="button" className="tlink" style={{ color: "var(--danger)" }}
-                  onClick={() => { setRemoveError(""); setRemovedFrom(null); setAskRemove({ id: proj.id, title: proj.title }); }}>
-                  Remove from this project
-                </button>
+                {canEditHere(actor, proj.ownerOrg ?? undefined) ? (
+                  <button type="button" className="tlink" style={{ color: "var(--danger)" }}
+                    onClick={() => { setRemoveError(""); setRemovedFrom(null); setAskRemove({ id: proj.id, title: proj.title }); }}>
+                    Remove from this project
+                  </button>
+                ) : <span />}
               </div>
             );
           })}
