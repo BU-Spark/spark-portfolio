@@ -19,6 +19,7 @@ const linkBtn: React.CSSProperties = {
 const BLOCKED = {
   edited: "Can't undo: this project was changed since",
   taken: "Can't undo: its address is in use again",
+  team: "Can't undo: it came from another team's project",
 } as const;
 
 export function History({ items, failed, editable, title, onRetry, onChanged }: {

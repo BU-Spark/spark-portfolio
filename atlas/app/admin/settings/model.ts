@@ -74,7 +74,8 @@ export const toItems = (values: string[]): VocabItem[] => values.map((v) => ({ o
 
 /** A deleted saved value that projects use, and what happens to them on save:
  *  `to` is the saved name of the value replacing it, or null to remove it. */
-export interface VocabRemoval { from: string; to: string | null }
+/** `at`: the row's place in the list, so Undo puts it back there (UI only). */
+export interface VocabRemoval { from: string; to: string | null; at?: number }
 /** One change to the projects: rename/replace `from` with `to`, or remove it (null). */
 export interface VocabChange { from: string; to: string | null }
 

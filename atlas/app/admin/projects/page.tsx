@@ -506,7 +506,7 @@ export default function ProjectsPage() {
           {can ? (
             <>
               <MenuItem onClick={() => { setMenuFor(null); setResult(null); setMerge({ a: p, b: null }); }}>Merge with…</MenuItem>
-              <MenuItem danger onClick={() => { setMenuFor(null); setResult(null); setDeleting([p]); }}>{WORDS.deletePermanent}…</MenuItem>
+              <MenuItem danger onClick={() => { setMenuFor(null); setResult(null); setDeleting([p]); }}>Delete…</MenuItem>
             </>
           ) : (
             <p style={{ margin: 0, padding: "8px 10px", fontSize: 13, color: "var(--ink-3)" }}>

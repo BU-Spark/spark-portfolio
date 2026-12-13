@@ -270,7 +270,7 @@ Never derive one from another. This has already been the source of one near-miss
 ## Conventions worth knowing
 - Image keys are bare S3 keys in a `text[]`; resolve via `imageUrl()` / `/api/img/[...key]`.
   Shared upload core is `lib/upload.ts` (admin + token uploaders share it).
-- **Delete and merge are undoable for 30 days** (`project_trash`, migration 015). Each
+- **Delete and merge are undoable for 30 days** (`project_trash`, migration 018). Each
   snapshots the project row + every row pointing at it (`PROJECT_CHILDREN` in
   `lib/db.ts`: add any new table that references `projects(id)` there, or a restore
   silently drops its rows). Undo merge is refused once the survivor row's md5 differs
