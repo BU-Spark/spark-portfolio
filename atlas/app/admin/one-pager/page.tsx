@@ -72,6 +72,9 @@ function OnePager() {
   const [del, setDel] = useState<SavedRow | null>(null);
   const [delErr, setDelErr] = useState<string | null>(null);
   const [delBusy, setDelBusy] = useState(false);
+  // Open on the one-pager already on screen: refetch it (a teammate may have saved since).
+  const [reopen, setReopen] = useState(0);
+  const forceOpen = useRef(false);
 
   const load = useCallback(() => {
     setLoadFailed(false);
@@ -124,7 +127,8 @@ function OnePager() {
   // ?saved=<id> (a shared link, or Open below): load that wording into the boxes.
   const savedParam = sp.get("saved");
   useEffect(() => {
-    if (!savedParam || savedParam === saved?.id) return;
+    if (!savedParam || (savedParam === saved?.id && !forceOpen.current)) return;
+    forceOpen.current = false;
     let live = true;
     setOpenErr(null);
     call(`/api/one-pager/saved?id=${encodeURIComponent(savedParam)}`)
@@ -144,7 +148,7 @@ function OnePager() {
       .catch(() => live && setOpenErr("That saved one-pager didn't open: the connection dropped. Reload to try again."));
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs per ?saved= value; go() is stable enough
-  }, [savedParam]);
+  }, [savedParam, reopen]);
 
   // Save stores exactly what the sheet prints, so a reopen matches even if a
   // project's summary changes later.
@@ -330,7 +334,14 @@ function OnePager() {
                       </span>
                     </span>
                     <span style={{ display: "flex", gap: 8 }}>
-                      <Link href={`/admin/one-pager?saved=${x.id}`} className="btn btn-secondary">Open</Link>
+                      <Link href={`/admin/one-pager?saved=${x.id}`} className="btn btn-secondary"
+                        onClick={(e) => {
+                          // Same ?saved= wouldn't rerun the load, and the bare link drops topic/ids.
+                          if (saved?.id !== x.id) return;
+                          e.preventDefault();
+                          forceOpen.current = true;
+                          setReopen((n) => n + 1);
+                        }}>Open</Link>
                       <button type="button" className="btn btn-secondary" onClick={() => { setDelErr(null); setDel(x); }}
                         aria-label={`Delete the saved one-pager ${x.topic}`}>Delete</button>
                     </span>

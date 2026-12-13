@@ -15,7 +15,7 @@ import {
 } from "@/lib/db";
 import { projectCompletionChecks, projectRequests } from "@/lib/queries/project-page";
 import { actor } from "@/lib/actor";
-import { canEdit, isAdminActor } from "@/lib/authz";
+import { canEdit, canMerge, isAdminActor } from "@/lib/authz";
 import { COURSE_NAMES, SPARK_CLIENT_TYPES, SPARK_TERMS, SPARK_TOPICS } from "@/lib/data";
 import { emailConfigured } from "@/lib/email";
 import { normalizeName } from "@/lib/gdocs";
@@ -92,7 +92,8 @@ export default async function AdminProjectPage({
       contributors={JSON.parse(JSON.stringify(contributors))}
       requests={editable ? requests : requests.map((r) => ({ ...r, token: "" }))}
       checks={checks}
-      merges={merges}
+      // Undo needs canMerge across both teams (restoreFromTrash checks it again).
+      merges={merges.map((m) => (m.blocker || canMerge(a, project.ownerOrg ?? "spark", m.ownerOrg) ? m : { ...m, blocker: "team" as const }))}
       historyFailed={historyFailed}
       leads={leads}
       clientTypes={settings?.clientTypes?.length ? settings.clientTypes : SPARK_CLIENT_TYPES}

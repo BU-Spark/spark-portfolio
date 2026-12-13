@@ -24,7 +24,7 @@ import { sendUploadInvites, recordSends, emailConfigured, type Invite } from "@/
 import { normalizeName } from "@/lib/gdocs";
 import { canonicalTerm, termsEqual } from "@/lib/semester";
 import { EMAIL_RE, coerceDraft } from "@/lib/closeout";
-import { remindAgainAt, type BoardRow } from "@/lib/wrapups";
+import { remindAgainAt, sameEmail, type BoardRow } from "@/lib/wrapups";
 import type { Project, UploadRequest } from "@/lib/types";
 
 function baseUrl(req: Request): string {
@@ -191,14 +191,16 @@ export async function POST(req: Request) {
       continue;
     }
     // Resend reuses the live link (and its draft). An expired one is renewed, not
-    // replaced, so the PM's draft and screenshots stay on it.
+    // replaced, so the PM's draft and screenshots stay on it — but only while its
+    // holder is still the PM on file: renewing revives the token for whoever has it,
+    // so after a corrected PM email a fresh link goes to the current PM instead.
     const live = request && status !== "expired" ? request : null;
     if (live && remindAgainAt(live.emailedAt, now) !== null) {
       results.push({ id, title: project.title, url: `${base}/contribute/${live.token}`, sent: false, reason: "emailed in the last 24 hours" });
       continue;
     }
     let renewed: UploadRequest | null = null;
-    if (request && status === "expired") {
+    if (request && status === "expired" && sameEmail(request.emailedTo || request.startedBy || request.recipient, pmEmail)) {
       const r = await renewCloseoutRequest(request.token);
       if (!r) {
         results.push({ id, title: project.title, sent: false, reason: "it changed in the meantime; reload" });
@@ -208,9 +210,9 @@ export async function POST(req: Request) {
     }
     const { token, expiresAt } = live ?? renewed ?? (await createCloseoutRequest(id, pmEmail, term));
     const url = `${base}/contribute/${token}`;
-    // A reminder, or a renewed link, follows the last email (or the PM who started
-    // it): that is who holds the link and its draft. A first send goes to the PM on file.
-    const held = (remind && live) || renewed;
+    // A reminder follows the last email (or the PM who started it): that is who holds
+    // the live link. Everything else goes to the PM on file (a renewed link's holder is them).
+    const held = remind && live;
     const candidate = held ? held.emailedTo || held.startedBy || pmEmail : pmEmail;
     const to = candidate && EMAIL_RE.test(candidate) ? candidate : null;
     if (!to) {
