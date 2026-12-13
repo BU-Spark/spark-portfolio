@@ -186,4 +186,106 @@ describe.skipIf(!URL_)("project trash (real Postgres)", () => {
     expect(await db.restoreFromTrash(id, spark)).toMatchObject({ ok: true });
     expect(await db.restoreFromTrash(m2.undoId, spark)).toMatchObject({ ok: true, projectId: "d" });
   });
+  const pid = async (project: string) =>
+    Number((await q(`SELECT person_id FROM person_roles WHERE project_id = $1 ORDER BY id LIMIT 1`, [project]))[0].person_id);
+  const roleOwners = async (project: string) =>
+    (await q(`SELECT person_id FROM person_roles WHERE project_id = $1 ORDER BY person_id`, [project])).map((r) => Number(r.person_id));
+  const newPerson = async () => Number((await q(`INSERT INTO people (name_key, name) VALUES ($1, $1) RETURNING id`, [`p${++person}`]))[0].id);
+
+  it("Undo merge finds contributors the edit form rewrote with new ids, and refuses when one is gone", async () => {
+    await seed("a");
+    await seed("b");
+    const m = (await db.mergeProjects("a", "b", {}, spark)) as { undoId: number };
+    // PUT /api/contributors: delete-all + insert, same people, new ids, projects row untouched.
+    const form = (await q(`SELECT term, first_name, email FROM contributors WHERE project_id = 'a' ORDER BY id`))
+      .map((r) => ({ term: r.term as string, firstName: r.first_name as string, email: ` ${r.email} ` }));
+    await db.setProjectContributors("a", form);
+    expect(await db.restoreFromTrash(m.undoId, spark)).toMatchObject({ ok: true });
+    expect(await q(`SELECT project_id, email FROM contributors ORDER BY project_id`)).toEqual([
+      { project_id: "a", email: "a@bu.edu" }, { project_id: "b", email: "b@bu.edu" },
+    ]);
+
+    await q(`TRUNCATE projects, project_trash, people CASCADE`);
+    await seed("a");
+    await seed("b");
+    const m2 = (await db.mergeProjects("a", "b", {}, spark)) as { undoId: number };
+    await db.setProjectContributors("a", [{ term: "Fall 2026", firstName: "Stu", email: "a@bu.edu" }]);
+    const r = await db.restoreFromTrash(m2.undoId, spark);
+    expect(r).toMatchObject({ ok: false, reason: "edited" });
+    expect((r as { detail: string }).detail).toContain("b@bu.edu");
+    expect(await count(`projects WHERE id = 'b'`)).toBe(0);
+    expect(await count(`contributors WHERE project_id = 'a'`)).toBe(1);
+  });
+
+  it("Undo merge follows a person merged away since; the survivor's own copy of a role stays", async () => {
+    await seed("a");
+    await seed("b");
+    const pa = await pid("a");
+    const pb = await pid("b");
+    // pa also had b's role before the merge: the merge added nothing for it, so undo keeps it on a.
+    await q(`INSERT INTO person_roles (person_id, project_id, term, role) VALUES ($1, 'b', 'Fall 2026', 'pm')`, [pa]);
+    const m = (await db.mergeProjects("a", "b", {}, spark)) as { undoId: number };
+    expect(await roleOwners("a")).toEqual([pa, pb].sort((x, y) => x - y));
+    const other = await newPerson();
+    expect(await db.mergePeople(pb, other)).toBeTruthy(); // re-inserts pb's roles under new ids
+    expect(await db.restoreFromTrash(m.undoId, spark)).toMatchObject({ ok: true });
+    expect(await roleOwners("a")).toEqual([pa]);
+    expect(await roleOwners("b")).toEqual([pa, other].sort((x, y) => x - y));
+  });
+
+  it("Restore gives a role whose person was merged away (twice) to whoever they became", async () => {
+    await seed("a");
+    const p1 = await pid("a");
+    await db.removeProject("a", "lead@bu.edu");
+    const p2 = await newPerson();
+    const p3 = await newPerson();
+    await db.mergePeople(p1, p2);
+    await db.mergePeople(p2, p3);
+    const [{ id }] = await db.listTrash(spark);
+    expect(await db.restoreFromTrash(id, spark)).toMatchObject({ ok: true });
+    expect(await roleOwners("a")).toEqual([p3]);
+  });
+
+  it("Undo merge ignores a projects column added since, and older records keep the whole-row hash", async () => {
+    await seed("a");
+    await seed("b");
+    const m = (await db.mergeProjects("a", "b", {}, spark)) as { undoId: number };
+    await q(`ALTER TABLE projects ADD COLUMN extra_col text DEFAULT 'x'`);
+    try {
+      expect(await db.listProjectMerges("a")).toMatchObject([{ blocker: null }]);
+      expect(await db.restoreFromTrash(m.undoId, spark)).toMatchObject({ ok: true });
+    } finally {
+      await q(`ALTER TABLE projects DROP COLUMN extra_col`);
+    }
+    await seed("c");
+    await seed("d");
+    const m2 = (await db.mergeProjects("c", "d", {}, spark)) as { undoId: number };
+    await q(`UPDATE project_trash SET snapshot = snapshot - 'survivorAfter' WHERE id = $1`, [m2.undoId]);
+    expect(await db.listProjectMerges("c")).toMatchObject([{ blocker: null }]);
+    await q(`UPDATE projects SET blurb = 'x' WHERE id = 'c'`);
+    expect(await db.restoreFromTrash(m2.undoId, spark)).toMatchObject({ ok: false, reason: "edited" });
+  });
+
+  it("Undo person merge follows a project merged away since, and waits for a deleted one", async () => {
+    await seed("a");
+    await seed("b");
+    const target = await newPerson();
+    const src = await pid("b");
+    const pm = Number(await db.mergePeople(src, target));
+    await db.mergeProjects("a", "b", {}, spark); // target's role on b moves to a
+    const r = await db.undoPersonMerge(pm);
+    expect(r).toMatchObject({ ok: true, rolesBack: 1 });
+    const back = Number((r as { sourceId: string }).sourceId);
+    expect(await roleOwners("a")).toEqual([await pid("a"), back].sort((x, y) => x - y));
+
+    await q(`TRUNCATE projects, project_trash, people CASCADE`);
+    await seed("c");
+    const t2 = await newPerson();
+    const pm2 = Number(await db.mergePeople(await pid("c"), t2));
+    await db.removeProject("c", "lead@bu.edu");
+    expect(await db.undoPersonMerge(pm2)).toMatchObject({ ok: false, status: 409 });
+    const [{ id }] = await db.listTrash(spark);
+    await db.restoreFromTrash(id, spark);
+    expect(await db.undoPersonMerge(pm2)).toMatchObject({ ok: true, rolesBack: 1 });
+  });
 });

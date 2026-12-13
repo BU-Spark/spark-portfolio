@@ -873,8 +873,12 @@ interface TrashSnapshot {
   children: Children;
   /** Merge: the survivor's row before the merge. */
   survivor?: Row;
-  /** Merge: person_roles ids the merge inserted on the survivor. */
+  /** Merge, records before survivorRoles: person_roles ids it inserted on the survivor. */
   addedRoles?: string[];
+  /** Merge: the survivor's roles (person_id, term, role) before it. */
+  survivorRoles?: Row[];
+  /** Merge: the survivor row as the merge left it (see SURVIVOR_UNCHANGED). */
+  survivorAfter?: Row;
   /** Merge: project_aliases rows, as they were before, for every key it touched. */
   aliasBefore?: Row[];
   /** Merge: alias keys it created that had no row before. */
@@ -890,6 +894,7 @@ async function ensureTrashTables(): Promise<void> {
   await ensureUploadRequestsTable();
   await ensurePdCompletionTable();
   await ensureSuggestionsTable();
+  await ensurePeopleMergesTable(); // person_roles follow people merges on restore
   if (trashEnsured) return;
   // Mirrors db/migrations/018_project_trash.sql.
   await query(
@@ -953,6 +958,40 @@ const CHILD_WHERE: Partial<Record<ChildTable, string>> = {
   // An old link whose id is a live project again resolves to that project.
   project_redirects: "NOT EXISTS (SELECT 1 FROM projects WHERE projects.id = r.from_id)",
 };
+
+// person_roles rows with each person_id carried along the people merges made since
+// (source -> target, not undone, chains followed), so a role isn't skipped because
+// its person was merged away. A person deleted outright has no live end: their rows
+// are dropped, as the cascade would have dropped them on a live project.
+async function livePeople(c: DatabaseClient, rows: Row[] | undefined): Promise<Row[]> {
+  if (!rows?.length) return [];
+  const { rows: m } = await c.query<{ id: string; live: string }>(
+    `WITH RECURSIVE ch(id, cur, n) AS (
+       SELECT x, x, 0 FROM unnest($1::bigint[]) x
+       UNION ALL
+       SELECT ch.id, pm.target_id, ch.n + 1 FROM ch
+         JOIN people_merges pm ON pm.source_id = ch.cur AND pm.undone_at IS NULL
+        WHERE ch.n < 20 AND NOT EXISTS (SELECT 1 FROM people WHERE people.id = ch.cur))
+     SELECT DISTINCT ON (ch.id) ch.id, ch.cur AS live
+       FROM ch JOIN people ON people.id = ch.cur ORDER BY ch.id, ch.n DESC`,
+    [[...new Set(rows.map((r) => String(r.person_id)))]]
+  );
+  const to = new Map(m.map((r) => [String(r.id), Number(r.live)]));
+  return rows.filter((r) => to.has(String(r.person_id))).map((r) => ({ ...r, person_id: to.get(String(r.person_id)) }));
+}
+
+// The survivor (p) is still as merge record t left it. Records with survivorAfter
+// compare only the columns both have, so adding or dropping a projects column
+// doesn't read as an edit; older records only have the whole-row hash.
+const SURVIVOR_UNCHANGED = `CASE WHEN t.snapshot ? 'survivorAfter'
+  THEN NOT EXISTS (SELECT 1 FROM jsonb_each(t.snapshot->'survivorAfter') a
+                    WHERE to_jsonb(p) ? a.key AND to_jsonb(p)->a.key IS DISTINCT FROM a.value)
+  ELSE t.survivor_hash = md5(to_jsonb(p)::text) END`;
+
+// A contributor as the edit form and close-out see it (both rewrite rows with new ids).
+const contributorKey = (r: Row) =>
+  [canonicalTerm(r.term as string | null), r.first_name, r.last_name, r.github_username, r.email]
+    .map((v) => String(v ?? "").trim().toLowerCase()).join("\u0000");
 
 /**
  * Remove records matching `where`, then their S3 images that nothing names any
@@ -1097,15 +1136,16 @@ export async function restoreFromTrash(trashId: number, actor: Actor): Promise<T
     if (t.kind === "delete") {
       if (!canEdit(actor, t.owner_org)) return fail("forbidden");
     } else {
-      const s = await client.query<{ owner_org: string | null; h: string }>(
-        `SELECT owner_org, md5(to_jsonb(p)::text) AS h FROM projects p WHERE id = $1 FOR UPDATE`,
-        [sid]
+      const s = await client.query<{ owner_org: string | null; unchanged: boolean }>(
+        `SELECT p.owner_org, ${SURVIVOR_UNCHANGED} AS unchanged
+           FROM projects p, project_trash t WHERE p.id = $1 AND t.id = $2 FOR UPDATE OF p`,
+        [sid, trashId]
       );
       const sv = s.rows[0];
       if (!sv) return fail("survivor-gone");
       // Whoever may merge these two may un-merge them.
       if (!canMerge(actor, sv.owner_org ?? "spark", t.owner_org)) return fail("forbidden");
-      if (sv.h !== t.survivor_hash) return fail("edited");
+      if (!sv.unchanged) return fail("edited");
     }
 
     // The id and the import aliases must be free. A restore never steals one.
@@ -1129,9 +1169,31 @@ export async function restoreFromTrash(trashId: number, actor: Actor): Promise<T
 
     if (t.kind === "delete") {
       for (const [table] of PROJECT_CHILDREN) {
-        await insertRows(client, table, snap.children[table], CHILD_WHERE[table]);
+        const rows = table === "person_roles" ? await livePeople(client, snap.children[table]) : snap.children[table];
+        await insertRows(client, table, rows, CHILD_WHERE[table]);
       }
     } else {
+      // Every contributor the merge moved must still be on the survivor, by id or,
+      // after the edit form or a close-out rewrote the rows with new ids, by content.
+      // One that was removed or edited since can't go back faithfully: refuse.
+      const onSurvivor = (await client.query<Row>(
+        `SELECT id, term, first_name, last_name, github_username, email FROM contributors WHERE project_id = $1`,
+        [sid]
+      )).rows;
+      const used = new Set<string>();
+      const claim = (m: Row, sameId: boolean) => {
+        const r = onSurvivor.find((r) => !used.has(String(r.id)) && (!sameId || String(r.id) === String(m.id))
+          && contributorKey(r) === contributorKey(m));
+        if (r) used.add(String(r.id));
+        return !!r;
+      };
+      // Same id first, so a rewritten duplicate can't claim a row an untouched one owns.
+      const unmatched = snap.children.contributors.filter((m) => !claim(m, true)).filter((m) => !claim(m, false));
+      if (unmatched.length) {
+        const c = unmatched[0];
+        const who = [c.first_name, c.last_name, c.email && `<${c.email}>`].filter(Boolean).join(" ") || c.github_username || "a contributor";
+        return fail("edited", `${who} (${c.term ?? "no term"}), a contributor it brought, was removed or edited there since`);
+      }
       // Survivor back to its pre-merge row (every column but the key).
       const cols = (await liveColumns(client, "projects", snap.survivor!)).filter((c) => c !== `"id"`).join(", ");
       await client.query(
@@ -1143,18 +1205,35 @@ export async function restoreFromTrash(trashId: number, actor: Actor): Promise<T
       const col = (k: ChildTable, f: string) => snap.children[k].map((r) => String(r[f]));
       await client.query(
         `UPDATE contributors SET project_id = $1 WHERE project_id = $2 AND id = ANY($3::bigint[])`,
-        [id, sid, col("contributors", "id")]
+        [id, sid, [...used]]
       );
       await client.query(
         `UPDATE upload_requests SET project_id = $1 WHERE project_id = $2 AND token = ANY($3::text[])`,
         [id, sid, col("upload_requests", "token")]
       );
-      await client.query(
-        `DELETE FROM person_roles WHERE project_id = $1 AND id = ANY($2::bigint[])`,
-        [sid, snap.addedRoles ?? []]
-      );
+      // Roles: the merge copied the absorbed project's roles onto the survivor. Take
+      // off the copies the survivor didn't already hold, matched by content (ids
+      // change when a person merge re-inserts them), with people merged away since
+      // followed to whoever they were merged into.
+      const absorbedRoles = await livePeople(client, snap.children.person_roles);
+      if (snap.survivorRoles) {
+        const roleKey = (r: Row) => `${r.person_id}|${r.term}|${r.role}`;
+        const had = new Set((await livePeople(client, snap.survivorRoles)).map(roleKey));
+        await client.query(
+          `DELETE FROM person_roles pr USING jsonb_to_recordset($2::jsonb) AS r(person_id bigint, term text, role text)
+            WHERE pr.project_id = $1 AND pr.person_id = r.person_id AND pr.term = r.term AND pr.role = r.role`,
+          [sid, JSON.stringify(absorbedRoles.filter((r) => !had.has(roleKey(r))))]
+        );
+      } else {
+        // ponytail: records written before survivorRoles existed only have ids.
+        await client.query(
+          `DELETE FROM person_roles WHERE project_id = $1 AND id = ANY($2::bigint[])`,
+          [sid, snap.addedRoles ?? []]
+        );
+      }
+      await insertRows(client, "person_roles", absorbedRoles, CHILD_WHERE.person_roles);
       // These were deleted with the absorbed row (the merge didn't move them).
-      for (const table of ["person_roles", "pd_completions", "project_suggestions"] as const) {
+      for (const table of ["pd_completions", "project_suggestions"] as const) {
         await insertRows(client, table, snap.children[table], CHILD_WHERE[table]);
       }
       // Import aliases the merge re-pointed or added go back to how they were.
@@ -1210,7 +1289,7 @@ export async function listProjectMerges(survivorId: string): Promise<MergeRecord
   try {
     const rows = await query<{ id: string; title: string; deleted_at: Date | string; deleted_by: string | null; unchanged: boolean; taken: boolean }>(
       `SELECT t.id, t.title, t.deleted_at, t.deleted_by,
-              t.survivor_hash = md5(to_jsonb(p)::text) AS unchanged,
+              ${SURVIVOR_UNCHANGED} AS unchanged,
               EXISTS (SELECT 1 FROM projects x WHERE x.id = t.project_id) AS taken
          FROM project_trash t JOIN projects p ON p.id = t.survivor_id
         WHERE t.kind = 'merge' AND t.survivor_id = $1
@@ -1340,9 +1419,9 @@ export async function mergeProjects(
       survivor: full.rows.find((r) => r.id === survivorId)!.row,
       children: await snapshotChildren(client, absorbedId),
     };
-    const rolesBefore = (await client.query<{ id: string }>(
-      `SELECT id FROM person_roles WHERE project_id=$1`, [survivorId]
-    )).rows.map((r) => r.id);
+    undo.survivorRoles = (await client.query<Row>(
+      `SELECT person_id, term, role FROM person_roles WHERE project_id=$1`, [survivorId]
+    )).rows;
 
     // Scalars: resolution wins; else the populated side (survivor on tie).
     const title = resolution.title ?? (survivor.title || absorbed.title);
@@ -1447,10 +1526,6 @@ export async function mergeProjects(
       [survivorId, absorbedId]
     );
     await client.query(`DELETE FROM person_roles WHERE project_id=$1`, [absorbedId]);
-    undo.addedRoles = (await client.query<{ id: string }>(
-      `SELECT id FROM person_roles WHERE project_id=$1 AND NOT (id = ANY($2::bigint[]))`,
-      [survivorId, rolesBefore]
-    )).rows.map((r) => r.id);
 
     // Re-point existing aliases + add the absorbed title (and survivor's old title,
     // if it changed) so future PD syncs still match the merged project.
@@ -1489,12 +1564,15 @@ export async function mergeProjects(
 
     await client.query(`DELETE FROM projects WHERE id=$1`, [absorbedId]);
 
-    // The undo record. survivor_hash is the survivor row as the merge left it:
-    // any later write to that row blocks the undo, which would otherwise overwrite it.
+    // The undo record. survivorAfter is the survivor row as the merge left it: any
+    // later write to that row blocks the undo, which would otherwise overwrite it.
+    // survivor_hash (the old whole-row check) is still written for older code.
     // The absorbed project's dropped images stay in S3 until the record is purged.
     const rec = await client.query<{ id: string }>(
       `INSERT INTO project_trash (kind, project_id, title, owner_org, survivor_id, survivor_hash, deleted_by, snapshot)
-       SELECT 'merge', $1, $2, $3, $4, md5(to_jsonb(p)::text), $5, $6::jsonb FROM projects p WHERE p.id = $4
+       SELECT 'merge', $1, $2, $3, $4, md5(to_jsonb(p)::text), $5,
+              $6::jsonb || jsonb_build_object('survivorAfter', to_jsonb(p))
+         FROM projects p WHERE p.id = $4
        RETURNING id`,
       [absorbedId, absorbed.title || absorbedId, absorbed.owner_org ?? "spark", survivorId, actor.email, JSON.stringify(undo)]
     );
@@ -2572,6 +2650,7 @@ export type UndoMergeResult =
 export async function undoPersonMerge(mergeId: number, by: string | null = null): Promise<UndoMergeResult> {
   await ensurePersonRolesTable();
   await ensurePeopleMergesTable();
+  await ensureTrashTables(); // project_redirects, project_trash
   type Rec = {
     source_id: string; target_id: string;
     source: { name: string; name_key: string; aliases: string[] | null; email: string | null; notes: string | null; created_at: string };
@@ -2645,6 +2724,28 @@ export async function undoPersonMerge(mergeId: number, by: string | null = null)
     );
     const newId = String(created[0].id);
 
+    // A recorded role's project may have been merged into another since: the role
+    // moved with it, so follow the redirect (chains are collapsed on write). One
+    // deleted into Recently deleted took the role with it; restore it first.
+    // ponytail: if the survivor project already had that same role for the target,
+    // the two collapsed into one row and the undo takes it off the target; telling
+    // them apart needs the project merge's record. Rare; fix by hand if it happens.
+    const ids = [...new Set([...(rec.source_roles ?? []), ...(rec.moved_roles ?? [])].map((r) => r.project_id))];
+    const { rows: where } = await client.query<{ id: string; to_id: string | null; trashed: boolean }>(
+      `SELECT x AS id,
+              CASE WHEN EXISTS (SELECT 1 FROM projects WHERE id = x) THEN x
+                   ELSE (SELECT to_id FROM project_redirects WHERE from_id = x) END AS to_id,
+              EXISTS (SELECT 1 FROM project_trash WHERE kind = 'delete' AND project_id = x AND ${TRASH_LIVE}) AS trashed
+         FROM unnest($1::text[]) x`,
+      [ids]
+    );
+    const lost = where.find((w) => !w.to_id && w.trashed);
+    if (lost) {
+      return await refuse(409, `A project ${src.name} had a role on (${lost.id}) is in Recently deleted. Restore it first, then undo this merge.`);
+    }
+    const to = new Map(where.map((w) => [w.id, w.to_id ?? w.id]));
+    const live = (rs: MergeRole[] | null) => JSON.stringify((rs ?? []).map((r) => ({ ...r, project_id: to.get(r.project_id) })));
+
     // Roles: give back each recorded source role the survivor still has (one removed
     // from the survivor since stays removed), then take off the survivor only the rows
     // the merge added; rows it already held before the merge stay.
@@ -2654,13 +2755,13 @@ export async function undoPersonMerge(mergeId: number, by: string | null = null)
          FROM jsonb_to_recordset($2::jsonb) AS r(project_id text, term text, role text)
          JOIN person_roles pr ON pr.person_id = $3 AND pr.project_id = r.project_id AND pr.term = r.term AND pr.role = r.role
        ON CONFLICT (person_id, project_id, term, role) DO NOTHING`,
-      [newId, JSON.stringify(rec.source_roles ?? []), rec.target_id]
+      [newId, live(rec.source_roles), rec.target_id]
     );
     await client.query(
       `DELETE FROM person_roles pr
         USING jsonb_to_recordset($2::jsonb) AS r(project_id text, term text, role text)
         WHERE pr.person_id = $1 AND pr.project_id = r.project_id AND pr.term = r.term AND pr.role = r.role`,
-      [rec.target_id, JSON.stringify(rec.moved_roles ?? [])]
+      [rec.target_id, live(rec.moved_roles)]
     );
     await client.query(`UPDATE people_merges SET undone_at = now(), undone_by = $2 WHERE id = $1`, [mergeId, by]);
     await client.query("COMMIT");
