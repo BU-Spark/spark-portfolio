@@ -331,6 +331,22 @@ export default function ScopingPage() {
     load();
   };
 
+  // Which cards are open. Collapsed by default; remembered per browser.
+  // Read after mount (not in the initializer) so the server render and the first
+  // client render match; save only once it has been read.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    try { setExpanded(new Set(JSON.parse(localStorage.getItem("atlas:scoping:open") || "[]"))); } catch { /* private mode */ }
+    setRestored(true);
+  }, []);
+  useEffect(() => {
+    if (!restored) return;
+    try { localStorage.setItem("atlas:scoping:open", JSON.stringify([...expanded])); } catch { /* private mode */ }
+  }, [expanded, restored]);
+  const setOpenCard = (id: string, on: boolean) =>
+    setExpanded((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+
   const renderCard = ({ card: c, stage }: { card: Card; stage: Stage }) => {
     const reqs = byCard.get(c.id) ?? [];
     const latest = reqs[0];
@@ -338,16 +354,17 @@ export default function ScopingPage() {
     const { courses, client, project } = splitTitle(c.title);
     const formOpen = open === c.id;
     const refineOpen = refining === c.id;
-    const toggleForm = () => { setRefining(null); setOpen(formOpen ? null : c.id); };
-    const toggleRefine = () => { setOpen(null); setRefining(refineOpen ? null : c.id); };
+    const isOpen = expanded.has(c.id) || formOpen || refineOpen;
+    const toggleForm = () => { setRefining(null); setOpen(formOpen ? null : c.id); setOpenCard(c.id, true); };
+    const toggleRefine = () => { setOpen(null); setRefining(refineOpen ? null : c.id); setOpenCard(c.id, true); };
 
     let primary: React.ReactNode = null;
     if (stage.primary === "draft") primary = <button type="button" className="btn btn-primary" aria-expanded={formOpen} onClick={toggleForm}>Draft with AI</button>;
     else if (stage.primary === "refine" && lastDraft?.draft) primary = (
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <>
         <a className="btn btn-primary" href={lastDraft.draft} target="_blank" rel="noreferrer">Open draft ↗</a>
         <button type="button" className="btn btn-secondary" aria-expanded={refineOpen} onClick={toggleRefine}>Refine…</button>
-      </div>
+      </>
     );
     else if (stage.primary === "retry" && latest) primary = <button type="button" className="btn btn-primary" onClick={() => retry(latest)}>Retry</button>;
     else if (stage.primary === "open-pd" && c.pdLink) primary = <a className="btn btn-secondary" href={c.pdLink} target="_blank" rel="noreferrer">Open PD ↗</a>;
@@ -356,100 +373,130 @@ export default function ScopingPage() {
     const tick = (ok: boolean, label: string) => (
       <span className={ok ? "sc-in ok" : "sc-in"}>{ok ? "✓" : "○"} {label}</span>
     );
+    const stepLabel = stage.step < 0 ? null : stage.complete ? "Handed off" : `${stage.step + 1}/${STEPS.length} · ${STEPS[stage.step]}`;
 
     return (
-      <div key={c.id} className="sc-row" role="listitem">
-        <div className="sc-head">
-          <div style={{ minWidth: 0 }}>
-            <div className="sc-name"><b>{client}</b>{project && <span className="sc-proj"> · {project}</span>}</div>
-            <div className="sc-tag">
-              {[courses, ...c.people.map((p) => `${p.role} ${p.name}`)].filter(Boolean).join(" · ")}
-            </div>
-          </div>
-          <div>{primary}</div>
-        </div>
-
-        {stage.step >= 0 && <Stepper stage={stage} />}
-
-        <p className={`sc-next sc-next-${stage.lane}`}>
-          <span className="sc-lbl">Next step</span>
-          {stage.next}
-        </p>
-        {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
-
-        <div className="sc-links">
-          {tick(c.hasNotes, "Meeting notes")}
-          {tick(c.hasIntake, "Intake form")}
-          {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
-          {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
-          {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>Airtable: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
-        </div>
-
-        {latest && (
-          <div className="sc-ai">
-            <div className="sc-ai-head">
-              <span className="sc-lbl">
-                {isRefine(latest) ? "Refinement" : "Draft"} · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}
+      <article key={c.id} className={`sc-card lane-${stage.lane}${isOpen ? " open" : ""}`} role="listitem">
+        <div className="sc-sum">
+          <button type="button" className="sc-toggle" aria-expanded={isOpen} onClick={() => setOpenCard(c.id, !isOpen)}>
+            <span className="sc-chev" aria-hidden="true">▸</span>
+            <span style={{ minWidth: 0 }}>
+              <span className="sc-name"><b>{client}</b>{project && <span className="sc-proj"> · {project}</span>}</span>
+              <span className="sc-tag">
+                {[courses, ...c.people.map((p) => `${p.role} ${p.name}`)].filter(Boolean).join(" · ")}
               </span>
-              {latest.draft && stage.primary !== "refine" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
+              {!isOpen && <span className="sc-peek">{stage.next}</span>}
+            </span>
+          </button>
+          {stepLabel && <span className="sc-pill">{stepLabel}</span>}
+          <div className="sc-actions">{primary}</div>
+        </div>
+
+        {isOpen && (
+          <div className="sc-body">
+            {stage.step >= 0 && <Stepper stage={stage} />}
+
+            <p className={`sc-next sc-next-${stage.lane}`}>
+              <span className="sc-lbl">Next step</span>
+              {stage.next}
+            </p>
+            {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
+
+            <div className="sc-links">
+              {tick(c.hasNotes, "Meeting notes")}
+              {tick(c.hasIntake, "Intake form")}
+              {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
+              {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
+              {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>Airtable: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
             </div>
-            <DraftFacts req={latest} />
-          </div>
-        )}
 
-        {refineOpen && lastDraft?.draft && (
-          <RefineForm card={c} draftUrl={lastDraft.draft} onCancel={() => setRefining(null)} onDone={done(c.id)} />
-        )}
-        {formOpen && <DraftForm card={c} onCancel={() => setOpen(null)} onDone={done(c.id)} />}
-
-        <details className="sc-more">
-          <summary className="tlink">More options</summary>
-          <div style={{ display: "grid", gap: 12, marginTop: 10 }}>
-            {stage.primary !== "draft" && stage.lane !== "drafting" && (
-              <div>
-                <button type="button" className="btn btn-secondary" aria-expanded={formOpen} onClick={toggleForm}>
-                  {lastDraft ? "Start over with a fresh draft" : "Draft with AI"}
-                </button>
-                <p style={{ margin: "6px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
-                  {lastDraft
-                    ? "Writes a new draft from the card, ignoring earlier drafts. Use Refine instead to keep what works."
-                    : "A separate Doc; it won't replace the card's PD."}
-                </p>
+            {latest && (
+              <div className="sc-ai">
+                <div className="sc-ai-head">
+                  <span className="sc-lbl">
+                    {isRefine(latest) ? "Refinement" : "Draft"} · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}
+                  </span>
+                  {latest.draft && stage.primary !== "refine" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
+                </div>
+                <DraftFacts req={latest} />
               </div>
             )}
-            {reqs.length > 1 && (
-              <div>
-                <span className="sc-lbl">History</span>
-                <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                  {reqs.slice(1).map((r) => (
-                    <li key={r.id}>
-                      {when(r.createdTime)} · {isRefine(r) ? "Refinement" : "Draft"} · {r.status}
-                      {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">open ↗</a></>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+
+            {refineOpen && lastDraft?.draft && (
+              <RefineForm card={c} draftUrl={lastDraft.draft} onCancel={() => setRefining(null)} onDone={done(c.id)} />
             )}
-            <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+            {formOpen && <DraftForm card={c} onCancel={() => setOpen(null)} onDone={done(c.id)} />}
+
+            <details className="sc-more">
+              <summary className="tlink">More options</summary>
+              <div style={{ display: "grid", gap: 12, marginTop: 10 }}>
+                {stage.primary !== "draft" && stage.lane !== "drafting" && (
+                  <div>
+                    <button type="button" className="btn btn-secondary" aria-expanded={formOpen} onClick={toggleForm}>
+                      {lastDraft ? "Start over with a fresh draft" : "Draft with AI"}
+                    </button>
+                    <p style={{ margin: "6px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
+                      {lastDraft
+                        ? "Writes a new draft from the card, ignoring earlier drafts. Use Refine instead to keep what works."
+                        : "A separate Doc; it won't replace the card's PD."}
+                    </p>
+                  </div>
+                )}
+                {reqs.length > 1 && (
+                  <div>
+                    <span className="sc-lbl">History</span>
+                    <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                      {reqs.slice(1).map((r) => (
+                        <li key={r.id}>
+                          {when(r.createdTime)} · {isRefine(r) ? "Refinement" : "Draft"} · {r.status}
+                          {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">open ↗</a></>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+              </div>
+            </details>
           </div>
-        </details>
-      </div>
+        )}
+      </article>
     );
   };
 
   return (
     <div className="content">
       <style>{`
-        .sc-list { background: #fff; border: 1px solid var(--line); border-radius: 8px; }
-        .sc-row { padding: 18px 18px 14px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 12px; }
-        .sc-row:last-child { border-bottom: 0; }
-        .sc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
-        .sc-name { font-size: 16px; }
+        /* One bordered card per project, a gap between cards, a coloured left edge by lane. */
+        .sc-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+        .sc-card { min-width: 0; background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; }
+        .sc-card.open { box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+        .sc-card.lane-refine, .sc-card.lane-start { border-left-color: var(--amber-ink); }
+        .sc-card.lane-attention { border-left-color: var(--red-ink); }
+        .sc-card.lane-drafting { border-left-color: var(--teal-ink); }
+        .sc-card.lane-handed { border-left-color: var(--ok-ink); }
+        .sc-sum { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 12px 14px 12px 6px; }
+        .sc-toggle { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; align-items: start; min-width: 0; padding: 2px 4px; border-radius: 6px; }
+        .sc-toggle:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px; }
+        .sc-toggle:hover .sc-name b { text-decoration: underline; }
+        .sc-chev { display: inline-block; color: var(--ink-3); transition: transform .15s; margin-top: 3px; text-align: center; }
+        .sc-card.open .sc-chev { transform: rotate(90deg); }
+        .sc-toggle > span:last-child { display: grid; gap: 2px; }
+        .sc-peek { color: var(--ink-3); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sc-pill { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--ink-2); background: var(--line-soft); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
+        .sc-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+        .sc-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 4px 18px 16px 36px; border-top: 1px solid var(--line-soft); padding-top: 14px; }
+        .sc-body p, .sc-body dd, .sc-body li { overflow-wrap: anywhere; }
+        .sc-name { font-size: 16px; overflow-wrap: anywhere; }
         .sc-name b { font-weight: 600; }
         .sc-proj { color: var(--ink-2); }
         .sc-tag { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--ink-3); margin-top: 3px; }
         .sc-lbl { display: block; font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 2px; }
-        .sc-sec { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+        .sc-sec { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; cursor: pointer; list-style: none; }
+        .sc-sec::-webkit-details-marker { display: none; }
+        .sc-section[open] > .sc-sec .sc-chev { transform: rotate(90deg); }
+        .sc-section:not([open]) > .sc-sec { margin-bottom: 0; }
+        .sc-section { min-width: 0; }
         .sc-sec h2 { font: 600 18px var(--display); margin: 0; }
         .sc-count { font: 500 12px var(--mono); color: var(--ink-3); margin-left: 4px; }
         .sc-note { color: var(--ink-3); font-size: 13px; }
@@ -487,7 +534,10 @@ export default function ScopingPage() {
         .sc-notes { white-space: pre-wrap; color: var(--ink-2); margin: 6px 0 0; font-size: 14px; }
         .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
         @media (max-width: 700px) {
-          .sc-head { grid-template-columns: 1fr; }
+          .sc-sum { grid-template-columns: minmax(0, 1fr); padding-left: 10px; }
+          .sc-pill { justify-self: start; margin-left: 30px; }
+          .sc-actions { justify-content: flex-start; margin-left: 30px; }
+          .sc-body { padding-left: 16px; }
           .sc-step .lbl { font-size: 9px; }
         }
       `}</style>
@@ -503,27 +553,25 @@ export default function ScopingPage() {
           <input type="search" className="fld" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client or project" />
         </label>
         <button type="button" className="btn btn-secondary" onClick={load}>Refresh</button>
+        <span style={{ display: "flex", gap: 12, marginLeft: "auto" }}>
+          <button type="button" className="tlink" onClick={() => setExpanded(new Set(staged.filter((x) => !LANES.find((l) => l.key === x.stage.lane)?.collapsed).map((x) => x.card.id)))}>Expand all</button>
+          <button type="button" className="tlink" onClick={() => setExpanded(new Set())}>Collapse all</button>
+        </span>
       </div>
       {error && data && <p role="alert" style={{ color: "var(--red-ink)" }}>{error}</p>}
 
       <LoadState status={status} what="scoping cards" errorText={error} onRetry={load}
         empty={{ title: q ? "No cards match." : `No cards are tagged ${data?.semester ?? ""} yet.` }}>
-        <div style={{ display: "grid", gap: 28 }}>
+        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 28 }}>
           {LANES.map((lane) => groups[lane.key].length > 0 && (
-            <section key={lane.key} aria-labelledby={`sc-${lane.key}`}>
-              <div className="sc-sec">
-                <h2 id={`sc-${lane.key}`}>{lane.title} <span className="sc-count">{groups[lane.key].length}</span></h2>
+            <details key={lane.key} className="sc-section" open={!lane.collapsed || !!q.trim() || undefined}>
+              <summary className="sc-sec">
+                <span className="sc-chev" aria-hidden="true">▸</span>
+                <h2>{lane.title} <span className="sc-count">{groups[lane.key].length}</span></h2>
                 {lane.note && <span className="sc-note">{lane.note}</span>}
-              </div>
-              {lane.key === "parked" ? (
-                <details>
-                  <summary className="tlink" style={{ cursor: "pointer" }}>Show {groups[lane.key].length}</summary>
-                  <div className="sc-list" role="list" style={{ marginTop: 8 }}>{groups[lane.key].map(renderCard)}</div>
-                </details>
-              ) : (
-                <div className="sc-list" role="list">{groups[lane.key].map(renderCard)}</div>
-              )}
-            </section>
+              </summary>
+              <div className="sc-list" role="list">{groups[lane.key].map(renderCard)}</div>
+            </details>
           ))}
         </div>
       </LoadState>
