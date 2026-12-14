@@ -24,11 +24,12 @@ export type Lane =
   | "team-pd"    // the team already has its own PD; drafting is optional
   | "parked";    // inactive or no action needed
 
+// Top to bottom. Drafting comes first so a request you just made stays in view.
 export const LANES: { key: Lane; title: string; note: string; collapsed?: boolean }[] = [
+  { key: "drafting", title: "Drafting now", note: "Usually 5–30 minutes. This page refreshes on its own." },
   { key: "refine", title: "Review and refine", note: "A draft is ready. Refine it with direction, or hand it off." },
   { key: "start", title: "Ready to draft", note: "The card has meeting notes or an intake form." },
   { key: "attention", title: "Needs attention", note: "Missing inputs or a failed request." },
-  { key: "drafting", title: "Drafting", note: "Usually 5–30 minutes. This page refreshes on its own." },
   { key: "handed", title: "Handed off", note: "An engine draft is the card's PD." },
   { key: "team-pd", title: "Already has a PD", note: "Written by the team. An AI draft is optional, for comparison or research.", collapsed: true },
   { key: "parked", title: "On hold or no action", note: "", collapsed: true },
@@ -80,13 +81,14 @@ export function stageOf(card: StepCard, requests: StepRequest[]): Stage {
     return { step: -1, complete: false, lane: "parked", primary: "airtable",
       next: pd === 11 ? "No action needed. See the card's notes." : `${card.projectStatus}.` };
   }
-  if (handed) {
-    return { step: 3, complete: true, lane: "handed", primary: "open-pd",
-      next: "Handed off. The team takes it from here in Airtable." };
-  }
+  // Anything in flight is "drafting", whatever else is true, so it sits at the top.
   if (latest && (latest.status === "Requested" || latest.status === "Drafting")) {
     return { step: drafts.length ? 2 : 1, complete: false, lane: "drafting", primary: "none",
       next: drafts.length ? "Refining the draft. Usually 5–30 minutes." : "Drafting. Usually 5–30 minutes." };
+  }
+  if (handed) {
+    return { step: 3, complete: true, lane: "handed", primary: "open-pd",
+      next: "Handed off. The team takes it from here in Airtable." };
   }
   if (latest?.status === "Failed") {
     return { step: drafts.length ? 2 : 1, complete: false, lane: "attention", primary: "retry",

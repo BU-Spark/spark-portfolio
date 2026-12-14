@@ -36,6 +36,10 @@ describe("stageOf", () => {
     expect(stageOf(card({ pdLink: DOC.replace("/edit", "/edit?tab=t.0") }), [{ status: "Done", draft: DOC }]))
       .toMatchObject({ step: 3, complete: true, lane: "handed" });
   });
+  it("a request in flight is drafting even when the card was handed off or has a team PD", () => {
+    expect(stageOf(card({ pdLink: DOC }), [{ status: "Drafting", draft: null }, { status: "Done", draft: DOC }])).toMatchObject({ lane: "drafting" });
+    expect(stageOf(card({ pdStatus: "4. Draft PD Sent to TT for Review" }), [{ status: "Requested", draft: null }])).toMatchObject({ lane: "drafting" });
+  });
   it("the team's own PD, no engine draft: optional", () => {
     expect(stageOf(card({ pdLink: "https://docs.google.com/document/d/ZZZZZZZZZZZZZZZZZZZZZZZZ/edit" }), [])).toMatchObject({ lane: "team-pd" });
     expect(stageOf(card({ pdStatus: "4. Draft PD Sent to TT for Review" }), [])).toMatchObject({ lane: "team-pd" });
