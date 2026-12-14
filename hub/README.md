@@ -2,8 +2,8 @@
 
 A link-in-bio page: one narrow column with the rotating holographic logo, three
 "Start here" buttons for the live platforms (Atlas, Data@Spark, Bounty Board), then
-the other live links by group. Same design system as Atlas and Data@Spark (Space
-Grotesk / IBM Plex, ink + Spark teal). The hologram and its timing come from the
+the other live links by group. Same design system as Atlas and Data@Spark (Archivo /
+IBM Plex, ink + Spark teal). The hologram and its timing come from the
 original `design_handoff_spark_hub`.
 
 Not to be confused with **`atlas/`**, the project portfolio. That directory was

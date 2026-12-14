@@ -260,7 +260,7 @@ do not**:
 | accent | `#0fa392` | `#3d8c84` |
 | ink | `#16191c` | `#1a1a1a` |
 | page bg | `#f4f5f4` | `#ffffff` |
-| display font | Space Grotesk | Bebas Neue |
+| display font | Archivo | Bebas Neue |
 | body font | IBM Plex Sans | Montserrat |
 | content width | `1080px` | `1240px` |
 

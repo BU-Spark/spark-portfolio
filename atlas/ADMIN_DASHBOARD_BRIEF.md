@@ -29,7 +29,7 @@ the designer should not introduce one.** Propose visuals as inline-style values 
 where a shared primitive is needed, as small additions to `globals.css`.
 
 **Fonts** (loaded via `next/font` in `app/layout.tsx`, exposed as CSS variables):
-- `var(--display)` → **Space Grotesk** — headings, stat numbers, card titles, brand.
+- `var(--display)` → **Archivo** — headings, stat numbers, card titles, brand.
 - `var(--body)` → **IBM Plex Sans** — body copy, descriptions, inputs.
 - `var(--mono)` → **IBM Plex Mono** — eyebrows, labels, counts, badges, "Edit →" links.
   Mono labels are typically uppercase with wide tracking (`letterSpacing: 0.08–0.12em`).
@@ -61,18 +61,18 @@ where a shared primitive is needed, as small additions to `globals.css`.
 ## 3. Dashboard anatomy (`app/admin/page.tsx`, top → bottom)
 
 1. **Dark header bar** (`#0e1211`, full-width, 64px). Left: brand "BU Spark!" in
-   Space Grotesk 19px + a mono `/ admin` sub-label. Right: nav links (`#c2c8c5`, 13.5px) —
+   Archivo 19px + a mono `/ admin` sub-label. Right: nav links (`#c2c8c5`, 13.5px) —
    **Manage projects** (`/admin/projects`), **People** (`/admin/people`), **Inbox**
    (`/admin/inbox`, with a teal pill **count badge** of pending import rows), **Bulk
    uploads** (`/admin/bulk-uploads`), **← Gallery** (`/`), and a bordered **Sign out**
    button (signs out to `/admin/login`).
 
-2. **Welcome / title area.** `h1` "Dashboard" (Space Grotesk 30px) + one line of body
+2. **Welcome / title area.** `h1` "Dashboard" (Archivo 30px) + one line of body
    copy: "An overview of the Spark! project gallery. Everything you publish here is
    saved to the shared live database and visible to every visitor immediately."
 
 3. **Stat cards** — a responsive grid (`auto-fit, minmax(150px, 1fr)`) of 6 white cards.
-   Each shows a big Space Grotesk number (34px) over a mono uppercase label. Values are
+   Each shows a big Archivo number (34px) over a mono uppercase label. Values are
    derived client-side from `GET /api/projects`:
    - **Total projects** → links to `/admin/projects`
    - **Published** → `/admin/projects`
@@ -83,7 +83,7 @@ where a shared primitive is needed, as small additions to `globals.css`.
    - **No images** (no stat link)
 
 4. **Quick-action cards** — a "QUICK ACTIONS" mono eyebrow, then a responsive grid
-   (`auto-fit, minmax(240px, 1fr)`) of 8 cards. Each card is a Space Grotesk title with
+   (`auto-fit, minmax(240px, 1fr)`) of 8 cards. Each card is a Archivo title with
    a teal `→`, plus a one-line description. The first is the **primary** card (teal-tinted
    background + teal-tinted border):
    - **Add a project** *(primary)* → `/admin/new` — "Create a new project and publish it to the gallery (or save a draft)."
@@ -95,8 +95,8 @@ where a shared primitive is needed, as small additions to `globals.css`.
    - **Manage admins** → `/admin/users` — "Add, reset, or remove who can sign in to the admin."
    - **Settings** → `/admin/settings` — "Edit the gallery taxonomy (disciplines, client types) and sidebar facets."
 
-5. **"Needs attention" list** — a white card. Header row: "Needs attention" (Space
-   Grotesk 16px) + a mono teal "Manage all →" link to `/admin/projects`. Body lists the
+5. **"Needs attention" list** — a white card. Header row: "Needs attention" (Archivo
+   16px) + a mono teal "Manage all →" link to `/admin/projects`. Body lists the
    **first ~5 projects** that are missing info (`missingInfo(p)`), each row being a link
    to `/admin/edit/{id}` with: an amber `!` dot, the project title (+ a "Draft" pill when
    unpublished), a mono meta line (`primary discipline · latest term · missing <fields>`),
@@ -134,7 +134,7 @@ back-of-house twin. Shared cues the refresh should echo:
 - Same font pairing and accent `#0fa392`; same mono eyebrows (uppercase, wide tracking).
 - White surfaces on a light ground; project cards use `border-radius`, `1px` light borders,
   and the `.spark-card-a` hover lift (`translateY(-3px)` + soft shadow).
-- A big Space Grotesk hero headline (`clamp(30px, 4vw, 46px)`, `letterSpacing: -0.02em`) over
+- A big Archivo hero headline (`clamp(30px, 4vw, 46px)`, `letterSpacing: -0.02em`) over
   a muted body subhead — the dashboard's title block is a calmer version of this.
 - Teal pill count badges (`border-radius: 999`) and small `#f1f2f1` mono chips.
 - The gallery content column is wider (`max-width: 1340px`) than the admin's `1080px`;

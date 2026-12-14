@@ -40,7 +40,7 @@ export function emailConfigured(): boolean {
 
 const TZ = "America/New_York";
 const FONT = "'IBM Plex Sans',Helvetica,Arial,sans-serif";
-const HEAD_FONT = "'Space Grotesk',Helvetica,Arial,sans-serif";
+const HEAD_FONT = "'Archivo',Helvetica,Arial,sans-serif";
 
 /** "Sat 12 December" (body) or "Sat 12 Dec" (subject), in Boston time. */
 export function dueLabel(iso: string, month: "long" | "short" = "long"): string {

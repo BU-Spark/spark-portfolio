@@ -1,6 +1,6 @@
 /* Spark! Hub — a link-in-bio page. One narrow column: who we are, the three
    platforms, then the other live links. Same design system as Atlas and
-   Data@Spark (Space Grotesk / IBM Plex, ink + Spark teal). No JS. */
+   Data@Spark (Archivo / IBM Plex, ink + Spark teal). No JS. */
 
 :root {
   --night: #101315;
@@ -12,7 +12,7 @@
   --teal-bright: #3fd0bf; /* text on night: 9.6:1 */
   --text-2: rgba(255, 255, 255, 0.72);
   --text-3: rgba(255, 255, 255, 0.62); /* 5.6:1 on night */
-  --display: "Space Grotesk", system-ui, sans-serif;
+  --display: "Archivo", system-ui, sans-serif;
   --body: "IBM Plex Sans", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   /* Configurable per the handoff: 4–20s, default 9s. */
