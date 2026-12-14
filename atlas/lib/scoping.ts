@@ -29,6 +29,14 @@ const CARD = {
   title: "fld7lSkg8VS6JCDk3",
   semester: "flds6PMBc8fTuZvpP",
   pdLink: "fldMPpk24IJ3nB8gS",
+  pdStatus: "fldUBqxnYhZ0B0jGZ",       // G.I. PD status: "1. Draft PD Needed from SI" … "11. No Action Needed"
+  projectStatus: "fldWU4H4VfOXgaiNg",
+  meetingStatus: "fldtL4j0ZDddrfnDZ",  // Scoping meeting status
+  intake: "fldGtDOksXHSw4YIw",
+  notes: "fldwhysNV2ziKGKNa",          // F. Running Notes (long; fetched only for this semester's cards)
+  lead: "fldKZ3Gi8W21C5xm3",
+  si: "fldYl5iF7eGb2jIRS",
+  postBacc: "fldmbluCmoUvIHEiW",
 } as const;
 
 // Scoping Engine Requests fields, by id. Names must still match CONFIG.req in the
@@ -52,6 +60,13 @@ export interface ScopingCard {
   title: string;
   semesters: string[];
   pdLink: string | null;
+  pdStatus: string;
+  projectStatus: string;
+  meetingStatus: string;
+  hasIntake: boolean;
+  hasNotes: boolean;
+  /** First names of the scoping lead, SI and Post-Bacc, for "who's on it". */
+  people: { role: string; name: string }[];
 }
 
 export interface ScopingRequest {
@@ -120,16 +135,39 @@ const str = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : String
  */
 export async function listScopingCards(): Promise<ScopingCard[]> {
   const sem = scopingSemester();
-  const rows = await listAll(PROJECTS, [CARD.title, CARD.semester, CARD.pdLink]);
-  return rows
+  const light = [CARD.title, CARD.semester, CARD.pdLink, CARD.pdStatus, CARD.projectStatus, CARD.meetingStatus,
+                 CARD.intake, CARD.lead, CARD.si, CARD.postBacc];
+  const rows = await listAll(PROJECTS, light);
+  const people = (f: Record<string, unknown>) =>
+    ([["Lead", CARD.lead], ["SI", CARD.si], ["Post-Bacc", CARD.postBacc]] as const).flatMap(([role, fid]) =>
+      (Array.isArray(f[fid]) ? (f[fid] as { name?: string; email?: string }[]) : [])
+        .map((u) => ({ role, name: (u.name || u.email || "").split(" ")[0] }))
+        .filter((p) => p.name)
+    );
+  const cards = rows
     .map((r) => ({
       id: r.id,
       title: str(r.fields[CARD.title]).trim(),
       semesters: Array.isArray(r.fields[CARD.semester]) ? (r.fields[CARD.semester] as unknown[]).map(str) : [],
       pdLink: str(r.fields[CARD.pdLink]).trim() || null,
+      pdStatus: str(r.fields[CARD.pdStatus]),
+      projectStatus: str(r.fields[CARD.projectStatus]),
+      meetingStatus: str(r.fields[CARD.meetingStatus]),
+      hasIntake: Array.isArray(r.fields[CARD.intake]) && (r.fields[CARD.intake] as unknown[]).length > 0,
+      hasNotes: false,
+      people: people(r.fields),
     }))
     .filter((c) => c.semesters.includes(sem) && c.title)
     .sort((a, b) => a.title.localeCompare(b.title));
+
+  // Running notes are long, so only this semester's cards are asked for them.
+  const withNotes = new Set<string>();
+  for (let i = 0; i < cards.length; i += 40) {
+    const ids = cards.slice(i, i + 40).map((c) => `RECORD_ID()='${c.id}'`).join(",");
+    const recs = await listAll(PROJECTS, [CARD.notes], `&filterByFormula=${encodeURIComponent(`OR(${ids})`)}`);
+    for (const r of recs) if (str(r.fields[CARD.notes]).trim()) withNotes.add(r.id);
+  }
+  return cards.map((c) => ({ ...c, hasNotes: withNotes.has(c.id) }));
 }
 
 /** Every request row, newest first. */

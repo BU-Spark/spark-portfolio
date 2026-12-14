@@ -1,15 +1,21 @@
 "use client";
-// Scoping (PD drafts). This semester's scoping cards from Airtable, each with its
-// latest Scoping Engine request: status, the draft Doc, Claude's notes. "Draft PD"
-// files a request row; the engine (Apps Script) does the drafting and writes the
-// Doc link back, which shows up here. Airtable stays the source of truth; see
-// lib/scoping.ts.
+// Scoping (PD drafts). This semester's scoping cards from Airtable, each shown as
+// a five-step timeline (Inputs → First draft → Internal review → Client review →
+// Ready) with one "Next step" and the button for it. The steps come from the card's
+// own G.I. PD status plus its latest Scoping Engine request (lib/scoping-steps.ts).
+// "Draft with AI" files a request row; the engine (Apps Script) drafts and writes
+// the Doc link back. Airtable stays the source of truth; see lib/scoping.ts.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { LoadState, PageTitle, Tag, SearchPicker, type PickerOption } from "@/components/ui";
+import { LoadState, PageTitle, SearchPicker, type PickerOption } from "@/components/ui";
 import { hasDraftFields, parseDraftNotes } from "@/lib/scoping-notes";
+import { LANES, STEPS, airtableCardUrl, stageOf, type Lane, type Stage } from "@/lib/scoping-steps";
 
-interface Card { id: string; title: string; semesters: string[]; pdLink: string | null }
+interface Card {
+  id: string; title: string; semesters: string[]; pdLink: string | null;
+  pdStatus: string; projectStatus: string; meetingStatus: string;
+  hasIntake: boolean; hasNotes: boolean; people: { role: string; name: string }[];
+}
 interface Req {
   id: string; createdTime: string; title: string; projectId: string | null; status: string;
   draft: string | null; notes: string; extra: string; started: string | null; model: string; ignorePd: boolean;
@@ -18,16 +24,6 @@ interface LinkRow { airtableId: string; projectId: string | null; projectTitle: 
 interface Data { semester: string; cards: Card[]; requests: Req[]; links: LinkRow[] }
 
 const IN_FLIGHT = new Set(["Requested", "Drafting"]);
-const RETRYABLE = new Set(["Failed", "Needs info"]);
-
-function StatusTag({ status }: { status: string }) {
-  if (status === "Done") return <span style={{ font: "500 10px var(--mono)", letterSpacing: ".08em", textTransform: "uppercase", color: "var(--ok-ink)" }}>● Draft ready</span>;
-  if (status === "Failed") return <Tag tone="red">Failed</Tag>;
-  if (status === "Needs info") return <Tag tone="amber">Needs info</Tag>;
-  if (status === "Drafting") return <Tag tone="amber">Drafting…</Tag>;
-  if (status === "Requested") return <Tag tone="neutral">Queued</Tag>;
-  return <Tag tone="neutral">{status}</Tag>;
-}
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -47,19 +43,23 @@ function splitTitle(t: string): { courses: string; client: string; project: stri
   };
 }
 
-// Sections, top to bottom. A card sits in the section of its latest request.
-const SECTIONS = [
-  { key: "progress", title: "In progress", note: "Queued or drafting. This page refreshes every 30 seconds." },
-  { key: "attention", title: "Needs attention", note: "The draft failed or the card needs more information. Fix it, then Retry." },
-  { key: "ready", title: "Drafts ready", note: "Newest first." },
-  { key: "none", title: "Not drafted yet", note: "" },
-] as const;
-type SectionKey = (typeof SECTIONS)[number]["key"];
-function sectionOf(latest: Req | undefined): SectionKey {
-  if (!latest) return "none";
-  if (IN_FLIGHT.has(latest.status)) return "progress";
-  if (RETRYABLE.has(latest.status)) return "attention";
-  return "ready";
+// The five steps as a row of dots joined by a line. Done steps are filled, the
+// current one is ringed, later ones are hollow. Parked cards show no current step.
+function Stepper({ stage }: { stage: Stage }) {
+  return (
+    <ol className="sc-steps" aria-label="Scoping steps">
+      {STEPS.map((label, i) => {
+        const state = stage.step < 0 ? "todo" : i < stage.step || (i === stage.step && stage.complete) ? "done" : i === stage.step ? "now" : "todo";
+        return (
+          <li key={label} className={`sc-step ${state}`} aria-current={state === "now" ? "step" : undefined}>
+            <span className="dot" aria-hidden="true">{state === "done" ? "✓" : ""}</span>
+            <span className="lbl">{label}</span>
+            <span className="sr-only">{state === "done" ? " (done)" : state === "now" ? " (current step)" : ""}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 // Notes from Claude, as fields. A finished draft's notes are parsed into labelled
@@ -238,22 +238,23 @@ export default function ScopingPage() {
     return () => clearInterval(t);
   }, [inFlight, load]);
 
+  const staged = useMemo(
+    () => (data?.cards ?? []).map((c) => ({ card: c, stage: stageOf(c, byCard.get(c.id)?.[0]) })),
+    [data, byCard]
+  );
   const groups = useMemo(() => {
     const s = q.trim().toLowerCase();
-    const out: Record<SectionKey, Card[]> = { progress: [], attention: [], ready: [], none: [] };
-    for (const c of data?.cards ?? []) {
-      if (s && !c.title.toLowerCase().includes(s)) continue;
-      out[sectionOf(byCard.get(c.id)?.[0])].push(c);
-    }
-    // Requested cards: newest request first. Not drafted: by client name.
+    const out = Object.fromEntries(LANES.map((l) => [l.key, [] as typeof staged])) as Record<Lane, typeof staged>;
+    for (const x of staged) if (!s || x.card.title.toLowerCase().includes(s)) out[x.stage.lane].push(x);
     const newest = (c: Card) => byCard.get(c.id)?.[0]?.createdTime ?? "";
-    for (const k of ["progress", "attention", "ready"] as const) out[k].sort((a, b) => newest(b).localeCompare(newest(a)));
-    out.none.sort((a, b) => splitTitle(a.title).client.localeCompare(splitTitle(b.title).client));
+    for (const k of Object.keys(out) as Lane[]) {
+      out[k].sort((a, b) => newest(b.card).localeCompare(newest(a.card)) ||
+        splitTitle(a.card.title).client.localeCompare(splitTitle(b.card.title).client));
+    }
     return out;
-  }, [data, q, byCard]);
-  const shownCount = SECTIONS.reduce((n, sec) => n + groups[sec.key].length, 0);
-
-  const drafted = (data?.cards ?? []).filter((c) => (byCard.get(c.id) ?? []).some((r) => r.status === "Done")).length;
+  }, [staged, q, byCard]);
+  const shownCount = LANES.reduce((n, l) => n + groups[l.key].length, 0);
+  const yourMove = groups["review-ai"].length + groups.start.length + groups.attention.length;
   const status = error && !data ? "error" : !data ? "loading" : shownCount === 0 ? "empty" : "ready";
 
   const retry = async (r: Req) => {
@@ -261,66 +262,91 @@ export default function ScopingPage() {
     if (res.ok) load();
   };
 
-  const renderCard = (c: Card) => {
+  const renderCard = ({ card: c, stage }: { card: Card; stage: Stage }) => {
     const reqs = byCard.get(c.id) ?? [];
     const latest = reqs[0];
     const { courses, client, project } = splitTitle(c.title);
-    const busy = latest && IN_FLIGHT.has(latest.status);
+    const formOpen = open === c.id;
+    const toggleForm = () => setOpen(formOpen ? null : c.id);
+
+    let primary: React.ReactNode = null;
+    if (stage.primary === "draft") primary = <button type="button" className="btn btn-primary" aria-expanded={formOpen} onClick={toggleForm}>Draft with AI</button>;
+    else if (stage.primary === "open-draft" && latest?.draft) primary = <a className="btn btn-primary" href={latest.draft} target="_blank" rel="noreferrer">Open AI draft ↗</a>;
+    else if (stage.primary === "retry" && latest) primary = <button type="button" className="btn btn-primary" onClick={() => retry(latest)}>Retry draft</button>;
+    else if (stage.primary === "open-pd" && c.pdLink) primary = <a className="btn btn-secondary" href={c.pdLink} target="_blank" rel="noreferrer">Open PD ↗</a>;
+    else if (stage.primary === "airtable") primary = <a className="btn btn-secondary" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Open in Airtable ↗</a>;
+
     return (
       <div key={c.id} className="sc-row" role="listitem">
         <div className="sc-head">
           <div style={{ minWidth: 0 }}>
             <div className="sc-name"><b>{client}</b>{project && <span className="sc-proj"> · {project}</span>}</div>
-            {courses && <div className="sc-tag">{courses}</div>}
+            <div className="sc-tag">
+              {[courses, ...c.people.map((p) => `${p.role} ${p.name}`)].filter(Boolean).join(" · ")}
+            </div>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            {latest && RETRYABLE.has(latest.status) && (
-              <button type="button" className="btn btn-secondary" onClick={() => retry(latest)}>Retry</button>
-            )}
-            <button type="button" className={latest ? "btn btn-secondary" : "btn btn-primary"} disabled={!!busy}
-              aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
-              {latest ? "Redraft" : "Draft PD"}
-            </button>
-          </div>
+          <div>{primary}</div>
         </div>
 
-        <div className="sc-meta">
-          {latest ? (
-            <>
-              <StatusTag status={latest.status} />
-              {latest.draft && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open draft ↗</a>}
-              <span style={{ color: "var(--ink-3)" }}>
-                {latest.model}{latest.ignorePd ? " · PD ignored" : ""} · {when(latest.createdTime)}
-              </span>
-            </>
-          ) : null}
-          {c.pdLink && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Current PD ↗</a>}
-        </div>
+        <Stepper stage={stage} />
+
+        <p className={`sc-next sc-next-${stage.lane}`}>
+          <span className="sc-lbl">Next step</span>
+          {stage.next}
+        </p>
         {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
 
-        {latest && <DraftFacts req={latest} />}
-        {reqs.length > 1 && (
-          <details>
-            <summary className="tlink" style={{ cursor: "pointer" }}>Earlier drafts ({reqs.length - 1})</summary>
-            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-              {reqs.slice(1).map((r) => (
-                <li key={r.id}>
-                  {when(r.createdTime)} · {r.status} · {r.model}{r.ignorePd ? " · PD ignored" : ""}
-                  {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">draft ↗</a></>}
-                </li>
-              ))}
-            </ul>
-          </details>
+        {latest && (latest.status === "Done" || stage.lane !== "review") && (
+          <div className="sc-ai">
+            <div className="sc-ai-head">
+              <span className="sc-lbl">AI draft · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}</span>
+              {latest.draft && stage.primary !== "open-draft" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
+            </div>
+            <DraftFacts req={latest} />
+          </div>
         )}
 
-        {open === c.id && (
+        <div className="sc-links">
+          {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
+          {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
+          {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>PD status: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
+        </div>
+
+          <details className="sc-more" open={formOpen && stage.primary !== "draft" ? true : undefined}>
+            <summary className="tlink">More options</summary>
+            <div style={{ display: "grid", gap: 12, marginTop: 10 }}>
+              {stage.redraft.allowed && stage.primary !== "draft" && (
+                <div>
+                  <button type="button" className="btn btn-secondary" aria-expanded={formOpen} onClick={toggleForm}>
+                    {latest ? "Redraft with AI" : "Draft with AI"}
+                  </button>
+                  {stage.redraft.hint && <p style={{ margin: "6px 0 0", color: "var(--ink-3)", fontSize: 13 }}>{stage.redraft.hint}</p>}
+                </div>
+              )}
+              {reqs.length > 1 && (
+                <div>
+                  <span className="sc-lbl">Earlier AI drafts</span>
+                  <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                    {reqs.slice(1).map((r) => (
+                      <li key={r.id}>
+                        {when(r.createdTime)} · {r.status} · {r.model}{r.ignorePd ? " · PD ignored" : ""}
+                        {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">draft ↗</a></>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+            </div>
+          </details>
+
+        {formOpen && (
           <DraftForm card={c} onCancel={() => setOpen(null)} onDone={(msg) => {
             setOpen(null);
             setFlash((f) => ({ ...f, [c.id]: msg }));
             load();
           }} />
         )}
-        <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
       </div>
     );
   };
@@ -329,35 +355,57 @@ export default function ScopingPage() {
     <div className="content">
       <style>{`
         .sc-list { background: #fff; border: 1px solid var(--line); border-radius: 8px; }
-        .sc-row { padding: 16px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 10px; }
+        .sc-row { padding: 18px 18px 14px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 12px; }
         .sc-row:last-child { border-bottom: 0; }
         .sc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
         .sc-name { font-size: 16px; }
         .sc-name b { font-weight: 600; }
         .sc-proj { color: var(--ink-2); }
+        .sc-tag { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--ink-3); margin-top: 3px; }
+        .sc-lbl { display: block; font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 2px; }
         .sc-sec { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
         .sc-sec h2 { font: 600 18px var(--display); margin: 0; }
         .sc-count { font: 500 12px var(--mono); color: var(--ink-3); margin-left: 4px; }
         .sc-note { color: var(--ink-3); font-size: 13px; }
-        .sc-progress { border-color: var(--amber-ink); }
-        .sc-attention { border-color: var(--red-ink); }
-        .sc-tag { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--ink-3); margin-top: 3px; }
-        .sc-lbl { font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
-        .sc-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--ink-2); }
-        .sc-form { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--ink); border-radius: 8px; background: var(--page); }
+
+        .sc-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); }
+        .sc-step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+        .sc-step::before { content: ""; position: absolute; top: 9px; left: -50%; width: 100%; height: 2px; background: var(--line); z-index: 0; }
+        .sc-step:first-child::before { display: none; }
+        .sc-step.done::before, .sc-step.now::before { background: var(--teal-ink); }
+        .sc-step .dot { position: relative; z-index: 1; width: 20px; height: 20px; border-radius: 50%; box-sizing: border-box;
+          border: 2px solid var(--line); background: #fff; display: grid; place-items: center; font-size: 11px; color: #fff; }
+        .sc-step.done .dot { background: var(--teal-ink); border-color: var(--teal-ink); }
+        .sc-step.now .dot { border-color: var(--teal-ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal-ink) 18%, transparent); }
+        .sc-step .lbl { font: 500 11px var(--mono); letter-spacing: .03em; color: var(--ink-3); }
+        .sc-step.now .lbl { color: var(--ink); font-weight: 600; }
+        .sc-step.done .lbl { color: var(--ink-2); }
+
+        .sc-next { margin: 0; padding: 10px 12px; border-radius: 6px; background: var(--page); border-left: 3px solid var(--teal-ink); }
+        .sc-next-attention { border-left-color: var(--red-ink); background: var(--red-fill); }
+        .sc-next-review-ai, .sc-next-start { border-left-color: var(--amber-ink); background: var(--amber-fill); }
+        .sc-ai { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 6px; }
+        .sc-ai-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+        .sc-links { display: flex; gap: 16px; flex-wrap: wrap; align-items: baseline; font-size: 14px; }
+        .sc-more summary { cursor: pointer; font-size: 13px; }
         .sc-facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
         .sc-facts dt { font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
         .sc-facts dd { margin: 2px 0 0; font: 600 18px var(--display); font-variant-numeric: tabular-nums; }
+        .sc-form { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--ink); border-radius: 8px; background: var(--page); }
         .sc-notes { white-space: pre-wrap; color: var(--ink-2); margin: 6px 0 0; font-size: 14px; }
-        @media (max-width: 700px) { .sc-head { grid-template-columns: 1fr; } }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        @media (max-width: 700px) {
+          .sc-head { grid-template-columns: 1fr; }
+          .sc-step .lbl { font-size: 9px; }
+        }
       `}</style>
       <PageTitle
-        eyebrow={data ? `${data.semester} · ${data.cards.length} cards · ${drafted} drafted` : "Scoping"}
+        eyebrow={data ? `${data.semester} · ${data.cards.length} cards` : "Scoping"}
         title="Scoping"
-        lead="Draft a first-pass PD for any card being scoped. The Scoping Engine reads the card, intake form and meeting notes, researches similar work, and saves a Google Doc."
+        lead={data ? `${yourMove} ${yourMove === 1 ? "card needs" : "cards need"} a next step from the scoping team. Each card shows where it is and what to do next.` : undefined}
       />
 
-      <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap", marginBottom: 12 }}>
+      <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap", marginBottom: 16 }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 6, flex: "1 1 280px", maxWidth: 480 }}>
           <span className="sc-lbl">Search</span>
           <input type="search" className="fld" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client or project" />
@@ -369,15 +417,20 @@ export default function ScopingPage() {
       <LoadState status={status} what="scoping cards" errorText={error} onRetry={load}
         empty={{ title: q ? "No cards match." : `No cards are tagged ${data?.semester ?? ""} yet.` }}>
         <div style={{ display: "grid", gap: 28 }}>
-          {SECTIONS.map((sec) => groups[sec.key].length > 0 && (
-            <section key={sec.key} aria-labelledby={`sc-${sec.key}`}>
+          {LANES.map((lane) => groups[lane.key].length > 0 && (
+            <section key={lane.key} aria-labelledby={`sc-${lane.key}`}>
               <div className="sc-sec">
-                <h2 id={`sc-${sec.key}`}>{sec.title} <span className="sc-count">{groups[sec.key].length}</span></h2>
-                {sec.note && <span className="sc-note">{sec.note}</span>}
+                <h2 id={`sc-${lane.key}`}>{lane.title} <span className="sc-count">{groups[lane.key].length}</span></h2>
+                {lane.note && <span className="sc-note">{lane.note}</span>}
               </div>
-              <div className={`sc-list sc-${sec.key}`} role="list">
-                {groups[sec.key].map(renderCard)}
-              </div>
+              {lane.key === "parked" ? (
+                <details>
+                  <summary className="tlink" style={{ cursor: "pointer" }}>Show {groups[lane.key].length}</summary>
+                  <div className="sc-list" role="list" style={{ marginTop: 8 }}>{groups[lane.key].map(renderCard)}</div>
+                </details>
+              ) : (
+                <div className="sc-list" role="list">{groups[lane.key].map(renderCard)}</div>
+              )}
             </section>
           ))}
         </div>
