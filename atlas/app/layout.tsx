@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
-import { Space_Grotesk, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
+import { Archivo, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { SITE_URL } from "@/lib/site";
 
-// The prototype ships the "Grotesk" pairing: Space Grotesk (display) + IBM Plex
+// Archivo (display, normal width) + IBM Plex
 // Sans (body) + IBM Plex Mono (eyebrows/labels/counts). next/font self-hosts
 // these and exposes each as a CSS variable consumed by globals.css.
-const spaceGrotesk = Space_Grotesk({
+// Archivo is variable: leaving weight unset loads the whole wght axis in one file.
+const archivo = Archivo({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   variable: "--font-display",
   display: "swap",
 });
@@ -52,7 +52,7 @@ export default function RootLayout({
     // font-family would collapse to an invalid value → browser serif default.
     <html
       lang="en"
-      className={`${spaceGrotesk.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
+      className={`${archivo.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
     >
       <body>
         {children}

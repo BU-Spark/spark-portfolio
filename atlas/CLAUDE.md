@@ -3,7 +3,7 @@
 Next.js 15 (App Router) + TS + React 19 gallery/admin for BU Spark! projects.
 Backend is **live**: Railway Postgres (`pg`) + Railway S3 + Auth.js (Google OAuth,
 `@bu.edu` allowlist). Repo is the `BU-Spark/spark-portfolio` monorepo, this app in `atlas/`
-(called `hub/` before 2026-08; `hub/` is now the link-in-bio page). Design is inline-style; fonts are IBM Plex Sans (body) and Space Grotesk
+(called `hub/` before 2026-08; `hub/` is now the link-in-bio page). Design is inline-style; fonts are IBM Plex Sans (body) and Archivo
 (display/bold).
 
 ## Where this actually runs (measured 2026-11-05)

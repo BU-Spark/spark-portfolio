@@ -1,8 +1,8 @@
 /* ── Baked-in shipped design tokens (the tweaks panel is not part of the
-   product; per the handoff we ship: accent #0fa392, Grotesk pairing). ── */
+   product; per the handoff we ship: accent #0fa392; display font is Archivo). ── */
 :root {
   --accent: #0fa392;
-  --display: var(--font-display), "Space Grotesk", sans-serif;
+  --display: var(--font-display), "Archivo", sans-serif;
   --body: var(--font-body), "IBM Plex Sans", sans-serif;
   --mono: var(--font-mono), "IBM Plex Mono", monospace;
 }

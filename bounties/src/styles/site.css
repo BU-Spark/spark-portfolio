@@ -6,10 +6,10 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  /* Type — atlas's three roles. Space Grotesk carries display, IBM Plex Sans
+  /* Type — atlas's three roles. Archivo carries display, IBM Plex Sans
      the body, IBM Plex Mono the eyebrows/labels/counts. Replaces the 1B
      pairing (Bebas Neue / Montserrat / JetBrains Mono). */
-  --display: 'Space Grotesk', system-ui, sans-serif;
+  --display: 'Archivo', system-ui, sans-serif;
   --body: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --mono: 'IBM Plex Mono', ui-monospace, monospace;
 
@@ -218,7 +218,7 @@ input {
   display: flex;
   align-items: center;
   gap: 11px;
-  /* Space Grotesk is not condensed like Bebas, so the wordmark needs a
+  /* Archivo is not condensed like Bebas, so the wordmark needs a
      smaller size and tighter tracking to occupy the same space. */
   font-family: var(--display);
   font-weight: 700;

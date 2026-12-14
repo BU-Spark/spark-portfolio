@@ -11,7 +11,7 @@ not described the current layouts pixel-by-pixel; don't reproduce them, improve 
 - **Styling is inline React `style` objects only — NO Tailwind/CSS framework.** Propose
   visuals as inline styles or small additions to a shared `globals.css`. Do not introduce
   a CSS framework or component library.
-- **Fonts** (CSS vars): `var(--display)` Space Grotesk (headings, numbers, brand),
+- **Fonts** (CSS vars): `var(--display)` Archivo (headings, numbers, brand),
   `var(--body)` IBM Plex Sans (body, inputs), `var(--mono)` IBM Plex Mono (eyebrows,
   labels, counts, badges — usually uppercase, wide tracking).
 - **Color tokens:** accent `#0fa392` (teal); page bg `#f4f5f4`; cards `#fff` with
@@ -27,7 +27,7 @@ not described the current layouts pixel-by-pixel; don't reproduce them, improve 
   without changing behavior. Never surface students or Team IDs (admin-only data stays so).
 
 ## Shared chrome (applies to every admin page — design it once)
-A dark `#0e1211` header bar (64px): left = "BU Spark!" wordmark (Space Grotesk bold, links
+A dark `#0e1211` header bar (64px): left = "BU Spark!" wordmark (Archivo bold, links
 to `/admin`) + a mono breadcrumb `/ admin / <page>`; right = page-relevant nav links
 (Manage projects, People, Inbox, Bulk uploads, etc.) + a ghost **Sign out** button (signs
 out to `/admin/login`). The Inbox link carries a teal pill badge with the pending-row count
@@ -364,7 +364,6 @@ Spark! admin). Improve subtitle contrast for WCAG AA.
 ## The public gallery (the look to match)
 The public gallery is the polished face of the product; the admin is its back-of-house twin.
 Shared cues to echo: same font pairing + accent `#0fa392`; mono uppercase eyebrows; white
-surfaces on light ground; project cards with light borders + a subtle hover lift; a big Space
-Grotesk hero headline (`clamp(30px, 4vw, 46px)`, `letterSpacing: -0.02em`) over a muted
+surfaces on light ground; project cards with light borders + a subtle hover lift; a big Archivo hero headline (`clamp(30px, 4vw, 46px)`, `letterSpacing: -0.02em`) over a muted
 subhead; teal `999px` pill count badges and small mono chips. The gallery column is wider
 (1340px) than the admin's 1080px — align them only deliberately.
