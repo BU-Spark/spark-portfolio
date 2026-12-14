@@ -248,26 +248,14 @@ Rate limiting is still the in-memory limiter in `src/lib/rate-limit.ts`, which
 resets per isolate and so is weaker on Workers than it looks. atlas uses
 `@upstash/ratelimit`; worth adopting if abuse becomes real.
 
-## Design system — open question
+## Design system
 
-`src/styles/site.css` uses plain CSS with `:root` custom properties, which is
-the same architecture as `atlas/app/globals.css`, and the token *names* line up
-almost exactly (`--ink`, `--muted`, `--faint`, `--bg`, `--line`). The **values
-do not**:
-
-| | atlas | this board |
-|---|---|---|
-| accent | `#0fa392` | `#3d8c84` |
-| ink | `#16191c` | `#1a1a1a` |
-| page bg | `#f4f5f4` | `#ffffff` |
-| display font | Archivo | Bebas Neue |
-| body font | IBM Plex Sans | Montserrat |
-| content width | `1080px` | `1240px` |
-
-This board follows a design handoff ("1B") that specified Montserrat/Bebas. If
-the programme wants one UI across everything, the colours are a token swap but
-**the fonts are a different typographic identity** and someone has to choose.
-Unresolved on purpose — flagging it rather than silently diverging.
+`src/styles/site.css` uses plain CSS with `:root` custom properties, the same
+architecture as `atlas/app/globals.css`, and the board now uses atlas's values:
+accent `#0fa392`, ink `#16191c`, page bg `#f4f5f4`, a `1080px` content width,
+and the same type (Archivo display, IBM Plex Sans body, IBM Plex Mono labels).
+The original "1B" handoff's Bebas Neue / Montserrat pairing is no longer used.
+Change shared tokens in both places together.
 
 ## Local
 
