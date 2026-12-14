@@ -6,22 +6,24 @@ Backend is **live**: Railway Postgres (`pg`) + Railway S3 + Auth.js (Google OAut
 (called `hub/` before 2026-08; `hub/` is now the link-in-bio page). Design is inline-style; fonts are IBM Plex Sans (body) and Archivo
 (display/bold).
 
-## Where this actually runs (measured 2026-11-05)
-**The production domain is `atlas.buspark.io`, and it is NOT deployed from git.** Probe
-before assuming what code it serves.
+## Where this actually runs (measured 2026-12-14)
+Probe before assuming what code a host serves: `GET /api/ops/version` returns the
+commit, ref and time of the current deploy (set by the deploy, null on older builds).
 
-| Host | State on 2026-11-05 |
+| Host | How it is deployed |
 |---|---|
-| `atlas.buspark.io` | **production.** Cloudflare Worker, live, on a build that has `/api/ops/health` (401) and `/api/digest/weekly` (401) but **not** #331 (project aliases) — so `main` is ahead of prod |
-| `int.atlas.buspark.io` | **down** — stale Hyperdrive password (issue #80) |
+| `atlas.buspark.io` | **production.** Cloudflare Workers Builds deploys `atlas/` on **every push to `main`** (trigger "Deploy default branch" on the `spark-portfolio` Worker). Merging a PR ships it to production within minutes. |
+| `int.atlas.buspark.io` | **staging.** Deployed only by `.github/workflows/deploy-staging.yml`: every push to `main` that touches `atlas/`, or "Run workflow" for any branch. Its secrets live in the GitHub `staging` environment and are re-written on every deploy. **Never `wrangler deploy` int from a laptop.** DB: Railway "Non-prod Atlas DB" via Hyperdrive. |
 | `sparkshowcase.vercel.app` | **torn down** — 404 `DEPLOYMENT_NOT_FOUND` |
-| `hub.buspark.io` | the link-in-bio page (`hub/`), 200 "BU Spark! — Hub". Not Atlas |
+| `hub.buspark.io` | the link-in-bio page (`hub/`). Not Atlas |
 
-**Deploys are manual.** PRs show Workers Builds checks for `spark-portfolio-int`,
-`spark-hub` and `bounties-site`, but none for the prod `spark-portfolio` Worker, so
-merging to `main` ships nothing to `atlas.buspark.io`. Someone with Cloudflare access
-runs, from `atlas/`: `npx opennextjs-cloudflare build && npx wrangler deploy`
-(`wrangler.jsonc` = prod, `wrangler.int.jsonc` = int; Hyperdrive for the DB).
+**Why staging is deployed from Actions (2026-12-14).** The `spark-portfolio-int`
+Worker had two stale Workers Builds triggers: one uploaded a build of `hub/` as a new
+int version on every push to any branch, the other deployed from the dead
+`feat/hub-showcase-import` branch. A version uploaded without secrets drops them, so
+sign-in on int broke after unrelated PR pushes and after laptop deploys stacked on top
+of those versions. Both triggers were removed; the workflow is now the only deployer
+and restores the secrets every run.
 
 **A wrong conclusion recorded here on 2026-08-21, so nobody repeats it:** the config
 said `hub.buspark.io`, that name had no DNS record, and `custom_domain: true` creates
