@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { LoadState, PageTitle, SearchPicker, type PickerOption } from "@/components/ui";
 import { hasDraftFields, parseDraftNotes } from "@/lib/scoping-notes";
-import { LANES, STEPS, airtableCardUrl, stageOf, type Lane, type Stage } from "@/lib/scoping-steps";
+import { LANES, REFINE_CHIPS, STEPS, airtableCardUrl, stageOf, type Lane, type Stage } from "@/lib/scoping-steps";
 
 interface Card {
   id: string; title: string; semesters: string[]; pdLink: string | null;
@@ -195,6 +195,67 @@ function AtlasLink({ card, link, options, onSaved }: {
   );
 }
 
+const isRefine = (r: Req) => r.extra.startsWith("REFINE AN EARLIER DRAFT");
+
+// Send the latest draft back with direction. The engine reads the linked draft
+// and revises it (see refineInstructions in lib/scoping-steps.ts).
+function RefineForm({ card, draftUrl, onDone, onCancel }: {
+  card: Card; draftUrl: string; onDone: (msg: string) => void; onCancel: () => void;
+}) {
+  const [chips, setChips] = useState<string[]>([]);
+  const [direction, setDirection] = useState("");
+  const [model, setModel] = useState<"Standard" | "Thorough">("Standard");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const toggle = (c: string) => setChips((cs) => (cs.includes(c) ? cs.filter((x) => x !== c) : [...cs, c]));
+  const ready = chips.length > 0 || direction.trim() !== "";
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    setBusy(true);
+    setError("");
+    try {
+      const r = await fetch("/api/scoping", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: card.id, model, refine: { draftUrl, chips, direction } }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "Couldn't send the refinement.");
+      onDone("Sent back for refinement. The new version is a new Doc; the earlier one stays under History.");
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="sc-form">
+      <div>
+        <span className="sc-lbl">How should the draft change?</span>
+        <div className="sc-chips" role="group" aria-label="Quick directions">
+          {REFINE_CHIPS.map((c) => (
+            <button key={c} type="button" className="sc-chip" aria-pressed={chips.includes(c)} onClick={() => toggle(c)}>{c}</button>
+          ))}
+        </div>
+      </div>
+      <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <span className="sc-lbl">Direction or notes (optional with a quick pick above)</span>
+        <textarea className="fld" rows={3} value={direction} onChange={(e) => setDirection(e.target.value)}
+          placeholder="e.g. The client confirmed they want a dashboard, not an app. Drop the mobile scope. Add notes from today's call." />
+      </label>
+      <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <input type="checkbox" checked={model === "Thorough"} onChange={(e) => setModel(e.target.checked ? "Thorough" : "Standard")} />
+        Use the thorough model (Opus) <span style={{ color: "var(--ink-3)" }}>for a big rewrite</span>
+      </label>
+      {error && <p role="alert" style={{ margin: 0, color: "var(--red-ink)" }}>{error}</p>}
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !ready}>{busy ? "Sending…" : "Refine draft"}</button>
+        <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={busy}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 export default function ScopingPage() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
@@ -238,8 +299,10 @@ export default function ScopingPage() {
     return () => clearInterval(t);
   }, [inFlight, load]);
 
+  const [refining, setRefining] = useState<string | null>(null);
+
   const staged = useMemo(
-    () => (data?.cards ?? []).map((c) => ({ card: c, stage: stageOf(c, byCard.get(c.id)?.[0]) })),
+    () => (data?.cards ?? []).map((c) => ({ card: c, stage: stageOf(c, byCard.get(c.id) ?? []) })),
     [data, byCard]
   );
   const groups = useMemo(() => {
@@ -254,27 +317,45 @@ export default function ScopingPage() {
     return out;
   }, [staged, q, byCard]);
   const shownCount = LANES.reduce((n, l) => n + groups[l.key].length, 0);
-  const yourMove = groups["review-ai"].length + groups.start.length + groups.attention.length;
+  const yourMove = groups.refine.length + groups.start.length + groups.attention.length;
   const status = error && !data ? "error" : !data ? "loading" : shownCount === 0 ? "empty" : "ready";
 
   const retry = async (r: Req) => {
     const res = await fetch(`/api/scoping/${r.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "retry" }) });
     if (res.ok) load();
   };
+  const done = (cardId: string) => (msg: string) => {
+    setOpen(null);
+    setRefining(null);
+    setFlash((f) => ({ ...f, [cardId]: msg }));
+    load();
+  };
 
   const renderCard = ({ card: c, stage }: { card: Card; stage: Stage }) => {
     const reqs = byCard.get(c.id) ?? [];
     const latest = reqs[0];
+    const lastDraft = reqs.find((r) => r.status === "Done" && r.draft);
     const { courses, client, project } = splitTitle(c.title);
     const formOpen = open === c.id;
-    const toggleForm = () => setOpen(formOpen ? null : c.id);
+    const refineOpen = refining === c.id;
+    const toggleForm = () => { setRefining(null); setOpen(formOpen ? null : c.id); };
+    const toggleRefine = () => { setOpen(null); setRefining(refineOpen ? null : c.id); };
 
     let primary: React.ReactNode = null;
     if (stage.primary === "draft") primary = <button type="button" className="btn btn-primary" aria-expanded={formOpen} onClick={toggleForm}>Draft with AI</button>;
-    else if (stage.primary === "open-draft" && latest?.draft) primary = <a className="btn btn-primary" href={latest.draft} target="_blank" rel="noreferrer">Open AI draft ↗</a>;
-    else if (stage.primary === "retry" && latest) primary = <button type="button" className="btn btn-primary" onClick={() => retry(latest)}>Retry draft</button>;
+    else if (stage.primary === "refine" && lastDraft?.draft) primary = (
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <a className="btn btn-primary" href={lastDraft.draft} target="_blank" rel="noreferrer">Open draft ↗</a>
+        <button type="button" className="btn btn-secondary" aria-expanded={refineOpen} onClick={toggleRefine}>Refine…</button>
+      </div>
+    );
+    else if (stage.primary === "retry" && latest) primary = <button type="button" className="btn btn-primary" onClick={() => retry(latest)}>Retry</button>;
     else if (stage.primary === "open-pd" && c.pdLink) primary = <a className="btn btn-secondary" href={c.pdLink} target="_blank" rel="noreferrer">Open PD ↗</a>;
     else if (stage.primary === "airtable") primary = <a className="btn btn-secondary" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Open in Airtable ↗</a>;
+
+    const tick = (ok: boolean, label: string) => (
+      <span className={ok ? "sc-in ok" : "sc-in"}>{ok ? "✓" : "○"} {label}</span>
+    );
 
     return (
       <div key={c.id} className="sc-row" role="listitem">
@@ -288,7 +369,7 @@ export default function ScopingPage() {
           <div>{primary}</div>
         </div>
 
-        <Stepper stage={stage} />
+        {stage.step >= 0 && <Stepper stage={stage} />}
 
         <p className={`sc-next sc-next-${stage.lane}`}>
           <span className="sc-lbl">Next step</span>
@@ -296,57 +377,62 @@ export default function ScopingPage() {
         </p>
         {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
 
-        {latest && (latest.status === "Done" || stage.lane !== "review") && (
+        <div className="sc-links">
+          {tick(c.hasNotes, "Meeting notes")}
+          {tick(c.hasIntake, "Intake form")}
+          {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
+          {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
+          {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>Airtable: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
+        </div>
+
+        {latest && (
           <div className="sc-ai">
             <div className="sc-ai-head">
-              <span className="sc-lbl">AI draft · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}</span>
-              {latest.draft && stage.primary !== "open-draft" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
+              <span className="sc-lbl">
+                {isRefine(latest) ? "Refinement" : "Draft"} · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}
+              </span>
+              {latest.draft && stage.primary !== "refine" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
             </div>
             <DraftFacts req={latest} />
           </div>
         )}
 
-        <div className="sc-links">
-          {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
-          {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
-          {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>PD status: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
-        </div>
-
-          <details className="sc-more" open={formOpen && stage.primary !== "draft" ? true : undefined}>
-            <summary className="tlink">More options</summary>
-            <div style={{ display: "grid", gap: 12, marginTop: 10 }}>
-              {stage.redraft.allowed && stage.primary !== "draft" && (
-                <div>
-                  <button type="button" className="btn btn-secondary" aria-expanded={formOpen} onClick={toggleForm}>
-                    {latest ? "Redraft with AI" : "Draft with AI"}
-                  </button>
-                  {stage.redraft.hint && <p style={{ margin: "6px 0 0", color: "var(--ink-3)", fontSize: 13 }}>{stage.redraft.hint}</p>}
-                </div>
-              )}
-              {reqs.length > 1 && (
-                <div>
-                  <span className="sc-lbl">Earlier AI drafts</span>
-                  <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                    {reqs.slice(1).map((r) => (
-                      <li key={r.id}>
-                        {when(r.createdTime)} · {r.status} · {r.model}{r.ignorePd ? " · PD ignored" : ""}
-                        {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">draft ↗</a></>}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
-            </div>
-          </details>
-
-        {formOpen && (
-          <DraftForm card={c} onCancel={() => setOpen(null)} onDone={(msg) => {
-            setOpen(null);
-            setFlash((f) => ({ ...f, [c.id]: msg }));
-            load();
-          }} />
+        {refineOpen && lastDraft?.draft && (
+          <RefineForm card={c} draftUrl={lastDraft.draft} onCancel={() => setRefining(null)} onDone={done(c.id)} />
         )}
+        {formOpen && <DraftForm card={c} onCancel={() => setOpen(null)} onDone={done(c.id)} />}
+
+        <details className="sc-more">
+          <summary className="tlink">More options</summary>
+          <div style={{ display: "grid", gap: 12, marginTop: 10 }}>
+            {stage.primary !== "draft" && stage.lane !== "drafting" && (
+              <div>
+                <button type="button" className="btn btn-secondary" aria-expanded={formOpen} onClick={toggleForm}>
+                  {lastDraft ? "Start over with a fresh draft" : "Draft with AI"}
+                </button>
+                <p style={{ margin: "6px 0 0", color: "var(--ink-3)", fontSize: 13 }}>
+                  {lastDraft
+                    ? "Writes a new draft from the card, ignoring earlier drafts. Use Refine instead to keep what works."
+                    : "A separate Doc; it won't replace the card's PD."}
+                </p>
+              </div>
+            )}
+            {reqs.length > 1 && (
+              <div>
+                <span className="sc-lbl">History</span>
+                <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+                  {reqs.slice(1).map((r) => (
+                    <li key={r.id}>
+                      {when(r.createdTime)} · {isRefine(r) ? "Refinement" : "Draft"} · {r.status}
+                      {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">open ↗</a></>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+          </div>
+        </details>
       </div>
     );
   };
@@ -368,7 +454,13 @@ export default function ScopingPage() {
         .sc-count { font: 500 12px var(--mono); color: var(--ink-3); margin-left: 4px; }
         .sc-note { color: var(--ink-3); font-size: 13px; }
 
-        .sc-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); }
+        .sc-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); max-width: 560px; }
+        .sc-in { font-size: 13px; color: var(--ink-3); }
+        .sc-in.ok { color: var(--ok-ink); }
+        .sc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .sc-chip { font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); cursor: pointer; }
+        .sc-chip[aria-pressed="true"] { background: var(--teal-ink); border-color: var(--teal-ink); color: #fff; }
+        .sc-next-refine, .sc-next-start { border-left-color: var(--amber-ink); background: var(--amber-fill); }
         .sc-step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
         .sc-step::before { content: ""; position: absolute; top: 9px; left: -50%; width: 100%; height: 2px; background: var(--line); z-index: 0; }
         .sc-step:first-child::before { display: none; }

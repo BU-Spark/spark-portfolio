@@ -1,51 +1,55 @@
 import { describe, expect, it } from "vitest";
-import { pdStatusNumber, stageOf, type StepCard } from "./scoping-steps";
+import { docId, pdStatusNumber, refineInstructions, stageOf, type StepCard } from "./scoping-steps";
 
+const DOC = "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit";
 const card = (o: Partial<StepCard> = {}): StepCard => ({
-  pdLink: null, pdStatus: "", projectStatus: "Scoping In Progress (see Column \"G\")", hasIntake: true, hasNotes: true, ...o,
+  pdLink: null, pdStatus: "", projectStatus: "Scoping In Progress", hasIntake: true, hasNotes: true, ...o,
 });
 
-describe("pdStatusNumber", () => {
-  it("reads the numbered prefix", () => {
+describe("helpers", () => {
+  it("reads PD status numbers and doc ids", () => {
     expect(pdStatusNumber("4. Draft PD Sent to TT for Review")).toBe(4);
-    expect(pdStatusNumber("10. PD Ready for Student Team")).toBe(10);
-    expect(pdStatusNumber("")).toBe(0);
+    expect(docId(DOC)).toBe("1AbCdEfGhIjKlMnOpQrStUvWxYz012345");
+    expect(docId(null)).toBeNull();
   });
 });
 
 describe("stageOf", () => {
-  it("no inputs: add them in Airtable", () => {
-    const s = stageOf(card({ hasIntake: false, hasNotes: false }), undefined);
-    expect([s.step, s.lane, s.primary]).toEqual([0, "attention", "airtable"]);
+  it("no inputs: add them", () => {
+    expect(stageOf(card({ hasIntake: false, hasNotes: false }), [])).toMatchObject({ step: 0, lane: "attention", primary: "airtable" });
   });
-  it("inputs, nothing drafted: draft", () => {
-    expect(stageOf(card(), undefined)).toMatchObject({ step: 1, lane: "start", primary: "draft" });
+  it("inputs, no draft: draft", () => {
+    expect(stageOf(card(), [])).toMatchObject({ step: 1, lane: "start", primary: "draft" });
+    expect(stageOf(card({ hasNotes: false }), []).next).toMatch(/thinner without meeting notes/);
   });
-  it("AI drafting", () => {
-    expect(stageOf(card(), { status: "Drafting", draft: null })).toMatchObject({ lane: "drafting", primary: "none" });
+  it("drafting, then refining", () => {
+    expect(stageOf(card(), [{ status: "Drafting", draft: null }])).toMatchObject({ step: 1, lane: "drafting" });
+    expect(stageOf(card(), [{ status: "Requested", draft: null }, { status: "Done", draft: DOC }])).toMatchObject({ step: 2, lane: "drafting" });
   });
-  it("AI draft ready: review it, redraft is secondary", () => {
-    const s = stageOf(card(), { status: "Done", draft: "https://docs" });
-    expect(s).toMatchObject({ step: 1, lane: "review-ai", primary: "open-draft" });
-    expect(s.redraft.allowed).toBe(true);
+  it("a draft is ready: refine", () => {
+    expect(stageOf(card(), [{ status: "Done", draft: DOC }])).toMatchObject({ step: 2, lane: "refine", primary: "refine" });
   });
-  it("failed draft: retry", () => {
-    expect(stageOf(card(), { status: "Failed", draft: null })).toMatchObject({ lane: "attention", primary: "retry" });
+  it("a failed refinement keeps the earlier draft's step", () => {
+    expect(stageOf(card(), [{ status: "Failed", draft: null }, { status: "Done", draft: DOC }])).toMatchObject({ step: 2, primary: "retry" });
   });
-  it("needs info after notes were added: retry", () => {
-    expect(stageOf(card(), { status: "Needs info", draft: null })).toMatchObject({ step: 0, primary: "retry" });
+  it("handed off when the card's PD is an engine draft", () => {
+    expect(stageOf(card({ pdLink: DOC.replace("/edit", "/edit?tab=t.0") }), [{ status: "Done", draft: DOC }]))
+      .toMatchObject({ step: 3, complete: true, lane: "handed" });
   });
-  it("SI writing (status 2)", () => {
-    expect(stageOf(card({ pdStatus: "2. Draft PD Started by SI" }), undefined)).toMatchObject({ lane: "drafting", step: 1 });
+  it("the team's own PD, no engine draft: optional", () => {
+    expect(stageOf(card({ pdLink: "https://docs.google.com/document/d/ZZZZZZZZZZZZZZZZZZZZZZZZ/edit" }), [])).toMatchObject({ lane: "team-pd" });
+    expect(stageOf(card({ pdStatus: "4. Draft PD Sent to TT for Review" }), [])).toMatchObject({ lane: "team-pd" });
   });
-  it("in review: internal then client", () => {
-    expect(stageOf(card({ pdStatus: "4. Draft PD Sent to TT for Review", pdLink: "x" }), undefined))
-      .toMatchObject({ step: 2, lane: "review", primary: "open-pd" });
-    expect(stageOf(card({ pdStatus: "8. Draft PD w/ Client for Review" }), undefined)).toMatchObject({ step: 3 });
+  it("parked", () => {
+    expect(stageOf(card({ projectStatus: "Inactive (Partner Decision)" }), [])).toMatchObject({ lane: "parked" });
   });
-  it("ready and parked", () => {
-    expect(stageOf(card({ pdStatus: "10. PD Ready for Student Team" }), undefined)).toMatchObject({ step: 4, complete: true, lane: "done" });
-    expect(stageOf(card({ projectStatus: "Inactive (Partner Decision)" }), undefined)).toMatchObject({ step: -1, lane: "parked" });
-    expect(stageOf(card({ pdStatus: "11. No Action Needed (see notes)" }), undefined)).toMatchObject({ lane: "parked" });
+});
+
+describe("refineInstructions", () => {
+  it("links the draft and lists the direction", () => {
+    const t = refineInstructions(DOC, ["Lean more machine learning"], "Drop the mobile app");
+    expect(t).toContain(DOC);
+    expect(t).toContain("- Lean more machine learning");
+    expect(t).toContain("- Drop the mobile app");
   });
 });

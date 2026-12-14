@@ -10,6 +10,7 @@ import {
   scopingSemester,
   wakeScopingEngine,
 } from "@/lib/scoping";
+import { REFINE_CHIPS, refineInstructions } from "@/lib/scoping-steps";
 
 const noStore = { "Cache-Control": "no-store" };
 
@@ -49,9 +50,26 @@ export async function POST(req: Request) {
     return Response.json({ error: "Pick a project." }, { status: 400 });
   }
   const model = body.model === "Thorough" ? "Thorough" : "Standard";
-  const extra = String(body.extra ?? "").trim().slice(0, 10000);
+  let extra = String(body.extra ?? "").trim().slice(0, 10000);
+  // A refinement: revise an earlier engine draft with the team's direction.
+  const refine = body.refine as { draftUrl?: unknown; chips?: unknown; direction?: unknown } | undefined;
+  if (refine) {
+    const draftUrl = String(refine.draftUrl ?? "");
+    if (!/^https:\/\/docs\.google\.com\/document\/d\/[A-Za-z0-9_-]{20,}/.test(draftUrl)) {
+      return Response.json({ error: "Refine needs the earlier draft's Google Doc link." }, { status: 400 });
+    }
+    const allowed = new Set<string>(REFINE_CHIPS);
+    const chips = Array.isArray(refine.chips) ? refine.chips.map(String).filter((c) => allowed.has(c)) : [];
+    const direction = String(refine.direction ?? "").trim().slice(0, 4000);
+    if (!chips.length && !direction) {
+      return Response.json({ error: "Say how the draft should change." }, { status: 400 });
+    }
+    extra = refineInstructions(draftUrl, chips, direction) + (extra ? `\n\n${extra}` : "");
+  }
   try {
-    const id = await createScopingRequest({ projectId, model, ignorePd: body.ignorePd === true, extra }, g.actor.email);
+    // A refinement must see the draft it revises, so it never ignores the card's PD.
+    const ignorePd = !refine && body.ignorePd === true;
+    const id = await createScopingRequest({ projectId, model, ignorePd, extra }, g.actor.email);
     const woke = await wakeScopingEngine();
     return Response.json({ id, woke });
   } catch (e) {
