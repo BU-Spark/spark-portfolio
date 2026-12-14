@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { LoadState, PageTitle, Tag, SearchPicker, type PickerOption } from "@/components/ui";
+import { hasDraftFields, parseDraftNotes } from "@/lib/scoping-notes";
 
 interface Card { id: string; title: string; semesters: string[]; pdLink: string | null }
 interface Req {
@@ -59,6 +60,45 @@ function sectionOf(latest: Req | undefined): SectionKey {
   if (IN_FLIGHT.has(latest.status)) return "progress";
   if (RETRYABLE.has(latest.status)) return "attention";
   return "ready";
+}
+
+// Notes from Claude, as fields. A finished draft's notes are parsed into labelled
+// facts; any other status (drafting, needs info, failed) shows its one line as is.
+function DraftFacts({ req }: { req: Req }) {
+  if (!req.notes) return null;
+  const n = parseDraftNotes(req.notes);
+  if (req.status !== "Done" || !hasDraftFields(n)) {
+    const tone = req.status === "Failed" ? "var(--red-ink)" : req.status === "Needs info" ? "var(--amber-ink)" : "var(--ink-3)";
+    return <p style={{ margin: 0, color: tone, fontSize: 14 }}>{req.notes}</p>;
+  }
+  const facts: [string, React.ReactNode, string?][] = [];
+  if (n.toConfirm != null) facts.push(["To confirm", n.toConfirm, n.toConfirm > 0 ? "var(--amber-ink)" : undefined]);
+  if (n.cost != null) facts.push(["Cost", `$${n.cost.toFixed(2)}`]);
+  if (n.searches != null) facts.push(["Web searches", n.searches]);
+  if (n.template) facts.push(["Template", n.template]);
+  if (n.model) facts.push(["Model", n.model]);
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <dl className="sc-facts">
+        {facts.map(([k, v, color]) => (
+          <div key={k}><dt>{k}</dt><dd style={color ? { color } : undefined}>{v}</dd></div>
+        ))}
+      </dl>
+      {n.missing.length > 0 && (
+        <p style={{ margin: 0, color: "var(--amber-ink)", fontSize: 14 }}>
+          <b>Missing inputs:</b> {n.missing.join(" · ")}
+        </p>
+      )}
+      {n.warnings.map((w) => <p key={w} style={{ margin: 0, color: "var(--amber-ink)", fontSize: 14 }}>{w}</p>)}
+      <details>
+        <summary className="tlink" style={{ cursor: "pointer", fontSize: 13 }}>Full notes</summary>
+        <p className="sc-notes">
+          {req.notes}
+          {n.inputTokens != null && `\n\nTokens: ${n.inputTokens.toLocaleString()} in (${(n.cachedTokens ?? 0).toLocaleString()} cached), ${(n.outputTokens ?? 0).toLocaleString()} out.`}
+        </p>
+      </details>
+    </div>
+  );
 }
 
 function DraftForm({ card, onDone, onCancel }: { card: Card; onDone: (msg: string) => void; onCancel: () => void }) {
@@ -258,12 +298,7 @@ export default function ScopingPage() {
         </div>
         {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
 
-        {latest?.notes && (
-          <details>
-            <summary className="tlink" style={{ cursor: "pointer" }}>Notes from Claude</summary>
-            <p className="sc-notes">{latest.notes}</p>
-          </details>
-        )}
+        {latest && <DraftFacts req={latest} />}
         {reqs.length > 1 && (
           <details>
             <summary className="tlink" style={{ cursor: "pointer" }}>Earlier drafts ({reqs.length - 1})</summary>
@@ -310,6 +345,9 @@ export default function ScopingPage() {
         .sc-lbl { font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
         .sc-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--ink-2); }
         .sc-form { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--ink); border-radius: 8px; background: var(--page); }
+        .sc-facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+        .sc-facts dt { font: 500 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+        .sc-facts dd { margin: 2px 0 0; font: 600 18px var(--display); font-variant-numeric: tabular-nums; }
         .sc-notes { white-space: pre-wrap; color: var(--ink-2); margin: 6px 0 0; font-size: 14px; }
         @media (max-width: 700px) { .sc-head { grid-template-columns: 1fr; } }
       `}</style>
