@@ -14,6 +14,7 @@ export const ENTRIES: Entry[] = [
   { href: "/admin", label: "Home", exact: true, also: ["/admin/approvals", "/admin/suggestions", "/admin/closeout/"] },
   { href: "/admin/projects", label: "Projects", also: ["/admin/import", "/admin/new", "/admin/inbox", "/admin/edit", "/admin/deleted-projects"] },
   { href: "/admin/closeout", label: "Wrap-ups", exact: true, also: ["/admin/uploads", "/admin/bulk-uploads"] },
+  { href: "/admin/scoping", label: "Scoping" },
   { href: "/admin/people", label: "People" },
   { href: "/admin/settings", label: "Settings", also: ["/admin/users"] },
 ];
