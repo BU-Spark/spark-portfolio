@@ -31,10 +31,34 @@ function StatusTag({ status }: { status: string }) {
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-// The card title is "(SP'27- DS 519) Client: Project"; show the client/project part big.
-function splitTitle(t: string): { tag: string; name: string } {
+// The card title is "(FA'26, SP'27- DS519: SE , DS488: UX) Client: Project".
+// Show the courses as a small line, the client in bold and the project after it.
+function splitTitle(t: string): { courses: string; client: string; project: string } {
   const m = t.match(/^\(([^)]*)\)\s*(.*)$/);
-  return m ? { tag: m[1].replace(/\s*-\s*/, " · ").trim(), name: m[2] } : { tag: "", name: t };
+  const inside = m ? m[1] : "";
+  const rest = (m ? m[2] : t).trim();
+  const courses = inside.includes("-") ? inside.slice(inside.indexOf("-") + 1) : inside;
+  const i = rest.indexOf(":");
+  return {
+    courses: courses.replace(/\s*,\s*/g, " · ").replace(/\s+/g, " ").trim(),
+    client: i > 0 ? rest.slice(0, i).trim() : rest,
+    project: i > 0 ? rest.slice(i + 1).trim() : "",
+  };
+}
+
+// Sections, top to bottom. A card sits in the section of its latest request.
+const SECTIONS = [
+  { key: "progress", title: "In progress", note: "Queued or drafting. This page refreshes every 30 seconds." },
+  { key: "attention", title: "Needs attention", note: "The draft failed or the card needs more information. Fix it, then Retry." },
+  { key: "ready", title: "Drafts ready", note: "Newest first." },
+  { key: "none", title: "Not drafted yet", note: "" },
+] as const;
+type SectionKey = (typeof SECTIONS)[number]["key"];
+function sectionOf(latest: Req | undefined): SectionKey {
+  if (!latest) return "none";
+  if (IN_FLIGHT.has(latest.status)) return "progress";
+  if (RETRYABLE.has(latest.status)) return "attention";
+  return "ready";
 }
 
 function DraftForm({ card, onDone, onCancel }: { card: Card; onDone: (msg: string) => void; onCancel: () => void }) {
@@ -135,7 +159,6 @@ export default function ScopingPage() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
   const [q, setQ] = useState("");
-  const [only, setOnly] = useState<"all" | "drafted" | "none">("all");
   const [open, setOpen] = useState<string | null>(null);
   const [flash, setFlash] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<PickerOption[] | null>(null);
@@ -175,22 +198,96 @@ export default function ScopingPage() {
     return () => clearInterval(t);
   }, [inFlight, load]);
 
-  const cards = useMemo(() => {
+  const groups = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (data?.cards ?? []).filter((c) => {
-      const has = byCard.has(c.id);
-      if (only === "drafted" && !has) return false;
-      if (only === "none" && has) return false;
-      return !s || c.title.toLowerCase().includes(s);
-    });
-  }, [data, q, only, byCard]);
+    const out: Record<SectionKey, Card[]> = { progress: [], attention: [], ready: [], none: [] };
+    for (const c of data?.cards ?? []) {
+      if (s && !c.title.toLowerCase().includes(s)) continue;
+      out[sectionOf(byCard.get(c.id)?.[0])].push(c);
+    }
+    // Requested cards: newest request first. Not drafted: by client name.
+    const newest = (c: Card) => byCard.get(c.id)?.[0]?.createdTime ?? "";
+    for (const k of ["progress", "attention", "ready"] as const) out[k].sort((a, b) => newest(b).localeCompare(newest(a)));
+    out.none.sort((a, b) => splitTitle(a.title).client.localeCompare(splitTitle(b.title).client));
+    return out;
+  }, [data, q, byCard]);
+  const shownCount = SECTIONS.reduce((n, sec) => n + groups[sec.key].length, 0);
 
   const drafted = (data?.cards ?? []).filter((c) => (byCard.get(c.id) ?? []).some((r) => r.status === "Done")).length;
-  const status = error && !data ? "error" : !data ? "loading" : cards.length === 0 ? "empty" : "ready";
+  const status = error && !data ? "error" : !data ? "loading" : shownCount === 0 ? "empty" : "ready";
 
   const retry = async (r: Req) => {
     const res = await fetch(`/api/scoping/${r.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "retry" }) });
     if (res.ok) load();
+  };
+
+  const renderCard = (c: Card) => {
+    const reqs = byCard.get(c.id) ?? [];
+    const latest = reqs[0];
+    const { courses, client, project } = splitTitle(c.title);
+    const busy = latest && IN_FLIGHT.has(latest.status);
+    return (
+      <div key={c.id} className="sc-row" role="listitem">
+        <div className="sc-head">
+          <div style={{ minWidth: 0 }}>
+            <div className="sc-name"><b>{client}</b>{project && <span className="sc-proj"> · {project}</span>}</div>
+            {courses && <div className="sc-tag">{courses}</div>}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            {latest && RETRYABLE.has(latest.status) && (
+              <button type="button" className="btn btn-secondary" onClick={() => retry(latest)}>Retry</button>
+            )}
+            <button type="button" className={latest ? "btn btn-secondary" : "btn btn-primary"} disabled={!!busy}
+              aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
+              {latest ? "Redraft" : "Draft PD"}
+            </button>
+          </div>
+        </div>
+
+        <div className="sc-meta">
+          {latest ? (
+            <>
+              <StatusTag status={latest.status} />
+              {latest.draft && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open draft ↗</a>}
+              <span style={{ color: "var(--ink-3)" }}>
+                {latest.model}{latest.ignorePd ? " · PD ignored" : ""} · {when(latest.createdTime)}
+              </span>
+            </>
+          ) : null}
+          {c.pdLink && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Current PD ↗</a>}
+        </div>
+        {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
+
+        {latest?.notes && (
+          <details>
+            <summary className="tlink" style={{ cursor: "pointer" }}>Notes from Claude</summary>
+            <p className="sc-notes">{latest.notes}</p>
+          </details>
+        )}
+        {reqs.length > 1 && (
+          <details>
+            <summary className="tlink" style={{ cursor: "pointer" }}>Earlier drafts ({reqs.length - 1})</summary>
+            <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+              {reqs.slice(1).map((r) => (
+                <li key={r.id}>
+                  {when(r.createdTime)} · {r.status} · {r.model}{r.ignorePd ? " · PD ignored" : ""}
+                  {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">draft ↗</a></>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+
+        {open === c.id && (
+          <DraftForm card={c} onCancel={() => setOpen(null)} onDone={(msg) => {
+            setOpen(null);
+            setFlash((f) => ({ ...f, [c.id]: msg }));
+            load();
+          }} />
+        )}
+        <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+      </div>
+    );
   };
 
   return (
@@ -200,8 +297,16 @@ export default function ScopingPage() {
         .sc-row { padding: 16px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 10px; }
         .sc-row:last-child { border-bottom: 0; }
         .sc-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; }
-        .sc-name { font-weight: 500; font-size: 16px; }
-        .sc-tag { font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+        .sc-name { font-size: 16px; }
+        .sc-name b { font-weight: 600; }
+        .sc-proj { color: var(--ink-2); }
+        .sc-sec { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+        .sc-sec h2 { font: 600 18px var(--display); margin: 0; }
+        .sc-count { font: 500 12px var(--mono); color: var(--ink-3); margin-left: 4px; }
+        .sc-note { color: var(--ink-3); font-size: 13px; }
+        .sc-progress { border-color: var(--amber-ink); }
+        .sc-attention { border-color: var(--red-ink); }
+        .sc-tag { font: 500 11px var(--mono); letter-spacing: .04em; color: var(--ink-3); margin-top: 3px; }
         .sc-lbl { font: 500 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
         .sc-meta { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; color: var(--ink-2); }
         .sc-form { display: grid; gap: 14px; padding: 16px; border: 1px solid var(--ink); border-radius: 8px; background: var(--page); }
@@ -219,89 +324,24 @@ export default function ScopingPage() {
           <span className="sc-lbl">Search</span>
           <input type="search" className="fld" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Client or project" />
         </label>
-        <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <span className="sc-lbl">Show</span>
-          <select className="fld" value={only} onChange={(e) => setOnly(e.target.value as typeof only)}>
-            <option value="all">All cards</option>
-            <option value="drafted">With a draft request</option>
-            <option value="none">Not drafted yet</option>
-          </select>
-        </label>
         <button type="button" className="btn btn-secondary" onClick={load}>Refresh</button>
       </div>
       {error && data && <p role="alert" style={{ color: "var(--red-ink)" }}>{error}</p>}
 
       <LoadState status={status} what="scoping cards" errorText={error} onRetry={load}
-        empty={{ title: q || only !== "all" ? "No cards match." : `No cards are tagged ${data?.semester ?? ""} yet.` }}>
-        <div className="sc-list" role="list">
-          {cards.map((c) => {
-            const reqs = byCard.get(c.id) ?? [];
-            const latest = reqs[0];
-            const { tag, name } = splitTitle(c.title);
-            const busy = latest && IN_FLIGHT.has(latest.status);
-            return (
-              <div key={c.id} className="sc-row" role="listitem">
-                <div className="sc-head">
-                  <div style={{ minWidth: 0 }}>
-                    {tag && <div className="sc-tag">{tag}</div>}
-                    <div className="sc-name">{name}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    {latest && RETRYABLE.has(latest.status) && (
-                      <button type="button" className="btn btn-secondary" onClick={() => retry(latest)}>Retry</button>
-                    )}
-                    <button type="button" className={latest ? "btn btn-secondary" : "btn btn-primary"} disabled={!!busy}
-                      aria-expanded={open === c.id} onClick={() => setOpen(open === c.id ? null : c.id)}>
-                      {latest ? "Redraft" : "Draft PD"}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="sc-meta">
-                  {latest ? (
-                    <>
-                      <StatusTag status={latest.status} />
-                      {latest.draft && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open draft ↗</a>}
-                      <span style={{ color: "var(--ink-3)" }}>
-                        {latest.model}{latest.ignorePd ? " · PD ignored" : ""} · {when(latest.createdTime)}
-                      </span>
-                    </>
-                  ) : <span style={{ color: "var(--ink-3)" }}>No draft yet</span>}
-                  {c.pdLink && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Current PD ↗</a>}
-                </div>
-                {flash[c.id] && <p role="status" style={{ margin: 0, color: "var(--ok-ink)" }}>{flash[c.id]}</p>}
-
-                {latest?.notes && (
-                  <details>
-                    <summary className="tlink" style={{ cursor: "pointer" }}>Notes from Claude</summary>
-                    <p className="sc-notes">{latest.notes}</p>
-                  </details>
-                )}
-                {reqs.length > 1 && (
-                  <details>
-                    <summary className="tlink" style={{ cursor: "pointer" }}>Earlier drafts ({reqs.length - 1})</summary>
-                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      {reqs.slice(1).map((r) => (
-                        <li key={r.id}>
-                          {when(r.createdTime)} · {r.status} · {r.model}{r.ignorePd ? " · PD ignored" : ""}
-                          {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">draft ↗</a></>}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-
-                {open === c.id && (
-                  <DraftForm card={c} onCancel={() => setOpen(null)} onDone={(msg) => {
-                    setOpen(null);
-                    setFlash((f) => ({ ...f, [c.id]: msg }));
-                    load();
-                  }} />
-                )}
-                <AtlasLink card={c} link={links.get(c.id)} options={projects} onSaved={load} />
+        empty={{ title: q ? "No cards match." : `No cards are tagged ${data?.semester ?? ""} yet.` }}>
+        <div style={{ display: "grid", gap: 28 }}>
+          {SECTIONS.map((sec) => groups[sec.key].length > 0 && (
+            <section key={sec.key} aria-labelledby={`sc-${sec.key}`}>
+              <div className="sc-sec">
+                <h2 id={`sc-${sec.key}`}>{sec.title} <span className="sc-count">{groups[sec.key].length}</span></h2>
+                {sec.note && <span className="sc-note">{sec.note}</span>}
               </div>
-            );
-          })}
+              <div className={`sc-list sc-${sec.key}`} role="list">
+                {groups[sec.key].map(renderCard)}
+              </div>
+            </section>
+          ))}
         </div>
       </LoadState>
     </div>
