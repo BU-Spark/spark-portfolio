@@ -12,10 +12,14 @@ commit, ref and time of the current deploy (set by the deploy, null on older bui
 
 | Host | How it is deployed |
 |---|---|
-| `atlas.buspark.io` | **production.** Cloudflare Workers Builds deploys `atlas/` on **every push to `main`** (trigger "Deploy default branch" on the `spark-portfolio` Worker). Merging a PR ships it to production within minutes. |
-| `int.atlas.buspark.io` | **staging.** Deployed only by `.github/workflows/deploy-staging.yml`: every push to `main` that touches `atlas/`, or "Run workflow" for any branch. Its secrets live in the GitHub `staging` environment and are re-written on every deploy. **Never `wrangler deploy` int from a laptop.** DB: Railway "Non-prod Atlas DB" via Hyperdrive. |
+| `atlas.buspark.io` | **production**, from **`main`**. Cloudflare Workers Builds deploys `atlas/` on every push to `main` (trigger "Deploy default branch" on the `spark-portfolio` Worker). Merging into `main` ships to production within minutes. |
+| `int.atlas.buspark.io` | **staging**, from **`integration`**. Deployed only by `.github/workflows/deploy-staging.yml`: every push to `integration` that touches `atlas/`, or "Run workflow" for any branch. Its secrets live in the GitHub `staging` environment and are re-written on every deploy. **Never `wrangler deploy` int from a laptop.** DB: Railway "Non-prod Atlas DB" via Hyperdrive. |
 | `sparkshowcase.vercel.app` | **torn down** — 404 `DEPLOYMENT_NOT_FOUND` |
 | `hub.buspark.io` | the link-in-bio page (`hub/`). Not Atlas |
+
+**Branch flow.** Open feature PRs against `integration`. Merging deploys staging. When
+staging looks right, open a PR from `integration` into `main` to ship to production.
+Hotfixes can go straight to `main`; merge `main` back into `integration` afterwards.
 
 **Why staging is deployed from Actions (2026-12-14).** The `spark-portfolio-int`
 Worker had two stale Workers Builds triggers: one uploaded a build of `hub/` as a new

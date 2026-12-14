@@ -1,9 +1,14 @@
 # Deploys Atlas to staging (int.atlas.buspark.io). This is the ONLY way staging gets
 # deployed: nobody runs `wrangler deploy` for int from a laptop.
 #
-#   - Every push to main that touches atlas/ deploys main.
-#   - "Run workflow" (Actions tab) deploys any branch, to test it before merging.
-#     The next push to main puts main back.
+# Branches:  integration -> staging (this workflow)
+#            main        -> production (Cloudflare Workers Builds on the spark-portfolio Worker)
+# Feature PRs merge into `integration`; once staging looks right, a PR from
+# `integration` into `main` ships it to production.
+#
+#   - Every push to integration that touches atlas/ deploys integration.
+#   - "Run workflow" (Actions tab) deploys any branch, to try it before merging.
+#     The next push to integration puts integration back.
 #
 # Why it re-writes the secrets on every deploy: a Worker's secrets live on its
 # versions, and a version uploaded without them (an old Cloudflare git build did
@@ -21,14 +26,14 @@ name: Deploy staging
 
 on:
   push:
-    branches: [main]
+    branches: [integration]
     paths: ["atlas/**", ".github/workflows/deploy-staging.yml"]
   workflow_dispatch:
     inputs:
       ref:
         description: "Branch, tag or commit to put on staging"
         required: true
-        default: main
+        default: integration
 
 # One staging deploy at a time, in order. Two people deploying at once used to
 # leave staging on whichever finished last.
