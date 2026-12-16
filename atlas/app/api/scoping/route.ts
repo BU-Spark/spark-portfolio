@@ -13,12 +13,15 @@ import {
 import { REFINE_CHIPS, refineInstructions } from "@/lib/scoping-steps";
 
 const noStore = { "Cache-Control": "no-store" };
+// Set SCOPING_AIRTABLE_TOKEN to connect; the variable name stays out of the UI.
+const NOT_CONNECTED = "The Scoping Engine isn't connected to Atlas yet.";
 
 export async function GET() {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
   if (!scopingConfigured()) {
-    return Response.json({ error: "The Scoping Engine isn't connected (SCOPING_AIRTABLE_TOKEN unset)." }, { status: 503, headers: noStore });
+    // A setup state, not a failure: the page shows a calm notice instead of an error.
+    return Response.json({ error: NOT_CONNECTED, notConnected: true }, { status: 503, headers: noStore });
   }
   try {
     const [cards, requests, links] = await Promise.all([
@@ -37,7 +40,7 @@ export async function POST(req: Request) {
   const g = await requireAdmin();
   if (!g.ok) return g.res;
   if (!scopingConfigured()) {
-    return Response.json({ error: "The Scoping Engine isn't connected (SCOPING_AIRTABLE_TOKEN unset)." }, { status: 503 });
+    return Response.json({ error: NOT_CONNECTED, notConnected: true }, { status: 503 });
   }
   let body: Record<string, unknown>;
   try {

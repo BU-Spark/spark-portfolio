@@ -259,6 +259,7 @@ function RefineForm({ card, draftUrl, onDone, onCancel }: {
 export default function ScopingPage() {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
+  const [notConnected, setNotConnected] = useState(false);
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [flash, setFlash] = useState<Record<string, string>>({});
@@ -268,6 +269,7 @@ export default function ScopingPage() {
     try {
       const r = await fetch("/api/scoping");
       const d = await r.json().catch(() => ({}));
+      if (d.notConnected) { setNotConnected(true); return; }
       if (!r.ok) throw new Error(d.error || "Couldn't load scoping.");
       setData(d);
       setError("");
@@ -542,11 +544,17 @@ export default function ScopingPage() {
         }
       `}</style>
       <PageTitle
-        eyebrow={data ? `${data.semester} · ${data.cards.length} cards` : "Scoping"}
+        eyebrow={data ? `${data.semester} · ${data.cards.length} cards` : undefined}
         title="Scoping"
         lead={data ? `${yourMove} ${yourMove === 1 ? "card needs" : "cards need"} a next step from the scoping team. Each card shows where it is and what to do next.` : undefined}
       />
 
+      {notConnected ? (
+        <LoadState status="empty" empty={{
+          title: "The Scoping Engine isn’t connected yet.",
+          body: "Scoping cards and PD drafts come from the Scoping Engine. Once it’s connected to Atlas, this semester’s cards show up here.",
+        }} />
+      ) : (<>
       <div style={{ display: "flex", gap: 12, alignItems: "end", flexWrap: "wrap", marginBottom: 16 }}>
         <label style={{ display: "flex", flexDirection: "column", gap: 6, flex: "1 1 280px", maxWidth: 480 }}>
           <span className="sc-lbl">Search</span>
@@ -575,6 +583,7 @@ export default function ScopingPage() {
           ))}
         </div>
       </LoadState>
+      </>)}
     </div>
   );
 }
