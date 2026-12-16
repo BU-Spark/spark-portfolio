@@ -18,8 +18,11 @@ export default function LoginClient() {
   // someone to the page they asked for beats a role-appropriate guess.
   const rawCallback = params.get("callbackUrl");
   // Auth.js appends ?error=<code> on any failed sign-in; see signInError below.
+  // /api/auth/error with no ?error= forwards "undefined" (the literal string): treat
+  // it like no code, so the box never reads "Code: undefined".
   const error = params.get("error");
-  const shown = error ? signInError(error) : null;
+  const code = error && error !== "undefined" ? error : null;
+  const shown = error !== null ? signInError(code ?? "") : null;
 
   return (
     <main className="si-main">
@@ -48,8 +51,8 @@ export default function LoginClient() {
         >
           <div style={{ fontWeight: 600 }}>✕ {shown.title}</div>
           <div style={{ marginTop: 4 }}>{shown.body}</div>
-          {/* The raw code, always. It is what makes a bug report actionable. */}
-          <div style={{ marginTop: 8, font: "400 12px var(--mono)" }}>Code: {error}</div>
+          {/* The raw code whenever there is one. It is what makes a bug report actionable. */}
+          {code && <div style={{ marginTop: 8, font: "400 12px var(--mono)", overflowWrap: "anywhere" }}>Code: {code}</div>}
         </div>
       )}
     </main>
@@ -60,7 +63,8 @@ export default function LoginClient() {
  * The five sign-in failures. Rendering the specific reason matters: the default
  * Auth.js page says only "Try again", which can't tell "your address is the wrong
  * domain" (the person's to fix) from "the server's OAuth secret is missing" (ours).
- * Anything unrecognised falls to the last case, with its raw code shown.
+ * Anything unrecognised falls to the last case, with its raw code shown; no code
+ * at all ("") gets a generic line and no code.
  */
 function signInError(code: string): { title: string; body: React.ReactNode } {
   switch (code) {
@@ -89,6 +93,11 @@ function signInError(code: string): { title: string; body: React.ReactNode } {
       return {
         title: "Couldn't start Google sign-in.",
         body: <>Something went wrong before reaching Google. Try again, or report it.</>,
+      };
+    case "":
+      return {
+        title: "Sign-in didn't complete.",
+        body: <>Try again. If it keeps failing, report it to the BU Spark! team.</>,
       };
     default:
       return {

@@ -19,6 +19,7 @@ import { driveHeadsUp, fieldRoot, fieldsWith, leadEditFlags, shortDate, summaryH
 import type { CloseoutClientContact, CloseoutContributor, CloseoutDraft, Problem } from "@/lib/closeout";
 import { FieldPill, ResultCard, StatePill, Tag } from "@/components/ui";
 import { PmLogo, PmStyles, eyebrow } from "../../wrap-up/PmChrome";
+import SignOutLink from "@/components/SignOutLink";
 import Shots from "./Shots";
 import WrapUpSummary from "./WrapUpSummary";
 
@@ -423,7 +424,7 @@ export default function CloseoutClient({
         {status === "open" ? statusText : me ?? null}
       </span>
       {/* Outside the live region. Phone: "Your projects" (the ← link) has Sign out. */}
-      {me && <span className="pm-desk" style={{ color: "var(--ink-2)", marginLeft: -6 }}>· <a href="/api/auth/signout">Sign out</a></span>}
+      {me && <span className="pm-desk" style={{ color: "var(--ink-2)", marginLeft: -6 }}>· <SignOutLink /></span>}
     </header>
   );
 

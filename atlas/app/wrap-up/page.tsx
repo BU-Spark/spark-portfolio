@@ -33,6 +33,7 @@ export const metadata: Metadata = {
 const ERRORS: Record<string, string> = {
   input: `Enter the project name (under ${START_LIMITS.name} characters), and a full https:// link for the project brief if you add one.`,
   busy: "Too many wrap-ups started just now. Wait a few minutes and try again.",
+  down: "That didn't go through: we couldn't reach the database. Try again in a moment.",
 };
 
 const dueLong = (iso: string) =>
@@ -63,11 +64,15 @@ export default async function WrapUpHome({
   }
   const leadName = (email?: string | null) =>
     leads.find((l) => l.email.toLowerCase() === (email ?? "").toLowerCase())?.name ?? null;
-  const withState = (rows ?? []).map((r) => ({
-    ...r,
-    lead: leadName(r.programLead),
-    state: wrapUpState(r, { pm: me.name, lead: leadName(r.programLead) || "your program lead" }),
-  }));
+  const withState = (rows ?? []).map((r) => {
+    const state = wrapUpState(r, { pm: me.name, lead: leadName(r.programLead) || "your program lead" });
+    // wrapUpState leaves a never-sent link "Not started" with no expiry tag (admin
+    // screens send those). Here the PM holds it, so a past due date means expired.
+    if (r.status === "open" && Date.parse(r.expiresAt) <= Date.now() && !state.tags.includes("link_expired")) {
+      state.tags = [...state.tags, "link_expired"];
+    }
+    return { ...r, lead: leadName(r.programLead), state };
+  });
   const now = withState.filter((r) => termsEqual(r.term, term));
   const earlier = withState.filter((r) => !termsEqual(r.term, term));
   const waiting = now.filter((r) => r.state.key === "with_pm" || r.state.key === "not_started");
@@ -147,8 +152,11 @@ export default async function WrapUpHome({
           </section>
         )}
 
-        <details style={{ marginTop: 48 }}>
-          <summary style={{ cursor: "pointer", font: "600 16px var(--display)", minHeight: 44, display: "flex", alignItems: "center" }}>
+        {/* display:flex on <summary> drops the browser's disclosure triangle, so the
+            chevron is drawn here (CSS turns it when open). */}
+        <details className="pm-disclose" style={{ marginTop: 48 }}>
+          <summary style={{ cursor: "pointer", font: "600 16px var(--display)", minHeight: 44, display: "flex", alignItems: "center", gap: 8 }}>
+            <span aria-hidden="true" className="pm-chev">▸</span>
             What to have ready
           </summary>
           <Guide term={term} />

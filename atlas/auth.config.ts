@@ -12,7 +12,11 @@ export const authConfig = {
   // Auth.js's built-in page, which says "Try again" and nothing else — a dead end
   // that cost a round of debugging because nobody could tell a rejected domain from
   // a broken provider config. /login renders the actual reason (see LoginClient).
-  pages: { signIn: "/login", error: "/login" },
+  //
+  // signOut / verifyRequest: Auth.js's GET /api/auth/signout and /verify-request
+  // otherwise render its own unstyled cards (the latter a false "Check your email":
+  // there is no email provider). With these set, those GETs redirect here instead.
+  pages: { signIn: "/login", error: "/login", signOut: "/signout", verifyRequest: "/login" },
   providers: [],
   callbacks: {
     authorized({ auth, request }) {

@@ -200,7 +200,11 @@ export default function CDSGallery({ projects }: { projects: CdsProject[] }) {
           <div className="cg-count">{filtered.length} {filtered.length === 1 ? "project" : "projects"}</div>
 
           {filtered.length === 0 ? (
-            <div className="cg-empty">No projects match your filters. <button onClick={clearAll}>Reset</button></div>
+            active ? (
+              <div className="cg-empty">No projects match your filters. <button onClick={clearAll}>Reset</button></div>
+            ) : (
+              <div className="cg-empty">No projects are public yet.</div>
+            )
           ) : (
             <div className="cg-grid">
               {filtered.map((p) => (
@@ -291,7 +295,7 @@ export default function CDSGallery({ projects }: { projects: CdsProject[] }) {
 
       <footer className="cg-footer">
         <span className="cg-mark sm"><span></span><span></span><span></span><span></span></span>
-        BU Faculty of Computing &amp; Data Sciences · Project Gallery · demo
+        BU Faculty of Computing &amp; Data Sciences · Project Gallery
       </footer>
     </div>
   );

@@ -1,9 +1,14 @@
 "use client";
-// Last-resort boundary if the root layout itself throws. Must render <html>/<body>.
-export default function GlobalError({ reset }: { error: Error; reset: () => void }) {
+// Last-resort boundary if the root layout itself throws. Must render <html>/<body>,
+// and the root layout (fonts, globals.css) is gone, so it imports the tokens itself.
+// `retry`, not `reset`: reset never re-fetches (see app/error.tsx).
+import "./globals.css";
+
+export default function GlobalError({ retry }: { error: unknown; retry: () => void }) {
   return (
     <html lang="en">
       <body
+        className="atlas"
         style={{
           minHeight: "100vh",
           margin: 0,
@@ -14,29 +19,17 @@ export default function GlobalError({ reset }: { error: Error; reset: () => void
           gap: 16,
           padding: "0 24px",
           textAlign: "center",
-          background: "#f4f5f4",
-          fontFamily: "system-ui, -apple-system, sans-serif",
+          background: "var(--page)",
+          color: "var(--ink)",
         }}
       >
-        <div style={{ fontWeight: 700, fontSize: 22, color: "#16191c" }}>
+        <h1 style={{ margin: 0, font: "600 28px/1.1 var(--display)", letterSpacing: "-.02em" }}>
           Something went wrong
-        </div>
-        <p style={{ fontSize: 15, color: "#6a6f74", maxWidth: 440, lineHeight: 1.55, margin: 0 }}>
+        </h1>
+        <p style={{ fontSize: 16, color: "var(--ink-2)", maxWidth: 440, lineHeight: 1.55, margin: 0 }}>
           We hit a temporary problem. Please try again in a moment.
         </p>
-        <button
-          onClick={reset}
-          style={{
-            padding: "11px 22px",
-            border: "none",
-            borderRadius: 7,
-            cursor: "pointer",
-            background: "#0fa392",
-            color: "#fff",
-            fontSize: 14.5,
-            fontWeight: 600,
-          }}
-        >
+        <button type="button" className="btn btn-primary" onClick={retry}>
           Try again
         </button>
       </body>

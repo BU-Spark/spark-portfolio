@@ -44,11 +44,22 @@ function base(req: Request): string {
 const back = (req: Request, path: string) => Response.redirect(`${base(req)}${path}`, 303);
 const fail = (req: Request, code: string) => back(req, `/wrap-up?e=${code}`);
 
+// A top-level form post: an uncaught throw (a DB blip) would show the browser's bare
+// "HTTP ERROR 500", so every failure still answers with a 303 back to /wrap-up.
 export async function POST(req: Request) {
+  try {
+    return await start(req);
+  } catch (e) {
+    console.error("closeout start failed:", e);
+    return fail(req, "down");
+  }
+}
+
+async function start(req: Request) {
   // Same-origin form posts only (the session cookie is SameSite=Lax already; this
   // closes the rest of the CSRF gap for a state-changing POST).
   const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
+  if (origin && origin !== new URL(req.url).origin) return fail(req, "input");
 
   const email = await sessionEmail();
   if (!email) return back(req, "/wrap-up");

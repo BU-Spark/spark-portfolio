@@ -80,6 +80,9 @@ export default function PersonPage() {
     setName(x.name); setEmail(x.email ?? ""); setAliases(x.aliases); setNotes(x.notes ?? "");
   };
   const load = useCallback(async () => {
+    // People ids are integers; anything else (/admin/people/abc) is "not here",
+    // not a failed load to retry.
+    if (!/^\d+$/.test(id)) return setState("missing");
     setState("loading");
     try {
       const [r, l] = await Promise.all([fetch(`/api/people/${id}`), fetch("/api/people")]);

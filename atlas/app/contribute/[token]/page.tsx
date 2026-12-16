@@ -39,11 +39,11 @@ const Questions = () => (
 );
 
 /** "Start again": the same door as /wrap-up. A draft this PM started is revived. */
-function StartAgain({ name }: { name: string }) {
+function StartAgain({ name, label }: { name: string; label: string }) {
   return (
     <form method="post" action="/api/closeout/start" className="pm-wide-phone">
       <input type="hidden" name="name" value={name} />
-      <button type="submit" className="btn btn-primary pm-wide-phone">Start again at /wrap-up</button>
+      <button type="submit" className="btn btn-primary pm-wide-phone">{label}</button>
     </form>
   );
 }
@@ -118,6 +118,8 @@ export default async function ContributePage({ params }: { params: Promise<{ tok
   // ── Expired ───────────────────────────────────────────────────────────────
   if (expired && wrapUp) {
     const name = project?.title || reqRow.proposed?.title || coerceDraft(reqRow.draft).title;
+    // Signed in: no "sign in" step, and a plain button label.
+    const label = me ? (reqRow.startedBy ? "Carry on with your draft" : "Start a new wrap-up") : "Start again at /wrap-up";
     // Only a wrap-up this PM started is revived with its draft; an emailed link is
     // replaced by a fresh one (see /api/closeout/start).
     return page(
@@ -126,10 +128,10 @@ export default async function ContributePage({ params }: { params: Promise<{ tok
         title="This link has expired."
         body={
           reqRow.startedBy
-            ? "Your draft is safe. Sign in and carry on from where you stopped."
-            : "Sign in and start again for a new link. Ask your program lead if you need what was on this one."
+            ? `Your draft is safe. ${me ? "Carry on" : "Sign in and carry on"} from where you stopped.`
+            : `${me ? "Start again" : "Sign in and start again"} for a new link. Ask your program lead if you need what was on this one.`
         }
-        action={name ? <StartAgain name={name} /> : <Link className="btn btn-primary pm-wide-phone" href="/wrap-up">Start again at /wrap-up</Link>}
+        action={name ? <StartAgain name={name} label={label} /> : <Link className="btn btn-primary pm-wide-phone" href="/wrap-up">{me ? "Start a new wrap-up" : "Start again at /wrap-up"}</Link>}
       />
     );
   }

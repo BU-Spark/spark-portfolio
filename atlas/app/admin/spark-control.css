@@ -179,3 +179,19 @@
 .spark-control .rail-sem .legend em { margin-left: auto; font-style: normal; color: #fff; }
 .spark-control .rail-sem .legend i { display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 2px; }
 @media (max-width: 1100px) { .spark-control .rail-sem { display: none; } }
+
+/* ---------- Settings → Team table on a phone (AdminsPanel) ---------- */
+/* The 5-column grid needs ~640px; below that each row stacks so nothing scrolls
+   sideways. !important beats the component's inline grid styles. */
+.spark-control .sc-team-phone { display: none; }
+@media (max-width: 760px) {
+  .spark-control .sc-team { display: block !important; min-width: 0 !important; }
+  .spark-control .sc-team > .sc-team-head[role="row"] { display: none !important; }
+  .spark-control .sc-team > [role="row"] { display: flex !important; flex-wrap: wrap; align-items: center; gap: 6px 16px !important; }
+  .spark-control .sc-team > [role="row"] > [role="cell"]:first-child,
+  .spark-control .sc-team-email { flex-basis: 100%; }
+  .spark-control .sc-team-email { white-space: normal !important; overflow-wrap: anywhere; }
+  .spark-control .sc-team-phone { display: inline; font-size: 13px; color: var(--ink-2); }
+  .spark-control .sc-team-act { flex-basis: 100%; justify-content: flex-start !important; }
+  .spark-control .sc-team-act:empty { display: none; }
+}
