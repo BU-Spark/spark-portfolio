@@ -12,6 +12,7 @@
 // Server Component error.
 import { usePathname } from "next/navigation";
 import AdminError from "./admin/error";
+import PublicHeader from "@/components/PublicHeader";
 
 export default function Error({ error, retry }: { error: unknown; retry: () => void }) {
   const pathname = usePathname() || "";
@@ -20,6 +21,27 @@ export default function Error({ error, retry }: { error: unknown; retry: () => v
       <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "48px 16px", background: "var(--page)" }}>
         <AdminError error={error} retry={retry} />
       </main>
+    );
+  }
+  // The public gallery and /cds keep their old look (atlas/CLAUDE.md "Redesign
+  // foundation"); every other public page is a redesigned `.atlas` page.
+  if (pathname !== "/" && pathname !== "/cds") {
+    return (
+      <div className="atlas">
+        <PublicHeader />
+        <main role="alert" style={{ width: "min(620px, calc(100% - 40px))", boxSizing: "border-box", margin: "0 auto", padding: "72px 0 80px" }}>
+          <h1 style={{ margin: "0 0 10px", font: "600 clamp(30px, 6vw, 40px)/1.05 var(--display)", letterSpacing: "-.02em" }}>
+            This page didn&rsquo;t load.
+          </h1>
+          <p style={{ margin: "0 0 24px", fontSize: 16, color: "var(--ink-2)" }}>
+            We hit a temporary problem. It&rsquo;s usually a brief blip, so try again in a moment.
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <button type="button" className="btn btn-primary" onClick={retry}>Try again</button>
+            <a href="/" className="btn btn-secondary">Back to the project gallery</a>
+          </div>
+        </main>
+      </div>
     );
   }
   return (

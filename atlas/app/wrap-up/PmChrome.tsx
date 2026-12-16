@@ -50,6 +50,10 @@ button.pm-chip{cursor:pointer}
 .pm-lead .fld{border:2px solid var(--amber-ink)}
 .pm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pm-phone{display:none}
+.pm-disclose>summary{list-style:none}
+.pm-disclose>summary::-webkit-details-marker{display:none}
+.pm-chev{display:inline-block;transition:transform .15s;color:var(--ink-3)}
+.pm-disclose[open] .pm-chev{transform:rotate(90deg)}
 @media (max-width:1240px){.pm-grid{padding-left:28px;padding-right:28px;gap:40px}}
 @media (max-width:920px){.pm-head{padding:16px 28px}.pm-main{padding-left:28px;padding-right:28px}.pm-grid{grid-template-columns:minmax(0,1fr) 280px}}
 @media (max-width:600px){

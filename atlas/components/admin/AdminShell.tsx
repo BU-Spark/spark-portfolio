@@ -11,6 +11,7 @@
 // the page itself never renders.
 import { usePathname } from "next/navigation";
 import AdminRail from "@/components/admin/AdminRail";
+import SignOutLink from "@/components/SignOutLink";
 
 export function NoAccess({ email }: { email: string | null }) {
   return (
@@ -25,6 +26,12 @@ export function NoAccess({ email }: { email: string | null }) {
           <a href="/wrap-up" className="btn btn-primary">Your projects this semester</a>
           <a href="/" className="btn btn-secondary">Project gallery</a>
         </div>
+        {email && (
+          <p style={{ margin: "14px 0 0", color: "var(--ink-2)" }}>
+            Staff with another account?{" "}
+            <SignOutLink callbackUrl="/login?callbackUrl=/admin" label="Sign in with a different account" className="tlink" />
+          </p>
+        )}
       </div>
     </main>
   );

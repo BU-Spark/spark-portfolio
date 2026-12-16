@@ -2,8 +2,9 @@
 
 import { PmHeader, PmPage } from "./PmChrome";
 
-// A failed /wrap-up render (session or database). Retry re-renders the segment.
-export default function WrapUpError({ reset }: { error: Error; reset: () => void }) {
+// A failed /wrap-up render (session or database). `retry`, not `reset`: reset never
+// re-fetches, so it cannot recover from a Server Component error (see app/error.tsx).
+export default function WrapUpError({ retry }: { error: unknown; retry: () => void }) {
   return (
     <PmPage header={<PmHeader home />}>
       <main className="pm-main">
@@ -12,7 +13,7 @@ export default function WrapUpError({ reset }: { error: Error; reset: () => void
           <p style={{ margin: "0 0 16px", fontSize: 16, color: "var(--ink-2)" }}>
             Nothing you saved is lost. Wrap-ups save as you go.
           </p>
-          <button type="button" className="btn btn-primary" onClick={reset}>Retry</button>
+          <button type="button" className="btn btn-primary" onClick={retry}>Retry</button>
         </div>
       </main>
     </PmPage>
