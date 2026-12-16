@@ -3,6 +3,7 @@
 // server pages (/wrap-up, /contribute/[token]) and the client form use it.
 //
 // The PM side never says "Atlas" (README "PM side"): it is the BU Spark! project gallery.
+import SignOutLink from "@/components/SignOutLink";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -102,7 +103,7 @@ export function SignedIn({ name, prefix = false }: { name: string; prefix?: bool
       <span className="pm-desk">{prefix ? `Signed in as ${name}` : name}</span>
       <span className="pm-phone" style={{ fontSize: 13 }}>{name}</span>
       <span>
-        · <a href="/api/auth/signout">Sign out</a>
+        · <SignOutLink />
       </span>
     </>
   );
