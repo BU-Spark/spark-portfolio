@@ -97,12 +97,14 @@ jobs:
           SCOPING_WAKE_URL: ${{ secrets.SCOPING_WAKE_URL }}
           SCOPING_WAKE_SECRET: ${{ secrets.SCOPING_WAKE_SECRET }}
           SCOPING_SEMESTER: ${{ vars.SCOPING_SEMESTER }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           umask 077
           f="$RUNNER_TEMP/secrets.json"
           node -e '
             const keys = ["AUTH_SECRET","AUTH_GOOGLE_ID","AUTH_GOOGLE_SECRET","SCOPING_AIRTABLE_TOKEN",
-                          "SCOPING_WAKE_URL","SCOPING_WAKE_SECRET","SCOPING_SEMESTER"];
+                          "SCOPING_WAKE_URL","SCOPING_WAKE_SECRET","SCOPING_SEMESTER",
+                          "ANTHROPIC_API_KEY"];
             const out = {};
             for (const k of keys) if (process.env[k]) out[k] = process.env[k];
             for (const k of ["AUTH_SECRET","AUTH_GOOGLE_ID","AUTH_GOOGLE_SECRET"])
