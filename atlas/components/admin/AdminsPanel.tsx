@@ -14,7 +14,8 @@ interface TeamData { admins: AdminUserLite[]; leads: Lead[]; assigned: Record<st
 type Result = { title: string; body?: string; link?: string; tone?: "success" | "neutral" | "error" };
 
 // One grid for the table, rows are subgrids of it (as in closeout/parts.tsx), so each
-// column is as wide as its widest cell. Below minWidth the wrapper scrolls instead.
+// column is as wide as its widest cell. On a phone (.sc-team in spark-control.css)
+// each row stacks instead: name, email, then team / program lead / actions.
 const COLS = "minmax(160px,1fr) auto auto auto fit-content(320px)";
 const rowStyle = {
   display: "grid", gridTemplateColumns: "subgrid", gridColumn: "1 / -1", gap: 12, alignItems: "center",
@@ -194,8 +195,8 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
       <LoadState status={failed ? "error" : !data ? "loading" : "ready"} what="the team" onRetry={load}>
         <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 8, overflow: "hidden" }}>
           <div style={{ overflowX: "auto" }}>
-            <div role="table" aria-label="Admins" style={{ display: "grid", gridTemplateColumns: COLS, minWidth: 640 }}>
-              <div role="row" style={{ ...rowStyle, ...monoLabel, borderBottom: "1px solid var(--line)" }}>
+            <div role="table" aria-label="Admins" className="sc-team" style={{ display: "grid", gridTemplateColumns: COLS, minWidth: 640 }}>
+              <div role="row" className="sc-team-head" style={{ ...rowStyle, ...monoLabel, borderBottom: "1px solid var(--line)" }}>
                 <span role="columnheader">Name</span><span role="columnheader">Email</span><span role="columnheader">Team</span>
                 <span role="columnheader">Program lead</span><span role="columnheader"><span style={srOnly}>Actions</span></span>
               </div>
@@ -213,7 +214,7 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
                       </span>
                     )}
                   </span>
-                  <span role="cell" style={{ color: "var(--ink-2)", whiteSpace: "nowrap" }}>{r.email}</span>
+                  <span role="cell" className="sc-team-email" style={{ color: "var(--ink-2)", whiteSpace: "nowrap" }}>{r.email}</span>
                   <span role="cell" style={{ whiteSpace: "nowrap" }}>
                     {isSuper && r.adminId !== null && !r.isSuper && r.org ? (
                       <select className="fld" aria-label={`${r.name}'s team`} value={r.org} disabled={busy}
@@ -236,8 +237,9 @@ export default function AdminsPanel({ active = true }: { active?: boolean }) {
                         else stopLead(r);
                       }}
                     />
+                    <span className="sc-team-phone" aria-hidden="true"> Program lead</span>
                   </span>
-                  <span role="cell" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
+                  <span role="cell" className="sc-team-act" style={{ justifySelf: "end", display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", fontSize: 13, color: "var(--ink-3)" }}>
                     {leadForm?.email === r.email ? (
                       <form onSubmit={submitLead} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                         <label htmlFor={`ln-${r.key}`} style={srOnly}>{leadForm.adminId !== undefined ? "Name" : "Name PMs will see"}</label>

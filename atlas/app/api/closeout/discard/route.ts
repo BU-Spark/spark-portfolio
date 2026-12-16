@@ -10,11 +10,22 @@ function base(req: Request): string {
   return explicit ? explicit.replace(/\/$/, "") : new URL(req.url).origin;
 }
 
+// A top-level form post: an uncaught throw (a DB blip) would show the browser's bare
+// "HTTP ERROR 500", so every failure still answers with a 303 back to /wrap-up.
 export async function POST(req: Request) {
+  try {
+    return await discard(req);
+  } catch (e) {
+    console.error("closeout discard failed:", e);
+    return Response.redirect(`${base(req)}/wrap-up?e=down`, 303);
+  }
+}
+
+async function discard(req: Request) {
+  const back = (q = "") => Response.redirect(`${base(req)}/wrap-up${q}`, 303);
   // Same-origin form posts only (closes the CSRF gap for a state-changing POST).
   const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(req.url).origin) return new Response("Forbidden", { status: 403 });
-  const back = (q = "") => Response.redirect(`${base(req)}/wrap-up${q}`, 303);
+  if (origin && origin !== new URL(req.url).origin) return back("?e=input");
 
   const email = await sessionEmail();
   if (!email) return back();

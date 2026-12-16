@@ -1,5 +1,6 @@
 // Not found (design: signin.html #notfound) for unknown routes and notFound(), e.g.
-// a missing project slug. A signed-out visitor who opens a BU-visible project never
+// a missing project slug. Generic on purpose: most hits are mistyped URLs, not
+// projects. /admin has its own (app/admin/not-found.tsx). A signed-out visitor who opens a BU-visible project never
 // lands here: app/projects/[slug] sends them to sign in, then on to the project.
 import Link from "next/link";
 import PublicHeader from "@/components/PublicHeader";
@@ -16,10 +17,10 @@ export default async function NotFound() {
       <main style={{ width: "min(620px, calc(100% - 40px))", boxSizing: "border-box", margin: "0 auto", padding: "72px 0 80px" }}>
         <div className="eyebrow">Not found</div>
         <h1 style={{ margin: "10px 0", font: "600 clamp(30px, 6vw, 40px)/1.05 var(--display)", letterSpacing: "-.02em" }}>
-          We couldn&rsquo;t find that project.
+          We couldn&rsquo;t find that page.
         </h1>
         <p style={{ margin: "0 0 24px", fontSize: 16, color: "var(--ink-2)" }}>
-          It may have been renamed, or it isn&rsquo;t public.
+          The link may be mistyped, or what it pointed to was renamed or isn&rsquo;t public.
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           <Link href="/" className="btn btn-primary">Back to the project gallery</Link>
