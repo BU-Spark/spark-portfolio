@@ -66,11 +66,6 @@ export default async function WrapUpHome({
     leads.find((l) => l.email.toLowerCase() === (email ?? "").toLowerCase())?.name ?? null;
   const withState = (rows ?? []).map((r) => {
     const state = wrapUpState(r, { pm: me.name, lead: leadName(r.programLead) || "your program lead" });
-    // wrapUpState leaves a never-sent link "Not started" with no expiry tag (admin
-    // screens send those). Here the PM holds it, so a past due date means expired.
-    if (r.status === "open" && Date.parse(r.expiresAt) <= Date.now() && !state.tags.includes("link_expired")) {
-      state.tags = [...state.tags, "link_expired"];
-    }
     return { ...r, lead: leadName(r.programLead), state };
   });
   const now = withState.filter((r) => termsEqual(r.term, term));

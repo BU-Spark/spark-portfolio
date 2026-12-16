@@ -11,6 +11,10 @@ describe("wrapUpState", () => {
     expect(wrapUpState({ status: "open", expiresAt: future }, {}, NOW)).toEqual({ key: "not_started", label: "Not started", tags: [] });
   });
 
+  it("tags a never-sent link past its date as expired but keeps it Not started", () => {
+    expect(wrapUpState({ status: "open", expiresAt: past }, {}, NOW)).toEqual({ key: "not_started", label: "Not started", tags: ["link_expired"] });
+  });
+
   it("is With {PM} once emailed, using the name when given and the email otherwise", () => {
     const row = { status: "open", emailedAt: past, emailedTo: "a.rivera@bu.edu", expiresAt: future };
     expect(wrapUpState(row, { pm: "A. Rivera" }, NOW)).toEqual({ key: "with_pm", label: "With A. Rivera", tags: [] });

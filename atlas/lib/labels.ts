@@ -121,12 +121,15 @@ export function wrapUpState(
     case "submitted":
       return { key: "with_lead", label: `With ${lead}`, tags };
     case "open": {
+      // An expired link is tagged even when never sent; the key stays "not_started"
+      // so the board's Send and bulk counts are unchanged.
+      const exp = row.expiresAt ? Date.parse(row.expiresAt) : NaN;
+      const expired = !Number.isNaN(exp) && exp <= now;
       if (!row.emailedAt && !row.startedBy && !row.reviewNote) {
-        return { key: "not_started", label: "Not started", tags };
+        return { key: "not_started", label: "Not started", tags: expired ? [...tags, "link_expired"] : tags };
       }
       if (row.reviewNote) tags.unshift("sent_back");
-      const exp = row.expiresAt ? Date.parse(row.expiresAt) : NaN;
-      if (!Number.isNaN(exp) && exp <= now) tags.push("link_expired");
+      if (expired) tags.push("link_expired");
       return { key: "with_pm", label: `With ${pm}`, tags };
     }
     default:
