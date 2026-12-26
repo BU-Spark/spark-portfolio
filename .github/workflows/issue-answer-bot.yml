@@ -1,9 +1,10 @@
-# Apply reviewers' answers on Atlas `data-conflict` issues to the PRODUCTION database.
+# Apply reviewers' answers on Atlas `data-conflict`, `data-cleanup`, and checklist issues
+# to the PRODUCTION database.
 #
-# A reviewer comments on an import issue ("keep Relay Fund as the title"); this asks
-# Claude what was decided, validates it in code (scripts/issue-bot/answer.mjs: column
-# allowlist, never visibility/status/owner_org), writes it in one transaction, posts
-# the old values as a backup in the reply, ticks the resolved checklist lines and
+# A reviewer comments on an import or cleanup issue ("keep Relay Fund as the title");
+# this asks Claude what was decided, validates it in code (scripts/issue-bot/answer.mjs:
+# column allowlist, never visibility/status/owner_org), writes it in one transaction,
+# posts the old values as a backup in the reply, ticks the resolved checklist lines and
 # closes the issue when none are left.
 #
 # SETUP (repo Settings -> Secrets and variables -> Actions):
@@ -40,7 +41,10 @@ jobs:
   answer:
     if: >-
       github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'data-conflict') &&
+      (contains(github.event.issue.labels.*.name, 'data-conflict') ||
+       contains(github.event.issue.labels.*.name, 'data-cleanup') ||
+       startsWith(github.event.issue.title, 'Atlas:') ||
+       startsWith(github.event.issue.title, '[Atlas')) &&
       github.event.comment.user.type != 'Bot' &&
       (github.event.comment.user.id == 126300160 || github.event.comment.user.id == 221450008)
     runs-on: ubuntu-latest
