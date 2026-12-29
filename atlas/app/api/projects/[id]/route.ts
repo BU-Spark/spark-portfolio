@@ -8,9 +8,11 @@
 import { revalidateTag } from "next/cache";
 import { requireAdmin, requireProject, requireSuper } from "@/lib/actor";
 import {
+  cleanupOrphanedImages,
   getGallerySettings,
   getProjectAdmin,
   getProjectOrgs,
+  rawImageKey,
   removeProject,
   setProjectOwnerOrg,
   updateProject,
@@ -78,13 +80,32 @@ export async function PATCH(
     patch.tech = (body.tech as unknown[]).map(String).filter(Boolean);
   if (Array.isArray(body.images))
     patch.images = (body.images as unknown[]).map(String).filter(Boolean);
-  if (body.repoUrl !== undefined)
-    patch.repoUrl = body.repoUrl ? String(body.repoUrl).trim() : null;
-  if (body.prodUrl !== undefined)
-    patch.prodUrl = body.prodUrl ? String(body.prodUrl).trim() : null;
+  // External URLs must be http(s) or empty — never javascript:/data:/relative junk.
+  const httpOk = (u: string) => {
+    try {
+      const parsed = new URL(u.trim());
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  };
+  const parseExternalUrl = (raw: unknown, label: string): { value: string | null } | { error: string } => {
+    const u = raw ? String(raw).trim() : "";
+    if (!u) return { value: null };
+    if (!httpOk(u)) return { error: `${label} must be a valid http:// or https:// URL.` };
+    return { value: u };
+  };
+  if (body.repoUrl !== undefined) {
+    const r = parseExternalUrl(body.repoUrl, "Repository URL");
+    if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
+    patch.repoUrl = r.value;
+  }
+  if (body.prodUrl !== undefined) {
+    const r = parseExternalUrl(body.prodUrl, "Live URL");
+    if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
+    patch.prodUrl = r.value;
+  }
   if (typeof body.codePrivate === "boolean") patch.codePrivate = body.codePrivate;
-  // These render as public hrefs, so only accept http(s) — never javascript:/data:.
-  const httpOk = (u: string) => /^https?:\/\//i.test(u.trim());
   // The client ORG's website (hyperlinked on the public page).
   if (body.clientUrl !== undefined) {
     const u = body.clientUrl ? String(body.clientUrl).trim() : "";
@@ -162,22 +183,46 @@ export async function PATCH(
       // (renders as a public href, so block javascript:/data:).
       .filter((d) => d.label && (!d.url || httpOk(d.url)));
   // Admin-only Google Drive folder link (empty → null so it can be cleared).
-  if (body.driveUrl !== undefined)
-    patch.driveUrl = body.driveUrl ? String(body.driveUrl).trim() : null;
+  if (body.driveUrl !== undefined) {
+    const r = parseExternalUrl(body.driveUrl, "Drive URL");
+    if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
+    patch.driveUrl = r.value;
+  }
+  // Optional project-level PD doc link validation (per-run links validated below).
+  if (body.pdUrl !== undefined) {
+    const r = parseExternalUrl(body.pdUrl, "PD URL");
+    if ("error" in r) return Response.json({ error: r.error }, { status: 400 });
+    patch.pdUrl = r.value;
+  }
   // Admin-only raw tech-stack note.
   if (body.techNote !== undefined)
     patch.techNote = body.techNote ? String(body.techNote).trim() : null;
   if (typeof body.blurbLocked === "boolean") patch.blurbLocked = body.blurbLocked;
   // NOTE: team roles + PD link are now PER-SEMESTER — parsed inside each run below,
-  // not at the project level. updateProject cleans the role names (drops N/A etc).
+  // not at the project level. updateProject cleans the role names (drops N/A etc)
+  // and syncs person_roles whenever runs are updated.
   if (typeof body.featured === "boolean") patch.featured = body.featured;
   if (typeof body.published === "boolean") patch.published = body.published;
   if (Array.isArray(body.runs)) {
-    const runs: Run[] = (body.runs as Record<string, unknown>[])
+    const rawRuns = body.runs as Record<string, unknown>[];
+    for (const r of rawRuns) {
+      if (r && r.pdUrl !== undefined) {
+        const pd = parseExternalUrl(r.pdUrl, "PD URL");
+        if ("error" in pd) return Response.json({ error: pd.error }, { status: 400 });
+      }
+    }
+    const runs: Run[] = rawRuns
       .map(parseRunInput)
       .filter((r) => r.term && r.course);
     patch.runs = runs;
   }
+
+  // Load current project once when needed by either the publish gate or R2 cleanup.
+  const needsPublishCheck =
+    patch.published === true ||
+    Boolean(patch.visibility && patch.visibility !== "hidden" && patch.visibility !== "restricted");
+  const current =
+    needsPublishCheck || patch.images !== undefined ? await getProjectAdmin(id) : null;
 
   // Server-side publish gate: if the request is enabling publish, verify the
   // merged state (current + patch) has what it needs. Mirrors the client-side
@@ -186,23 +231,25 @@ export async function PATCH(
   // of internal/public. Gating only `published` would let a direct
   // {"visibility":"public"} call put a blurb-less project straight on the gallery.
   // Restricted ("admins only, on purpose") is as closed as Draft, so it isn't gated.
-  if (
-    patch.published === true ||
-    (patch.visibility && patch.visibility !== "hidden" && patch.visibility !== "restricted")
-  ) {
-    const current = await getProjectAdmin(id);
-    if (current) {
-      const mergedBlurb = patch.blurb ?? current.blurb ?? "";
-      const mergedRuns = patch.runs ?? current.runs ?? [];
-      const mergedPartner = patch.partner ?? current.partner ?? "";
-      const blockers = publishBlockers({ blurb: mergedBlurb, partner: mergedPartner, runs: mergedRuns });
-      if (blockers.length) {
-        return Response.json(
-          { error: `Cannot publish: missing ${blockers.join(", ")}` },
-          { status: 422 }
-        );
-      }
+  if (needsPublishCheck && current) {
+    const mergedBlurb = patch.blurb ?? current.blurb ?? "";
+    const mergedRuns = patch.runs ?? current.runs ?? [];
+    const mergedPartner = patch.partner ?? current.partner ?? "";
+    const blockers = publishBlockers({ blurb: mergedBlurb, partner: mergedPartner, runs: mergedRuns });
+    if (blockers.length) {
+      return Response.json(
+        { error: `Cannot publish: missing ${blockers.join(", ")}` },
+        { status: 422 }
+      );
     }
+  }
+
+  const expectedUpdatedAt =
+    typeof body.expectedUpdatedAt === "string" && body.expectedUpdatedAt.trim()
+      ? body.expectedUpdatedAt.trim()
+      : undefined;
+  if (expectedUpdatedAt && !Number.isFinite(Date.parse(expectedUpdatedAt))) {
+    return Response.json({ error: "Invalid expectedUpdatedAt timestamp." }, { status: 400 });
   }
 
   // Ownership transfer is its own super-only operation, deliberately kept OUT of
@@ -226,8 +273,23 @@ export async function PATCH(
     }
   }
 
-  await updateProject(id, patch);
+  const applied = await updateProject(id, patch, expectedUpdatedAt ? { expectedUpdatedAt } : undefined);
+  if (!applied) {
+    return Response.json(
+      { error: "Project was modified since you opened it — reload and try again." },
+      { status: 409 }
+    );
+  }
   if (nextOrg) await setProjectOwnerOrg(id, nextOrg);
+  // Best-effort R2 cleanup AFTER DB commit for images removed by this edit.
+  if (patch.images !== undefined && current?.images?.length) {
+    const nextKeys = new Set(patch.images.map(rawImageKey).filter((k): k is string => !!k));
+    const removedKeys = current.images
+      .filter((img): img is string => typeof img === "string")
+      .map(rawImageKey)
+      .filter((k): k is string => !!k && !nextKeys.has(k));
+    if (removedKeys.length) await cleanupOrphanedImages(removedKeys);
+  }
   revalidateTag("projects", { expire: 0 });
   return Response.json({ ok: true });
 }

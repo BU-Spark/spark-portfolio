@@ -75,7 +75,7 @@ function getPool(): Pool {
       throw new Error("DATABASE_URL is not set");
     }
     const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
-    globalForPool.sparkPool = new Pool({
+    const pool = new Pool({
       connectionString,
       // Railway's public Postgres requires TLS; local does not.
       ssl: isLocal ? undefined : { rejectUnauthorized: false },
@@ -84,7 +84,13 @@ function getPool(): Pool {
       // Railway Postgres's max. Keep it low; pair with caching + a pooler at scale.
       max: 3,
       idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 30_000,
     });
+    pool.on("error", (error) => {
+      console.warn("Postgres pool error", dbErrorFields(error));
+    });
+    globalForPool.sparkPool = pool;
   }
   return globalForPool.sparkPool;
 }
@@ -126,7 +132,11 @@ async function acquireClient(): Promise<{ client: DatabaseClient; release: () =>
   if (hyperdriveConnectionString) {
     // Hyperdrive owns the origin-side pool. Do not retain a pg Pool in the
     // Worker isolate: its stale client sockets cause intermittent 1101 errors.
-    const client = new Client({ connectionString: hyperdriveConnectionString });
+    const client = new Client({
+      connectionString: hyperdriveConnectionString,
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 30_000,
+    });
     // pg reports socket-level failures (Hyperdrive resetting an idle
     // connection, a close racing our own end()) as an 'error' EVENT, not
     // through the awaited promise. A Pool attaches this listener for you; a
@@ -162,6 +172,36 @@ function dbErrorFields(error: unknown) {
     code: typeof e.code === "string" ? e.code : undefined,
     errno: typeof e.errno === "string" ? e.errno : undefined,
     syscall: typeof e.syscall === "string" ? e.syscall : undefined,
+  };
+}
+
+// Runtime DDL gating + single-flight mutex. Production cold starts must never
+// fire concurrent ALTER TABLE / CREATE INDEX statements acquiring ACCESS
+// EXCLUSIVE locks; schema changes belong in deploy-time migrations unless
+// AUTO_MIGRATE=1 (or dev/test).
+export function shouldAutoMigrate(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.AUTO_MIGRATE === "1" || env.NODE_ENV === "development" || env.NODE_ENV === "test";
+}
+
+function createSchemaGuard(label: string, run: () => Promise<void>): () => Promise<void> {
+  let ensured = false;
+  let inFlight: Promise<void> | null = null;
+  return async () => {
+    if (ensured || !shouldAutoMigrate()) return;
+    if (!inFlight) {
+      inFlight = run()
+        .then(() => {
+          ensured = true;
+        })
+        .catch((error) => {
+          console.warn(`Schema guard ${label} failed`, dbErrorFields(error));
+          throw error;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
+    }
+    return inFlight;
   };
 }
 
@@ -221,6 +261,26 @@ export async function query<T = Record<string, unknown>>(
 export function imageUrl(key: string): string {
   if (/^https?:\/\//i.test(key)) return key;
   return `/api/img/${key.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+// Inverse of imageUrl for internal /api/img/<key> URLs. External URLs return null.
+export function rawImageKey(value: string): string | null {
+  const s = (value || "").trim();
+  if (!s || /^https?:\/\//i.test(s)) return null;
+  if (s.startsWith("/api/img/")) {
+    return s
+      .slice("/api/img/".length)
+      .split("/")
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      })
+      .join("/");
+  }
+  return s;
 }
 
 import type { Run, ProjectDataset } from "./types";
@@ -717,7 +777,11 @@ export interface ProjectPatch {
   blurbTerm?: string | null; // provenance: semester the blurb was extracted from
 }
 
-export async function updateProject(id: string, patch: ProjectPatch): Promise<void> {
+export async function updateProject(
+  id: string,
+  patch: ProjectPatch,
+  opts?: { expectedUpdatedAt?: string }
+): Promise<boolean> {
   const sets: string[] = [];
   const vals: unknown[] = [];
   const add = (col: string, val: unknown, cast = "") => {
@@ -825,14 +889,52 @@ export async function updateProject(id: string, patch: ProjectPatch): Promise<vo
   if (patch.status !== undefined && PROJECT_STATUSES.includes(patch.status as never)) {
     add("status", patch.status);
   }
-  if (patch.runs !== undefined) add("runs", JSON.stringify(cleanRuns(patch.runs)), "::jsonb");
+  const cleanedRuns = patch.runs !== undefined ? cleanRuns(patch.runs) : undefined;
+  if (cleanedRuns !== undefined) add("runs", JSON.stringify(cleanedRuns), "::jsonb");
   if (patch.blurbTerm !== undefined) add("blurb_term", canonicalTerm(patch.blurbTerm) || null);
-  if (!sets.length) return;
+  if (!sets.length) return true;
   vals.push(id);
-  await query(
-    `UPDATE projects SET ${sets.join(", ")} WHERE id = $${vals.length}`,
-    vals
-  );
+  const where: string[] = [`id = $${vals.length}`];
+  if (opts?.expectedUpdatedAt) {
+    vals.push(opts.expectedUpdatedAt);
+    where.push(
+      `date_trunc('milliseconds', coalesce(CASE WHEN to_jsonb(projects) ? 'updated_at' THEN (to_jsonb(projects)->>'updated_at')::timestamptz END, created_at)) = date_trunc('milliseconds', $${vals.length}::timestamptz)`
+    );
+  }
+  if (cleanedRuns === undefined) {
+    const updated = await query<{ id: string }>(
+      `UPDATE projects SET ${sets.join(", ")} WHERE ${where.join(" AND ")} RETURNING id`,
+      vals
+    );
+    if (opts?.expectedUpdatedAt && !updated.length) return false;
+    return true;
+  }
+
+  // Keep projects.runs and person_roles atomic so a transient failure never leaves
+  // staff roles wiped while projects.runs was updated.
+  await ensurePersonRolesTable();
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    const updated = await client.query<{ id: string }>(
+      `UPDATE projects SET ${sets.join(", ")} WHERE ${where.join(" AND ")} RETURNING id`,
+      vals
+    );
+    if (opts?.expectedUpdatedAt && !updated.rows.length) {
+      await client.query("ROLLBACK").catch(() => {});
+      return false;
+    }
+    if (updated.rows.length) {
+      await syncProjectPersonRoles(id, cleanedRuns, client);
+    }
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    release();
+  }
 }
 
 // --- Recently deleted + undo merge (project_trash, migration 018) -------------
@@ -885,8 +987,7 @@ interface TrashSnapshot {
   aliasAdded?: string[];
 }
 
-let trashEnsured = false;
-async function ensureTrashTables(): Promise<void> {
+const ensureTrashTables = createSchemaGuard("trash_tables", async () => {
   // The child tables are lazy too; a snapshot query on a missing one aborts the txn.
   await ensureContributorsTable();
   await ensurePersonRolesTable();
@@ -895,7 +996,6 @@ async function ensureTrashTables(): Promise<void> {
   await ensurePdCompletionTable();
   await ensureSuggestionsTable();
   await ensurePeopleMergesTable(); // person_roles follow people merges on restore
-  if (trashEnsured) return;
   // Mirrors db/migrations/018_project_trash.sql.
   await query(
     `CREATE TABLE IF NOT EXISTS project_trash (
@@ -913,17 +1013,27 @@ async function ensureTrashTables(): Promise<void> {
   );
   await query(`CREATE INDEX IF NOT EXISTS idx_project_trash_kind ON project_trash (kind, deleted_at)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_project_trash_survivor ON project_trash (survivor_id)`);
-  trashEnsured = true;
-}
+});
 
 async function snapshotChildren(c: DatabaseClient, id: string): Promise<Children> {
   const out = {} as Children;
   for (const [t, col] of PROJECT_CHILDREN) {
-    const { rows } = await c.query<{ r: Row[] }>(
-      `SELECT coalesce(jsonb_agg(to_jsonb(x)), '[]') AS r FROM ${t} x WHERE ${col} = $1`,
-      [id]
-    );
-    out[t] = rows[0].r;
+    await c.query(`SAVEPOINT snap_${t}`);
+    try {
+      const { rows } = await c.query<{ r: Row[] }>(
+        `SELECT coalesce(jsonb_agg(to_jsonb(x)), '[]') AS r FROM ${t} x WHERE ${col} = $1`,
+        [id]
+      );
+      await c.query(`RELEASE SAVEPOINT snap_${t}`);
+      out[t] = rows[0].r;
+    } catch (err: unknown) {
+      await c.query(`ROLLBACK TO SAVEPOINT snap_${t}`).catch(() => {});
+      if ((err as { code?: string })?.code === "42P01") {
+        out[t] = [];
+      } else {
+        throw err;
+      }
+    }
   }
   return out;
 }
@@ -1059,7 +1169,7 @@ export async function removeProject(id: string, deletedBy: string): Promise<bool
     await client.query(`DELETE FROM project_aliases WHERE project_id = $1`, [id]);
     await client.query("COMMIT");
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
@@ -1255,7 +1365,7 @@ export async function restoreFromTrash(trashId: number, actor: Actor): Promise<T
     await client.query("COMMIT");
     return { ok: true, kind: t.kind, projectId: id, title: t.title, survivorId: sid };
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
@@ -1364,6 +1474,11 @@ export async function mergeProjects(
     visibility: string | null; runs: Run[] | null;
     surfaces: string[] | null; owner_org: string | null;
     aliases: string[] | null;
+    topics: string[] | null;
+    datasets: ProjectDataset[] | null;
+    client_url: string | null;
+    client_desc: string | null;
+    code_private: boolean | null;
   };
 
   const nz = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
@@ -1374,7 +1489,8 @@ export async function mergeProjects(
     const { rows } = await client.query<RawRow>(
       `SELECT id, title, blurb, blurb_term, blurb_locked, partner, client_type,
               contact, contacts, tech, images, repo_url, prod_url, drive_url,
-              tech_note, featured, published, visibility, runs, surfaces, owner_org, aliases
+              tech_note, featured, published, visibility, runs, surfaces, owner_org, aliases,
+              topics, datasets, client_url, client_desc, code_private
          FROM projects WHERE id = ANY($1)
          ORDER BY id
          FOR UPDATE`,
@@ -1491,6 +1607,37 @@ export async function mergeProjects(
       title
     );
 
+    // topics UNION (case-insensitive dedupe, preserve survivor ordering & casing).
+    const topicSeen = new Set<string>();
+    const topics: string[] = [];
+    for (const t of [...(survivor.topics ?? []), ...(absorbed.topics ?? [])]) {
+      const trimmed = t.trim();
+      const k = trimmed.toLowerCase();
+      if (trimmed && !topicSeen.has(k)) {
+        topicSeen.add(k);
+        topics.push(trimmed);
+      }
+    }
+
+    // datasets UNION by normalized label+url (survivor wins ordering).
+    const dSeen = new Set<string>();
+    const datasets: ProjectDataset[] = [];
+    for (const d of [...(survivor.datasets ?? []), ...(absorbed.datasets ?? [])]) {
+      const label = (d?.label ?? "").trim();
+      const url = (d?.url ?? "").trim();
+      const k = `${label.toLowerCase()}|${url.toLowerCase()}`;
+      if ((label || url) && !dSeen.has(k)) {
+        dSeen.add(k);
+        datasets.push({ ...d, label, url });
+      }
+    }
+
+    // Client metadata: preserve populated values (survivor wins ties).
+    const clientUrl = nz(survivor.client_url) ?? nz(absorbed.client_url);
+    const clientDesc = nz(survivor.client_desc) ?? nz(absorbed.client_desc);
+    // Fail-closed privacy: if either side marked code private, keep it private.
+    const codePrivate = Boolean(survivor.code_private || absorbed.code_private);
+
     // owner_org is NOT merged: the surviving record keeps its own owner. Union is
     // meaningless for a single-valued authority field, and "the survivor keeps its
     // owner" is the only rule that needs no explanation later. Deliberately absent
@@ -1501,12 +1648,14 @@ export async function mergeProjects(
          title=$1, blurb=$2, blurb_term=$3, blurb_locked=$4, partner=$5, client_type=$6,
          contact=$7, contacts=$8::jsonb, tech=$9, images=$10, repo_url=$11, prod_url=$12,
          drive_url=$13, tech_note=$14, featured=$15, published=$16, runs=$17::jsonb,
-         surfaces=$19, visibility=$20, aliases=$21
+         surfaces=$19, visibility=$20, aliases=$21,
+         topics=$22, datasets=$23::jsonb, client_url=$24, client_desc=$25, code_private=$26
        WHERE id=$18`,
       [title, blurb, blurbTerm, blurbLocked, partner, clientType, contact,
        JSON.stringify(contacts), tech, images, repoUrl, prodUrl, driveUrl, techNote,
        featured, published, JSON.stringify(runs), survivorId,
-       surfaces.length ? surfaces : ["spark"], visibility, aliases.slice(0, MAX_ALIASES)]
+       surfaces.length ? surfaces : ["spark"], visibility, aliases.slice(0, MAX_ALIASES),
+       topics, JSON.stringify(datasets), clientUrl, clientDesc, codePrivate]
     );
 
     // `status` is deliberately absent from the UPDATE above, which means the
@@ -1581,7 +1730,7 @@ export async function mergeProjects(
     await client.query("COMMIT");
     return { ok: true, undoId: Number(rec.rows[0].id) };
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
@@ -1608,9 +1757,7 @@ export async function getBlurbTermMap(): Promise<Map<string, string | null>> {
 //       — no code change. The code-level PROJECT_ALIASES is just the seed.
 // Both tables are lazily created (mirrors people/upload_requests), so no
 // migration-before-deploy ordering risk. Admin-only data — never public.
-let ingestEnsured = false;
-async function ensureIngestTables(): Promise<void> {
-  if (ingestEnsured) return;
+const ensureIngestTables = createSchemaGuard("ingest_tables", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS import_inbox (
        id         bigserial PRIMARY KEY,
@@ -1668,8 +1815,7 @@ async function ensureIngestTables(): Promise<void> {
        created_at timestamptz NOT NULL DEFAULT now()
      )`
   );
-  ingestEnsured = true;
-}
+});
 
 // Resolve a slug that has no live project to its merge survivor (or null). Cheap,
 // uncached — only hit on the 404 path of the public project page.
@@ -2117,9 +2263,7 @@ export async function removeAlias(nameKey: string, actor: Actor): Promise<boolea
 // — these are read ONLY through auth-gated routes and never enter a public
 // payload (the public getProjects/getProject don't touch this table). Lazily
 // created (mirrors people/import_inbox). A future person identity can layer on.
-let contributorsEnsured = false;
-async function ensureContributorsTable(): Promise<void> {
-  if (contributorsEnsured) return;
+const ensureContributorsTable = createSchemaGuard("contributors", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS contributors (
        id              bigserial PRIMARY KEY,
@@ -2133,8 +2277,7 @@ async function ensureContributorsTable(): Promise<void> {
      )`
   );
   await query(`CREATE INDEX IF NOT EXISTS idx_contributors_project ON contributors (project_id)`);
-  contributorsEnsured = true;
-}
+});
 
 interface ContributorRow {
   id: string; // bigserial — node-postgres returns as string
@@ -2207,7 +2350,7 @@ export async function setProjectContributors(
     }
     await client.query("COMMIT");
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
@@ -2242,9 +2385,7 @@ export async function addContributors(
 // so admin-curated data is structurally safe from re-syncs. A person's roles are
 // DERIVED from the project role columns (never accumulated destructively), so a
 // future dated person_roles timeline can layer on the stable surrogate id.
-let peopleEnsured = false;
-async function ensurePeopleTable(): Promise<void> {
-  if (peopleEnsured) return;
+const ensurePeopleTable = createSchemaGuard("people", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS people (
        id         bigserial PRIMARY KEY,
@@ -2258,8 +2399,7 @@ async function ensurePeopleTable(): Promise<void> {
      )`
   );
   await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_people_name_key ON people (name_key)`);
-  peopleEnsured = true;
-}
+});
 
 // people.aliases holds names as written ("Arti Ramanathan"); older rows hold
 // lowercased name_keys. Matching compares against the lowercased form, which for
@@ -2507,9 +2647,7 @@ export async function removePersonFromProject(personId: number, projectId: strin
 // the survivor's fields before and after, the source's role timeline and which of
 // those rows the merge added to the survivor. Undo reads it back; an undone row is
 // kept (undone_at) as the record. Lazily created; also 015_people_merges.sql.
-let peopleMergesEnsured = false;
-async function ensurePeopleMergesTable(): Promise<void> {
-  if (peopleMergesEnsured) return;
+const ensurePeopleMergesTable = createSchemaGuard("people_merges", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS people_merges (
        id            bigserial PRIMARY KEY,
@@ -2527,8 +2665,7 @@ async function ensurePeopleMergesTable(): Promise<void> {
      )`
   );
   await query(`CREATE INDEX IF NOT EXISTS idx_people_merges_target ON people_merges (target_id)`);
-  peopleMergesEnsured = true;
-}
+});
 
 /** How long a person merge can be undone. */
 export const PERSON_MERGE_UNDO_DAYS = 30;
@@ -2785,9 +2922,7 @@ export async function undoPersonMerge(mergeId: number, by: string | null = null)
 // and for semester-tagging staff roles (the project columns are project-level,
 // not run-level). Student roles land here too once names are normalized via
 // upsertPersonStub. Lazily created like the other tables.
-let personRolesEnsured = false;
-async function ensurePersonRolesTable(): Promise<void> {
-  if (personRolesEnsured) return;
+const ensurePersonRolesTable = createSchemaGuard("person_roles", async () => {
   await ensurePeopleTable(); // person_roles FKs into people
   await query(
     `CREATE TABLE IF NOT EXISTS person_roles (
@@ -2809,7 +2944,80 @@ async function ensurePersonRolesTable(): Promise<void> {
   await query(
     `CREATE INDEX IF NOT EXISTS idx_person_roles_project ON person_roles(project_id)`
   );
-  personRolesEnsured = true;
+});
+
+const STAFF_ROLE_LABELS = [...RUN_ROLE_FIELDS.map(([, label]) => label), "Class Instructor"];
+
+/**
+ * Sync the staff rows of `person_roles` for a project to match its `runs[]`
+ * exactly (so manual edits and close-out approvals never leave stale roles or
+ * miss newly assigned ones). Non-staff role labels are left untouched.
+ * When called inside a transaction, pass `client` (and ensure tables before BEGIN).
+ */
+export async function syncProjectPersonRoles(
+  projectId: string,
+  runs: Run[],
+  client?: DatabaseClient
+): Promise<void> {
+  if (!client) await ensurePersonRolesTable();
+  const exec = client
+    ? async <T = Record<string, unknown>>(text: string, params?: unknown[]) =>
+        (await client.query(text, params as never)).rows as T[]
+    : query;
+
+  const entries = new Map<string, { name: string; key: string; term: string; role: string }>();
+  const add = (rawName: unknown, term: string, role: string) => {
+    const clean = cleanPersonName(String(rawName ?? ""));
+    if (!clean) return;
+    const key = normalizeName(clean);
+    if (!key) return;
+    const dedupe = `${key}|${term}|${role}`;
+    if (!entries.has(dedupe)) entries.set(dedupe, { name: clean, key, term, role });
+  };
+
+  for (const run of runs ?? []) {
+    const term = canonicalTerm(run.term) || "";
+    for (const [field, label] of RUN_ROLE_FIELDS) {
+      add(run[field], term, label);
+    }
+    for (const raw of run.classInstructors ?? []) {
+      add(raw, term, "Class Instructor");
+    }
+  }
+
+  await exec(
+    `DELETE FROM person_roles WHERE project_id = $1 AND role = ANY($2::text[])`,
+    [projectId, STAFF_ROLE_LABELS]
+  );
+
+  if (!entries.size) return;
+
+  const personIdByKey = new Map<string, string>();
+  for (const entry of entries.values()) {
+    let personId = personIdByKey.get(entry.key);
+    if (!personId) {
+      await exec(
+        `INSERT INTO people (name_key, name)
+         SELECT $1, $2
+         WHERE NOT EXISTS (SELECT 1 FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}))
+         ON CONFLICT (name_key) DO NOTHING`,
+        [entry.key, entry.name]
+      );
+      const found = await exec<{ id: string }>(
+        `SELECT id FROM people WHERE name_key = $1 OR $1 = ANY(${PERSON_ALIAS_KEYS}) LIMIT 1`,
+        [entry.key]
+      );
+      if (!found[0]?.id) continue;
+      personId = found[0].id;
+      personIdByKey.set(entry.key, personId);
+    }
+    await exec(
+      `INSERT INTO person_roles (person_id, project_id, term, role)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (person_id, project_id, term, role) DO NOTHING`,
+      [personId, projectId, entry.term, entry.role]
+    );
+  }
 }
 
 export interface PersonRole {
@@ -3155,61 +3363,64 @@ export async function removeUser(id: number): Promise<boolean> {
 // (CREATE TABLE IF NOT EXISTS) so this works without a separate migration step.
 // Run the lazy DDL at most once per warm instance — getGallerySettings fires on
 // every public gallery render, so skip the extra round-trip once ensured.
-let settingsEnsured = false;
-async function ensureSettingsTable(): Promise<void> {
-  if (settingsEnsured) return;
+const ensureSettingsTable = createSchemaGuard("settings", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, data jsonb NOT NULL)`
   );
-  settingsEnsured = true;
-}
+});
 
 // Cached + tagged "gallery-settings" (read on every gallery render); saveGallerySettings
-// revalidates the tag. 5-min TTL safety net.
-export const getGallerySettings = unstable_cache(
+// revalidates the tag. 5-min TTL safety net. Errors MUST throw out of unstable_cache
+// so transient DB failures are never cached for 5 minutes; callers degrade outside.
+const fetchGallerySettingsCached = unstable_cache(
   async (): Promise<GallerySettings> => {
-    try {
-      await ensureSettingsTable();
-      const rows = await query<{ data: Partial<GallerySettings> }>(
-        `SELECT data FROM settings WHERE key = 'gallery'`
-      );
-      const stored = rows[0]?.data ?? {};
-      // Merge over defaults so a partial/missing row never breaks the UI, and any
-      // facet key added in future code defaults to visible.
-      return {
-        disciplines:
-          stored.disciplines?.length
-            ? stored.disciplines
-            : DEFAULT_GALLERY_SETTINGS.disciplines,
-        clientTypes:
-          stored.clientTypes?.length
-            ? stored.clientTypes
-            : DEFAULT_GALLERY_SETTINGS.clientTypes,
-        programs: stored.programs?.length
-          ? stored.programs
-          : DEFAULT_GALLERY_SETTINGS.programs,
-        showFacets: {
-          ...DEFAULT_GALLERY_SETTINGS.showFacets,
-          ...(stored.showFacets ?? {}),
-        },
-        courseNames: stored.courseNames ?? {},
-        intro: stored.intro ?? DEFAULT_GALLERY_SETTINGS.intro,
-        heroStats: stored.heroStats ?? DEFAULT_GALLERY_SETTINGS.heroStats,
-        topics: stored.topics?.length ? stored.topics : DEFAULT_GALLERY_SETTINGS.topics,
-        facetOrder: stored.facetOrder?.length
-          ? stored.facetOrder
-          : DEFAULT_GALLERY_SETTINGS.facetOrder,
-        thumbBadge: stored.thumbBadge ?? DEFAULT_GALLERY_SETTINGS.thumbBadge,
-      };
-    } catch {
-      // If the DB is unreachable or the table can't be made, fall back to defaults
-      // rather than failing the whole gallery render.
-      return DEFAULT_GALLERY_SETTINGS;
-    }
+    await ensureSettingsTable();
+    const rows = await query<{ data: Partial<GallerySettings> }>(
+      `SELECT data FROM settings WHERE key = 'gallery'`
+    );
+    const stored = rows[0]?.data ?? {};
+    // Merge over defaults so a partial/missing row never breaks the UI, and any
+    // facet key added in future code defaults to visible.
+    return {
+      disciplines:
+        stored.disciplines?.length
+          ? stored.disciplines
+          : DEFAULT_GALLERY_SETTINGS.disciplines,
+      clientTypes:
+        stored.clientTypes?.length
+          ? stored.clientTypes
+          : DEFAULT_GALLERY_SETTINGS.clientTypes,
+      programs: stored.programs?.length
+        ? stored.programs
+        : DEFAULT_GALLERY_SETTINGS.programs,
+      showFacets: {
+        ...DEFAULT_GALLERY_SETTINGS.showFacets,
+        ...(stored.showFacets ?? {}),
+      },
+      courseNames: stored.courseNames ?? {},
+      intro: stored.intro ?? DEFAULT_GALLERY_SETTINGS.intro,
+      heroStats: stored.heroStats ?? DEFAULT_GALLERY_SETTINGS.heroStats,
+      topics: stored.topics?.length ? stored.topics : DEFAULT_GALLERY_SETTINGS.topics,
+      facetOrder: stored.facetOrder?.length
+        ? stored.facetOrder
+        : DEFAULT_GALLERY_SETTINGS.facetOrder,
+      thumbBadge: stored.thumbBadge ?? DEFAULT_GALLERY_SETTINGS.thumbBadge,
+    };
   },
   ["gallery-settings"],
   { tags: ["gallery-settings"], revalidate: 300 }
 );
+
+export async function getGallerySettings(): Promise<GallerySettings> {
+  try {
+    return await fetchGallerySettingsCached();
+  } catch (error) {
+    console.warn("getGallerySettings failed, using defaults", dbErrorFields(error));
+    // If the DB is unreachable or the table can't be made, fall back to defaults
+    // rather than failing the whole gallery render (without caching the fallback).
+    return DEFAULT_GALLERY_SETTINGS;
+  }
+}
 
 // Distinct terms actually present in the DB, sorted newest-first. Terms live in
 // the runs JSONB column (the scalar `term` column is dead for rows after the
@@ -3236,25 +3447,34 @@ export const getDistinctTerms = unstable_cache(
 // tier (public, or BU_VISIBLE when signed in) on the Spark surface, so the hero's
 // student and project stats describe the same population. The argument is part
 // of the cache key. Falls back to 0 if the table doesn't exist yet.
-export const countStudentExperiences = unstable_cache(
+// Errors throw out of unstable_cache so transient DB failures are not cached for
+// 5 minutes; the wrapper degrades to 0 outside the cache boundary.
+const fetchStudentExperiencesCached = unstable_cache(
   async (visibilities: readonly string[] = ["public"]): Promise<number> => {
-    try {
-      await ensureContributorsTable();
-      const rows = await query<{ n: string }>(
-        `SELECT COUNT(*)::text AS n
-           FROM contributors c JOIN projects p ON p.id = c.project_id
-          WHERE p.visibility = ANY($1)
-            AND 'spark' = ANY(COALESCE(p.surfaces, ARRAY['spark']))`,
-        [visibilities as string[]]
-      );
-      return Number(rows[0]?.n ?? 0);
-    } catch {
-      return 0;
-    }
+    await ensureContributorsTable();
+    const rows = await query<{ n: string }>(
+      `SELECT COUNT(*)::text AS n
+         FROM contributors c JOIN projects p ON p.id = c.project_id
+        WHERE p.visibility = ANY($1)
+          AND 'spark' = ANY(COALESCE(p.surfaces, ARRAY['spark']))`,
+      [visibilities as string[]]
+    );
+    return Number(rows[0]?.n ?? 0);
   },
   ["student-experiences-count"],
   { tags: ["projects"], revalidate: 300 }
 );
+
+export async function countStudentExperiences(
+  visibilities: readonly string[] = ["public"]
+): Promise<number> {
+  try {
+    return await fetchStudentExperiencesCached(visibilities);
+  } catch (error) {
+    console.warn("countStudentExperiences failed, returning 0", dbErrorFields(error));
+    return 0;
+  }
+}
 
 export async function saveGallerySettings(s: GallerySettings): Promise<void> {
   await ensureSettingsTable();
@@ -3341,9 +3561,7 @@ export async function applyVocabChanges(
 // created (like settings) so no separate migration step is needed.
 const UPLOAD_REQ_CAP = 4; // max screenshots per request
 
-let uploadReqEnsured = false;
-export async function ensureUploadRequestsTable(): Promise<void> {
-  if (uploadReqEnsured) return;
+export const ensureUploadRequestsTable = createSchemaGuard("upload_requests", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS upload_requests (
        token        text PRIMARY KEY,
@@ -3417,8 +3635,7 @@ export async function ensureUploadRequestsTable(): Promise<void> {
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_status ON upload_requests (status)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_project ON upload_requests (project_id)`);
   await query(`CREATE INDEX IF NOT EXISTS idx_upload_requests_expires ON upload_requests (expires_at)`);
-  uploadReqEnsured = true;
-}
+});
 
 interface UploadReqRow {
   last_emailed_at?: string | null;
@@ -3731,34 +3948,69 @@ export async function approveUploadRequest(
   actor: Actor
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   await ensureUploadRequestsTable();
-  const rows = await query<{ project_id: string; images: string[]; project_images: string[] }>(
-    `SELECT u.project_id, u.images, p.images AS project_images
-       FROM upload_requests u JOIN projects p ON p.id = u.project_id
-      WHERE u.token = $1 AND u.status = 'submitted' AND ($3 OR p.owner_org = $2)
-        AND u.kind = 'screenshots'`,
-    [token, actor.org, actor.isSuper]
-  );
-  const req = rows[0];
-  if (!req) return { ok: false, error: "Request not found or not awaiting review." };
+  const { client, release } = await acquireClient();
+  let pendingImages: string[] = [];
+  let previousProjectImages: string[] = [];
+  let keys: string[] = [];
+  try {
+    await client.query("BEGIN");
+    // Consistent global lock order (projects -> upload_requests) matching mergeProjects
+    // to prevent AB-BA deadlocks under concurrent merge + approval.
+    const lookup = await client.query<{ project_id: string | null }>(
+      `SELECT project_id FROM upload_requests WHERE token = $1 AND status = 'submitted' AND kind = 'screenshots'`,
+      [token]
+    );
+    const targetProjectId = lookup.rows[0]?.project_id;
+    if (!targetProjectId) {
+      await client.query("ROLLBACK").catch(() => {});
+      return { ok: false, error: "Request not found or not awaiting review." };
+    }
 
-  const allowed = new Set([...(req.project_images ?? []), ...(req.images ?? [])]);
-  const keys = finalKeys.filter((k) => allowed.has(k)).slice(0, UPLOAD_REQ_CAP);
-  if (finalKeys.some((k) => !allowed.has(k))) {
-    return { ok: false, error: "An image is not part of this project or request." };
+    // Lock the project row FOR UPDATE first before claiming upload_requests.
+    const proj = await client.query<{ images: string[]; owner_org: string }>(
+      `SELECT images, owner_org FROM projects WHERE id = $1 FOR UPDATE`,
+      [targetProjectId]
+    );
+    if (!proj.rows[0] || (!actor.isSuper && proj.rows[0].owner_org !== actor.org)) {
+      await client.query("ROLLBACK").catch(() => {});
+      return { ok: false, error: "Request not found or not awaiting review." };
+    }
+    previousProjectImages = proj.rows[0].images ?? [];
+
+    const claim = await client.query<{ project_id: string; images: string[] }>(
+      `UPDATE upload_requests u
+          SET status = 'approved', reviewed_at = now(), reviewed_by = $2
+        WHERE u.token = $1 AND u.status = 'submitted' AND u.kind = 'screenshots' AND u.project_id = $3
+        RETURNING u.project_id, u.images`,
+      [token, actor.email, targetProjectId]
+    );
+    const req = claim.rows[0];
+    if (!req) {
+      await client.query("ROLLBACK").catch(() => {});
+      return { ok: false, error: "Request not found or not awaiting review." };
+    }
+    pendingImages = req.images ?? [];
+
+    const allowed = new Set([...previousProjectImages, ...pendingImages]);
+    if (finalKeys.some((k) => !allowed.has(k))) {
+      await client.query("ROLLBACK").catch(() => {});
+      return { ok: false, error: "An image is not part of this project or request." };
+    }
+    keys = [...new Set(finalKeys)].slice(0, UPLOAD_REQ_CAP);
+
+    await client.query(`UPDATE projects SET images = $1 WHERE id = $2`, [keys, req.project_id]);
+    await client.query("COMMIT");
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    await release();
   }
 
-  await query(`UPDATE projects SET images = $1 WHERE id = $2`, [keys, req.project_id]);
-  await query(
-    `UPDATE upload_requests
-       SET status = 'approved', reviewed_at = now(), reviewed_by = $2
-     WHERE token = $1`,
-    [token, actor.email]
-  );
-  // Clean up this request's pending objects that didn't make the final cut.
+  // Best-effort cleanup AFTER commit: un-kept pending uploads + any removed project images.
   const kept = new Set(keys);
-  for (const k of req.images ?? []) {
-    if (!kept.has(k)) await deleteObject(k);
-  }
+  const removed = [...new Set([...pendingImages, ...previousProjectImages])].filter((k) => !kept.has(k));
+  await cleanupOrphanedImages(removed);
   return { ok: true };
 }
 
@@ -3832,14 +4084,43 @@ export async function createCloseoutRequest(
   term: string
 ): Promise<{ token: string; expiresAt: string }> {
   await ensureUploadRequestsTable();
-  const token = randomUUID();
-  const rows = await query<{ expires_at: string }>(
-    `INSERT INTO upload_requests (token, project_id, recipient, kind, term)
-     VALUES ($1, $2, $3, 'closeout', $4)
-     RETURNING expires_at`,
-    [token, projectId, recipient, canonicalTerm(term) || term]
-  );
-  return { token, expiresAt: rows[0].expires_at };
+  const normalizedTerm = canonicalTerm(term) || term;
+  const { client, release } = await acquireClient();
+  try {
+    await client.query("BEGIN");
+    // Serialize concurrent close-out creation for the same project so two admins
+    // clicking "Send link" at once cannot mint duplicate active close-outs.
+    await client.query(`SELECT id FROM projects WHERE id = $1 FOR UPDATE`, [projectId]);
+    const existing = await client.query<{ token: string; expires_at: string }>(
+      `SELECT token, expires_at FROM upload_requests
+        WHERE project_id = $1 AND kind = 'closeout' AND term = $2
+          AND (status = 'submitted' OR (status = 'open' AND expires_at > now()))
+        ORDER BY created_at DESC LIMIT 1`,
+      [projectId, normalizedTerm]
+    );
+    if (existing.rows[0]) {
+      await client.query("COMMIT");
+      return { token: existing.rows[0].token, expiresAt: existing.rows[0].expires_at };
+    }
+    const token = randomUUID();
+    const rows = await client.query<{ expires_at: string }>(
+      `INSERT INTO upload_requests (token, project_id, recipient, kind, term)
+       VALUES ($1, $2, $3, 'closeout', $4)
+       RETURNING expires_at`,
+      [token, projectId, recipient, normalizedTerm]
+    );
+    await client.query("COMMIT");
+    return { token, expiresAt: rows.rows[0].expires_at };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    if ((e as { code?: string })?.code === "23505") {
+      const existing = await latestCloseoutForProject(projectId, normalizedTerm);
+      if (existing) return { token: existing.token, expiresAt: existing.expiresAt };
+    }
+    throw e;
+  } finally {
+    await release();
+  }
 }
 
 /**
@@ -4043,19 +4324,40 @@ export async function discardCloseout(token: string, email: string): Promise<boo
   return true;
 }
 
+/**
+ * Best-effort cleanup of orphaned R2 objects after a DB write commits. Accepts raw
+ * object keys or internal `/api/img/<key>` URLs, skips external URLs, and verifies
+ * no live project or active upload request still references each key before deleting.
+ * Never throws, so a failed R2 delete never breaks a committed mutation.
+ */
+export async function cleanupOrphanedImages(keys: string[]): Promise<void> {
+  const rawKeys = [...new Set(keys.map(rawImageKey).filter((k): k is string => !!k))];
+  if (!rawKeys.length) return;
+  try {
+    const used = await query<{ k: string }>(
+      `SELECT k FROM unnest($1::text[]) AS k
+        WHERE EXISTS (SELECT 1 FROM projects WHERE k = ANY(images))
+           OR EXISTS (SELECT 1 FROM upload_requests WHERE status IN ('open', 'submitted') AND k = ANY(images))`,
+      [rawKeys]
+    );
+    const keep = new Set(used.map((r) => r.k));
+    for (const k of rawKeys) {
+      if (!keep.has(k)) {
+        try {
+          await deleteObject(k);
+        } catch {
+          /* orphan tolerated, never fail caller */
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("cleanupOrphanedImages failed", dbErrorFields(error));
+  }
+}
+
 /** Delete the stored screenshots of a removed request, except any key a project uses. */
 async function dropUnusedImages(keys: string[]): Promise<void> {
-  if (!keys.length) return;
-  const used = await query<{ k: string }>(
-    `SELECT DISTINCT k FROM projects, unnest(images) AS k WHERE k = ANY($1::text[])`,
-    [keys]
-  );
-  const keep = new Set(used.map((r) => r.k));
-  for (const k of keys) {
-    if (!keep.has(k)) {
-      try { await deleteObject(k); } catch { /* orphan tolerated, mirrors removeProject */ }
-    }
-  }
+  await cleanupOrphanedImages(keys);
 }
 
 /**
@@ -4101,17 +4403,24 @@ export async function editSubmittedCloseout(
   token: string,
   draft: unknown,
   submittedAt: string,
-  edited: readonly string[] = []
+  edited: readonly string[] = [],
+  expectedUpdatedAt?: string
 ): Promise<boolean> {
   await ensureUploadRequestsTable();
+  const params: unknown[] = [token, JSON.stringify(draft), submittedAt || null, [...edited]];
+  let updatedGuard = "";
+  if (expectedUpdatedAt) {
+    params.push(expectedUpdatedAt);
+    updatedGuard = ` AND date_trunc('milliseconds', coalesce(CASE WHEN to_jsonb(upload_requests) ? 'updated_at' THEN (to_jsonb(upload_requests)->>'updated_at')::timestamptz END, reviewed_at, submitted_at, created_at)) = date_trunc('milliseconds', $${params.length}::timestamptz)`;
+  }
   const rows = await query<{ token: string }>(
     `UPDATE upload_requests
         SET draft = $2::jsonb,
             lead_edited = ARRAY(SELECT DISTINCT unnest(lead_edited || $4::text[]))
       WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'
-        AND date_trunc('milliseconds', submitted_at) = $3::timestamptz
+        AND date_trunc('milliseconds', submitted_at) = $3::timestamptz${updatedGuard}
       RETURNING token`,
-    [token, JSON.stringify(draft), submittedAt || null, [...edited]]
+    params
   );
   return rows.length > 0;
 }
@@ -4157,6 +4466,17 @@ export async function claimLeadNotice(token: string): Promise<boolean> {
     [token]
   );
   return rows.length > 0;
+}
+
+/** Release a claimed lead notice when Resend fails, so a subsequent submit retries. */
+export async function releaseLeadNotice(token: string): Promise<void> {
+  await ensureUploadRequestsTable();
+  await query(
+    `UPDATE upload_requests
+        SET lead_notified_at = NULL, lead_notified_to = NULL
+      WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'`,
+    [token]
+  );
 }
 
 export interface CloseoutApply {
@@ -4215,12 +4535,31 @@ export async function approveCloseout(
 ): Promise<{ ok: true; projectId: string } | { ok: false; error: string }> {
   await ensureUploadRequestsTable();
   await ensureContributorsTable();
+  await ensurePersonRolesTable();
   const { client, release } = await acquireClient();
   let pending: string[] = [];
+  let previousProjectImages: string[] = [];
   let keys: string[] = [];
   let projectId = "";
   try {
     await client.query("BEGIN");
+    // Pre-lock the target project row (when existing/attach) BEFORE updating
+    // upload_requests so lock order stays projects -> upload_requests (matching
+    // mergeProjects and preventing AB-BA deadlocks).
+    if (target.kind === "existing" || target.kind === "attach") {
+      const preId =
+        target.kind === "attach"
+          ? target.projectId
+          : (
+              await client.query<{ project_id: string | null }>(
+                `SELECT project_id FROM upload_requests WHERE token = $1 AND kind = 'closeout' AND status = 'submitted'`,
+                [token]
+              )
+            ).rows[0]?.project_id;
+      if (preId) {
+        await client.query(`SELECT id FROM projects WHERE id = $1 FOR UPDATE`, [preId]);
+      }
+    }
     const claim = await client.query<{ project_id: string | null; term: string | null; images: string[]; org: string }>(
       `UPDATE upload_requests u
           SET status = 'approved', reviewed_at = now(), reviewed_by = $2
@@ -4236,7 +4575,7 @@ export async function approveCloseout(
     );
     const req = claim.rows[0];
     if (!req) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       return { ok: false, error: "Close-out not found, not awaiting sign-off, or resubmitted since you opened it — reload the page." };
     }
     pending = req.images ?? [];
@@ -4278,9 +4617,10 @@ export async function approveCloseout(
     );
     if (!cur.rows[0] || (target.kind !== "existing" && cur.rows[0].owner_org !== req.org)) {
       // Attach: the project vanished, or belongs to another team than the request.
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       return { ok: false, error: "That project no longer exists or belongs to another team." };
     }
+    previousProjectImages = cur.rows[0].images ?? [];
     let runs: Run[] = cur.rows[0].runs ?? [];
     let runsChanged = false;
     if (target.kind === "attach") {
@@ -4305,14 +4645,18 @@ export async function approveCloseout(
       if (next) { runs = next; runsChanged = true; }
     }
     if (runsChanged) {
-      await client.query(`UPDATE projects SET runs = $2::jsonb WHERE id = $1`, [projectId, JSON.stringify(cleanRuns(runs))]);
+      const cleaned = cleanRuns(runs);
+      await client.query(`UPDATE projects SET runs = $2::jsonb WHERE id = $1`, [projectId, JSON.stringify(cleaned)]);
+      await syncProjectPersonRoles(projectId, cleaned, client);
+    } else if (target.kind === "create") {
+      await syncProjectPersonRoles(projectId, cleanRuns(runs), client);
     }
     if (target.kind !== "existing") {
       await client.query(`UPDATE upload_requests SET project_id = $2 WHERE token = $1`, [token, projectId]);
     }
-    const allowed = new Set([...(cur.rows[0]?.images ?? []), ...pending]);
+    const allowed = new Set([...previousProjectImages, ...pending]);
     if (v.images.some((k) => !allowed.has(k))) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       return { ok: false, error: "An image is not part of this project or request." };
     }
     keys = [...new Set(v.images)].slice(0, UPLOAD_REQ_CAP);
@@ -4378,13 +4722,14 @@ export async function approveCloseout(
     }
     await client.query("COMMIT");
   } catch (e) {
-    await client.query("ROLLBACK");
+    await client.query("ROLLBACK").catch(() => {});
     throw e;
   } finally {
     await release();
   }
   const kept = new Set(keys);
-  for (const k of pending) if (!kept.has(k)) await deleteObject(k);
+  const removed = [...new Set([...pending, ...previousProjectImages])].filter((k) => !kept.has(k));
+  await cleanupOrphanedImages(removed);
   return { ok: true, projectId };
 }
 
@@ -4514,9 +4859,7 @@ export async function restorePublishPrompt(projectId: string): Promise<boolean> 
 // The edited wording of a topic one-pager, so a reload or a teammate sees the same
 // page. Admin-only, scoped to the saving admin's team. content: OnePagerContent.
 
-let onePagersEnsured = false;
-async function ensureOnePagersTable(): Promise<void> {
-  if (onePagersEnsured) return;
+const ensureOnePagersTable = createSchemaGuard("one_pagers", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS one_pagers (
        id          bigserial PRIMARY KEY,
@@ -4529,8 +4872,7 @@ async function ensureOnePagersTable(): Promise<void> {
        updated_at  timestamptz NOT NULL DEFAULT now()
      )`
   );
-  onePagersEnsured = true;
-}
+});
 
 
 type Scope = Pick<Actor, "isSuper" | "org">;
@@ -4845,9 +5187,7 @@ export async function backlogCounts(scope: {
 // project that comes back twice leaves both attempts — the history is the point,
 // since "this was rejected in January and again in May" is the signal a supervisor
 // needs and a single mutable row would erase.
-let pdCompletionEnsured = false;
-async function ensurePdCompletionTable(): Promise<void> {
-  if (pdCompletionEnsured) return;
+const ensurePdCompletionTable = createSchemaGuard("pd_completions", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS pd_completions (
        id           bigserial PRIMARY KEY,
@@ -4865,8 +5205,7 @@ async function ensurePdCompletionTable(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS idx_pd_completions_project
        ON pd_completions (project_id, created_at DESC)`
   );
-  pdCompletionEnsured = true;
-}
+});
 
 export interface PdCompletion {
   projectId: string;
@@ -4907,9 +5246,7 @@ export async function latestPdCompletions(
   );
 }
 
-let digestEnsured = false;
-async function ensureDigestTable(): Promise<void> {
-  if (digestEnsured) return;
+const ensureDigestTable = createSchemaGuard("digest_snapshots", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS digest_snapshots (
        id      bigserial PRIMARY KEY,
@@ -4918,8 +5255,7 @@ async function ensureDigestTable(): Promise<void> {
        sent_at timestamptz NOT NULL DEFAULT now()
      )`
   );
-  digestEnsured = true;
-}
+});
 
 /**
  * The previous run's backlog counts for this org, or null on the first ever run.
@@ -4963,9 +5299,7 @@ export async function saveDigestCounts(
 // The payload is a whitelisted subset (lib/suggest.ts), NOT a ProjectPatch. Nothing
 // in here can carry visibility, status or featured, so accepting a suggestion cannot
 // escalate privilege even if the reviewer skims.
-let suggestionsEnsured = false;
-async function ensureSuggestionsTable(): Promise<void> {
-  if (suggestionsEnsured) return;
+const ensureSuggestionsTable = createSchemaGuard("project_suggestions", async () => {
   await query(
     `CREATE TABLE IF NOT EXISTS project_suggestions (
        id           bigserial PRIMARY KEY,
@@ -4990,8 +5324,7 @@ async function ensureSuggestionsTable(): Promise<void> {
   // written is payload[field]. NULL = accepted before this was recorded (or the
   // record failed after the project write). Migration 016.
   await query(`ALTER TABLE project_suggestions ADD COLUMN IF NOT EXISTS applied jsonb`);
-  suggestionsEnsured = true;
-}
+});
 
 // status: 'pending' | 'accepted' | 'rejected' (declined, suggester emailed) |
 // 'dismissed' (declined as spam, nobody emailed) | 'withdrawn' (by the suggester;

@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { LoadState, PageTitle, SearchPicker, type PickerOption } from "@/components/ui";
 import { hasDraftFields, parseDraftNotes } from "@/lib/scoping-notes";
+import { httpUrl } from "@/lib/runs";
 import { LANES, REFINE_CHIPS, STEPS, airtableCardUrl, stageOf, type Lane, type Stage } from "@/lib/scoping-steps";
 
 interface Card {
@@ -360,17 +361,22 @@ export default function ScopingPage() {
     const toggleForm = () => { setRefining(null); setOpen(formOpen ? null : c.id); setOpenCard(c.id, true); };
     const toggleRefine = () => { setOpen(null); setRefining(refineOpen ? null : c.id); setOpenCard(c.id, true); };
 
+    const pdHref = httpUrl(c.pdLink);
+    const lastDraftHref = httpUrl(lastDraft?.draft);
+    const latestDraftHref = httpUrl(latest?.draft);
+    const airtableHref = httpUrl(airtableCardUrl(c.id));
+
     let primary: React.ReactNode = null;
     if (stage.primary === "draft") primary = <button type="button" className="btn btn-primary" aria-expanded={formOpen} onClick={toggleForm}>Draft with AI</button>;
-    else if (stage.primary === "refine" && lastDraft?.draft) primary = (
+    else if (stage.primary === "refine" && lastDraftHref) primary = (
       <>
-        <a className="btn btn-primary" href={lastDraft.draft} target="_blank" rel="noreferrer">Open draft ↗</a>
+        <a className="btn btn-primary" href={lastDraftHref} target="_blank" rel="noreferrer">Open draft ↗</a>
         <button type="button" className="btn btn-secondary" aria-expanded={refineOpen} onClick={toggleRefine}>Refine…</button>
       </>
     );
     else if (stage.primary === "retry" && latest) primary = <button type="button" className="btn btn-primary" onClick={() => retry(latest)}>Retry</button>;
-    else if (stage.primary === "open-pd" && c.pdLink) primary = <a className="btn btn-secondary" href={c.pdLink} target="_blank" rel="noreferrer">Open PD ↗</a>;
-    else if (stage.primary === "airtable") primary = <a className="btn btn-secondary" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Open in Airtable ↗</a>;
+    else if (stage.primary === "open-pd" && pdHref) primary = <a className="btn btn-secondary" href={pdHref} target="_blank" rel="noreferrer">Open PD ↗</a>;
+    else if (stage.primary === "airtable" && airtableHref) primary = <a className="btn btn-secondary" href={airtableHref} target="_blank" rel="noreferrer">Open in Airtable ↗</a>;
 
     const tick = (ok: boolean, label: string) => (
       <span className={ok ? "sc-in ok" : "sc-in"}>{ok ? "✓" : "○"} {label}</span>
@@ -407,8 +413,8 @@ export default function ScopingPage() {
             <div className="sc-links">
               {tick(c.hasNotes, "Meeting notes")}
               {tick(c.hasIntake, "Intake form")}
-              {c.pdLink && stage.primary !== "open-pd" && <a className="link" href={c.pdLink} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
-              {stage.primary !== "airtable" && <a className="link" href={airtableCardUrl(c.id)} target="_blank" rel="noreferrer">Airtable card ↗</a>}
+              {pdHref && stage.primary !== "open-pd" && <a className="link" href={pdHref} target="_blank" rel="noreferrer">Card&rsquo;s PD ↗</a>}
+              {stage.primary !== "airtable" && airtableHref && <a className="link" href={airtableHref} target="_blank" rel="noreferrer">Airtable card ↗</a>}
               {c.pdStatus && <span style={{ color: "var(--ink-3)" }}>Airtable: {c.pdStatus.replace(/^\d+\.\s*/, "")}</span>}
             </div>
 
@@ -418,14 +424,14 @@ export default function ScopingPage() {
                   <span className="sc-lbl">
                     {isRefine(latest) ? "Refinement" : "Draft"} · {when(latest.createdTime)}{latest.ignorePd ? " · PD ignored" : ""}
                   </span>
-                  {latest.draft && stage.primary !== "refine" && <a className="link" href={latest.draft} target="_blank" rel="noreferrer">Open ↗</a>}
+                  {latestDraftHref && stage.primary !== "refine" && <a className="link" href={latestDraftHref} target="_blank" rel="noreferrer">Open ↗</a>}
                 </div>
                 <DraftFacts req={latest} />
               </div>
             )}
 
-            {refineOpen && lastDraft?.draft && (
-              <RefineForm card={c} draftUrl={lastDraft.draft} onCancel={() => setRefining(null)} onDone={done(c.id)} />
+            {refineOpen && lastDraftHref && (
+              <RefineForm card={c} draftUrl={lastDraftHref} onCancel={() => setRefining(null)} onDone={done(c.id)} />
             )}
             {formOpen && <DraftForm card={c} onCancel={() => setOpen(null)} onDone={done(c.id)} />}
 
@@ -448,12 +454,15 @@ export default function ScopingPage() {
                   <div>
                     <span className="sc-lbl">History</span>
                     <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
-                      {reqs.slice(1).map((r) => (
-                        <li key={r.id}>
-                          {when(r.createdTime)} · {isRefine(r) ? "Refinement" : "Draft"} · {r.status}
-                          {r.draft && <> · <a className="link" href={r.draft} target="_blank" rel="noreferrer">open ↗</a></>}
-                        </li>
-                      ))}
+                      {reqs.slice(1).map((r) => {
+                        const draftHref = httpUrl(r.draft);
+                        return (
+                          <li key={r.id}>
+                            {when(r.createdTime)} · {isRefine(r) ? "Refinement" : "Draft"} · {r.status}
+                            {draftHref && <> · <a className="link" href={draftHref} target="_blank" rel="noreferrer">open ↗</a></>}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 )}

@@ -12,6 +12,7 @@ import {
   submitCloseout,
   getProjectAdmin,
   claimLeadNotice,
+  releaseLeadNotice,
   getProgramLeads,
   listContributors,
 } from "@/lib/db";
@@ -117,21 +118,30 @@ export async function POST(
         })
       : null;
     // Tell the chosen lead it is waiting. claimLeadNotice stops a reopen → resubmit
-    // loop from emailing the lead each time.
+    // loop from emailing the lead each time; release the claim if Resend fails so
+    // lead notifications aren't permanently suppressed.
     let leadEmailed = false;
     if (ctx && r.draft.programLead && (await claimLeadNotice(token).catch(() => false))) {
-      leadEmailed = (
-        await sendWrapUpNotice({
-          kind: "submitted",
-          to: r.draft.programLead,
-          url: `${base}/admin/closeout/${encodeURIComponent(token)}`,
-          projectTitle: ctx.projectTitle,
-          term: row.term,
-          toName: ctx.leadName,
-          fromName: ctx.pmName,
-          summary: ctx.summary,
-        })
-      ).sent;
+      try {
+        leadEmailed = (
+          await sendWrapUpNotice({
+            kind: "submitted",
+            to: r.draft.programLead,
+            url: `${base}/admin/closeout/${encodeURIComponent(token)}`,
+            projectTitle: ctx.projectTitle,
+            term: row.term,
+            toName: ctx.leadName,
+            fromName: ctx.pmName,
+            summary: ctx.summary,
+          })
+        ).sent;
+      } catch (e) {
+        console.error("submit emails: lead send threw", e instanceof Error ? e.message : e);
+        leadEmailed = false;
+      }
+      if (!leadEmailed) {
+        await releaseLeadNotice(token).catch(() => {});
+      }
     }
     // The PM's receipt, on every submit: a resubmit after a send-back is a new hand-off.
     let receiptEmailed = false;

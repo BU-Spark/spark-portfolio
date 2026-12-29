@@ -1,4 +1,4 @@
-# Apply reviewers' answers on Atlas `data-conflict` issues to the PRODUCTION database.
+# Apply reviewers' answers on Atlas `data-conflict` / `data-cleanup` issues to the PRODUCTION database.
 #
 # A reviewer comments on an import issue ("keep Relay Fund as the title"); this asks
 # Claude what was decided, validates it in code (scripts/issue-bot/answer.mjs: column
@@ -40,9 +40,10 @@ jobs:
   answer:
     if: >-
       github.event.issue.pull_request == null &&
-      contains(github.event.issue.labels.*.name, 'data-conflict') &&
+      (contains(github.event.issue.labels.*.name, 'data-conflict') || contains(github.event.issue.labels.*.name, 'data-cleanup')) &&
       github.event.comment.user.type != 'Bot' &&
-      (github.event.comment.user.id == 126300160 || github.event.comment.user.id == 221450008)
+      (github.event.comment.user.id == 126300160 || github.event.comment.user.id == 221450008) &&
+      (github.event.sender.id == 126300160 || github.event.sender.id == 221450008)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

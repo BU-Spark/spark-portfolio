@@ -22,7 +22,7 @@
 // already knew. signIn/signOut are standalone and need no provider.
 import { signIn, signOut } from "next-auth/react";
 
-const ACCENT = "#0fa392";
+const ACCENT_TEXT = "#0a8576";
 
 const linkStyle: React.CSSProperties = {
   fontFamily: "var(--mono)",
@@ -53,7 +53,7 @@ export default function AuthStrip({ email }: { email?: string | null }) {
           fontSize: 11,
           letterSpacing: "0.06em",
           textTransform: "uppercase",
-          color: ACCENT,
+          color: ACCENT_TEXT,
           whiteSpace: "nowrap",
         }}
         title={`Signed in as ${email}. You can see projects that aren't public yet.`}

@@ -16,14 +16,25 @@ export function safeCallback(
   fallback = "/"
 ): string {
   if (!raw) return fallback;
-  // Protocol-relative ("//evil.com") inherits the page protocol and would parse as
-  // plausible; reject before parsing.
-  if (raw.startsWith("//")) return fallback;
-  if (raw.startsWith("/")) return raw;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  // Protocol-relative ("//evil.com") and backslash-normalized ("/\evil.com", "\\evil.com")
+  // paths inherit the page protocol or normalize off-origin in browsers; reject before parsing.
+  if (
+    raw.startsWith("/\\") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    trimmed.startsWith("\\")
+  ) {
+    return fallback;
+  }
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) return fallback;
   try {
-    const u = new URL(raw, origin);
-    if (u.origin !== origin) return fallback;
-    return `${u.pathname}${u.search}` || fallback;
+    const base = new URL(origin);
+    const u = new URL(trimmed, base);
+    if (u.origin !== base.origin) return fallback;
+    if (u.pathname.startsWith("//")) return fallback;
+    return `${u.pathname}${u.search}${u.hash}` || fallback;
   } catch {
     return fallback;
   }

@@ -113,18 +113,31 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ token:
   if (c.request.status !== "submitted") {
     return Response.json({ error: "This close-out is not waiting on sign-off." }, { status: 409 });
   }
-  let body: { fields?: unknown; submittedAt?: unknown };
+  let body: { fields?: unknown; submittedAt?: unknown; expectedUpdatedAt?: unknown };
   try {
     body = (await req.json()) ?? {};
   } catch {
     return Response.json({ error: "Invalid body" }, { status: 400 });
   }
+  const expectedUpdatedAt =
+    typeof body.expectedUpdatedAt === "string" && body.expectedUpdatedAt.trim()
+      ? body.expectedUpdatedAt.trim()
+      : undefined;
+  if (expectedUpdatedAt && !Number.isFinite(Date.parse(expectedUpdatedAt))) {
+    return Response.json({ error: "Invalid expectedUpdatedAt timestamp." }, { status: 400 });
+  }
   const f = body.fields && typeof body.fields === "object" ? (body.fields as Record<string, unknown>) : {};
   const patch = Object.fromEntries(LEAD_EDITABLE.filter((k) => k in f).map((k) => [k, f[k]]));
   const next = coerceDraft({ ...c.draft, ...patch });
   // Recorded so a send-back can show the PM which fields the lead changed.
-  const ok = await editSubmittedCloseout(token, next, typeof body.submittedAt === "string" ? body.submittedAt : "", leadEditedKeys(c.draft, next));
-  if (!ok) return Response.json({ error: "The PM changed this close-out since you opened it — reload." }, { status: 409 });
+  const ok = await editSubmittedCloseout(
+    token,
+    next,
+    typeof body.submittedAt === "string" ? body.submittedAt : "",
+    leadEditedKeys(c.draft, next),
+    expectedUpdatedAt
+  );
+  if (!ok) return Response.json({ error: "This close-out changed since you opened it — reload." }, { status: 409 });
   return Response.json({ ok: true });
 }
 

@@ -11,6 +11,7 @@ const db = {
   submitUploadRequest: vi.fn<Fn>(),
   getProjectAdmin: vi.fn<Fn>(async () => ({ title: "Client: App", blurb: "Old", runs: [{ term: "Fall 2026", pm: "A. Rivera" }] })),
   claimLeadNotice: vi.fn<Fn>(async () => true),
+  releaseLeadNotice: vi.fn<Fn>(async () => {}),
   getProgramLeads: vi.fn<Fn>(async () => [{ name: "J. Okafor", email: "lead@bu.edu" }]),
   listContributors: vi.fn<Fn>(async () => []),
 };

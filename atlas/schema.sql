@@ -198,3 +198,14 @@ ALTER TABLE users ADD CONSTRAINT users_pkey PRIMARY KEY (id);
 ALTER TABLE users ADD CONSTRAINT users_org_chk CHECK ((org = ANY (ARRAY['spark'::text, 'cds'::text])));
 CREATE UNIQUE INDEX users_email_lower_key ON public.users USING btree (lower(email));
 
+CREATE TABLE IF NOT EXISTS pd_completions (
+  id serial PRIMARY KEY,
+  project_id text REFERENCES projects(id) ON DELETE CASCADE,
+  org text NOT NULL DEFAULT 'spark'::text,
+  accepted boolean NOT NULL DEFAULT false,
+  pd_url text,
+  checked_at timestamp with time zone NOT NULL DEFAULT now(),
+  details jsonb NOT NULL DEFAULT '{}'::jsonb
+);
+CREATE INDEX IF NOT EXISTS idx_pd_completions_project ON public.pd_completions USING btree (project_id, checked_at DESC);
+

@@ -13,7 +13,7 @@ import {
 } from "./project";
 import { courseLabel } from "./data";
 import type { Project, FacetCounts } from "./types";
-import type { InitialFilters } from "./filters";
+import { serializeFilterParams, type InitialFilters } from "./filters";
 
 // --- Discipline color coding -------------------------------------------------
 // Definitions live in the pure lib/colors module (so server components can call
@@ -34,6 +34,7 @@ export function Thumb({
   label = true,
   badgeField = "discipline",
   courseNames,
+  priority = false,
 }: {
   project: Project;
   ratio?: string;
@@ -42,6 +43,8 @@ export function Thumb({
   badgeField?: "discipline" | "course" | "program";
   /** GallerySettings.courseNames, so a "program" badge uses the edited names. */
   courseNames?: Record<string, string>;
+  /** Eagerly load the first visible cover; lazy-load everything else. */
+  priority?: boolean;
 }) {
   const pd = primaryDiscipline(project);
   const color = disciplineColor(pd);
@@ -128,6 +131,8 @@ export function Thumb({
         <img
           src={cover}
           alt={project.title}
+          loading={priority ? "eager" : "lazy"}
+          decoding="async"
           style={{
             width: "100%",
             height: "100%",
@@ -382,17 +387,16 @@ export function useFilters(
       return;
     }
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams();
-    const q = query.trim();
-    if (q) params.set("q", q);
-    if (disciplines.size) params.set("discipline", [...disciplines].join(","));
-    if (programs.size) params.set("program", [...programs].join(","));
-    if (clientTypes.size)
-      params.set("clientType", [...clientTypes].join(","));
-    if (terms.size) params.set("term", [...terms].join(","));
-    if (topics.size) params.set("topic", [...topics].join(","));
-    if (sort !== "term") params.set("sort", sort);
-    if (view && view !== "grid") params.set("view", view);
+    const params = serializeFilterParams({
+      query,
+      disciplines: [...disciplines],
+      programs: [...programs],
+      clientTypes: [...clientTypes],
+      terms: [...terms],
+      topics: [...topics],
+      sort,
+      view,
+    });
     const qs = params.toString();
     const url = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(window.history.state, "", url);

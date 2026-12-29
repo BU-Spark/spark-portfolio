@@ -116,8 +116,18 @@ async function start(req: Request) {
       if (!expired || (await reviveSelfStarted(latest.token, email))) return back(req, `/contribute/${latest.token}`);
     }
     if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
-    const token = await createSelfStartedCloseout({ projectId: decision.project.id, org, term, startedBy: email, proposed: null });
-    return back(req, `/contribute/${token}`);
+    try {
+      const token = await createSelfStartedCloseout({ projectId: decision.project.id, org, term, startedBy: email, proposed: null });
+      return back(req, `/contribute/${token}`);
+    } catch (e) {
+      // Concurrent duplicate insert hit a partial unique index on (project_id, term):
+      // redirect to the existing open/submitted close-out instead of 500-ing.
+      if ((e as { code?: string })?.code === "23505") {
+        const existing = await latestCloseoutForProject(decision.project.id, term);
+        if (existing) return back(req, `/contribute/${existing.token}`);
+      }
+      throw e;
+    }
   }
 
   const mine = (await listOpenSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
@@ -125,12 +135,20 @@ async function start(req: Request) {
   const expired = (await listExpiredSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
   if (expired && (await reviveSelfStarted(expired.token, email))) return back(req, `/contribute/${expired.token}`);
   if ((await countRecentSelfStarts(email)) >= DAILY_STARTS) return fail(req, "busy");
-  const token = await createSelfStartedCloseout({
-    projectId: null,
-    org,
-    term,
-    startedBy: email,
-    proposed: { title: input.name, pdUrl: input.pdUrl, ...(confirmed ? { matchId: confirmed.id } : {}) },
-  });
-  return back(req, `/contribute/${token}`);
+  try {
+    const token = await createSelfStartedCloseout({
+      projectId: null,
+      org,
+      term,
+      startedBy: email,
+      proposed: { title: input.name, pdUrl: input.pdUrl, ...(confirmed ? { matchId: confirmed.id } : {}) },
+    });
+    return back(req, `/contribute/${token}`);
+  } catch (e) {
+    if ((e as { code?: string })?.code === "23505") {
+      const existing = (await listOpenSelfStarted(email, term, org)).find((r) => sameProposed(r.proposed?.title ?? "", input.name));
+      if (existing) return back(req, `/contribute/${existing.token}`);
+    }
+    throw e;
+  }
 }

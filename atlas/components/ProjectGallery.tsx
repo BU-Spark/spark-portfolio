@@ -11,7 +11,7 @@
 //      is the intended empty state.
 //   2. Tiles are buttons. They were plain <img>, so there was no way to see a
 //      screenshot at full size — the thing a screenshot exists for.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { emptyCoverBackground } from "@/lib/colors";
 import DisciplineArt from "@/components/DisciplineArt";
 
@@ -31,8 +31,14 @@ export default function ProjectGallery({
 }) {
   const urls = (images ?? []).filter((u): u is string => !!u);
   const [open, setOpen] = useState<number | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null);
 
-  const close = useCallback(() => setOpen(null), []);
+  const close = useCallback(() => {
+    setOpen(null);
+    const trigger = lastTriggerRef.current;
+    if (trigger) requestAnimationFrame(() => trigger.focus());
+  }, []);
   const step = useCallback(
     (delta: number) =>
       setOpen((i) => (i === null ? null : (i + delta + urls.length) % urls.length)),
@@ -43,6 +49,7 @@ export default function ProjectGallery({
   // works no matter what the click landed on.
   useEffect(() => {
     if (open === null) return;
+    closeBtnRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
       else if (e.key === "ArrowRight") step(1);
@@ -94,7 +101,10 @@ export default function ProjectGallery({
     <button
       key={url}
       type="button"
-      onClick={() => setOpen(index)}
+      onClick={(e) => {
+        lastTriggerRef.current = e.currentTarget;
+        setOpen(index);
+      }}
       title="Click to view full size"
       style={{
         display: "block",
@@ -149,10 +159,98 @@ export default function ProjectGallery({
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            padding: 28,
+            padding: "64px 56px 56px",
             cursor: "zoom-out",
           }}
         >
+          <button
+            ref={closeBtnRef}
+            type="button"
+            aria-label="Close lightbox"
+            onClick={(e) => {
+              e.stopPropagation();
+              close();
+            }}
+            style={{
+              position: "fixed",
+              top: 16,
+              right: 16,
+              zIndex: 1001,
+              width: 44,
+              height: 44,
+              borderRadius: "50%",
+              border: "1px solid rgba(255,255,255,0.28)",
+              background: "rgba(16,19,22,0.78)",
+              color: "#fff",
+              fontSize: 20,
+              lineHeight: 1,
+              cursor: "pointer",
+              display: "grid",
+              placeItems: "center",
+            }}
+          >
+            ✕
+          </button>
+          {urls.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="Previous screenshot"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  step(-1);
+                }}
+                style={{
+                  position: "fixed",
+                  left: 14,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  zIndex: 1001,
+                  width: 44,
+                  height: 44,
+                  borderRadius: "50%",
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  background: "rgba(16,19,22,0.78)",
+                  color: "#fff",
+                  fontSize: 24,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                aria-label="Next screenshot"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  step(1);
+                }}
+                style={{
+                  position: "fixed",
+                  right: 14,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  zIndex: 1001,
+                  width: 44,
+                  height: 44,
+                  borderRadius: "50%",
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  background: "rgba(16,19,22,0.78)",
+                  color: "#fff",
+                  fontSize: 24,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  display: "grid",
+                  placeItems: "center",
+                }}
+              >
+                ›
+              </button>
+            </>
+          )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={urls[open]}
@@ -177,10 +275,11 @@ export default function ProjectGallery({
                 color: "#fff",
                 font: "12.5px/1 var(--mono, ui-monospace), monospace",
                 letterSpacing: "0.08em",
-                opacity: 0.75,
+                opacity: 0.85,
+                whiteSpace: "nowrap",
               }}
             >
-              {open + 1} / {urls.length} — ← → to move, Esc to close
+              {open + 1} / {urls.length}
             </div>
           )}
         </div>

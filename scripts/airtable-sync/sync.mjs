@@ -22,10 +22,28 @@ const FIELDS = {
   clientOrg: "Client Org", pmEmail: "PM Email", status: "Status", current: "Current Semester",
 };
 const STATUS = { pending: "Pending", active: "Active", in_review: "In Review", complete: "Complete" };
+const FETCH_TIMEOUT_MS = 30_000;
+const MAX_RETRIES = 4;
 
 export function currentTerm(d) {
   const m = d.getUTCMonth() + 1, y = d.getUTCFullYear();
   return m >= 8 ? `Fall ${y}` : m >= 5 ? `Summer ${y}` : `Spring ${y}`;
+}
+
+// Fail closed before any Airtable write or PRUNE=1 deletion when the export is
+// empty or malformed (e.g. transient worker/DB fault returning `[]`).
+export function assertValidProjects(projects) {
+  if (!Array.isArray(projects) || projects.length === 0) {
+    throw new Error("Atlas export returned no projects; aborting before any Airtable writes or prunes");
+  }
+}
+
+export function retryDelayMs(attempt, retryAfterHeader = null) {
+  if (retryAfterHeader != null) {
+    const secs = Number(retryAfterHeader);
+    if (Number.isFinite(secs) && secs >= 0) return Math.min(30_000, Math.round(secs * 1000));
+  }
+  return Math.min(30_000, 1000 * (2 ** attempt));
 }
 
 // rows: export rows. existing: Map atlasId -> { status }. names: FIELDS key -> actual Airtable field name.
@@ -65,6 +83,14 @@ function selfCheck() {
   assert.deepEqual(
     prunable([{ recId: "1", atlasId: "a" }, { recId: "2", atlasId: "" }, { recId: "3", atlasId: "zzz" }], new Set(["a"])).map((r) => r.recId),
     ["2", "3"], "keeps Atlas rows, prunes blank and unknown ids");
+  assert.throws(() => assertValidProjects([]), /no projects/);
+  assert.throws(() => assertValidProjects(null), /no projects/);
+  assert.throws(() => assertValidProjects(undefined), /no projects/);
+  assert.doesNotThrow(() => assertValidProjects([{ id: "a" }]));
+  assert.equal(retryDelayMs(0), 1000);
+  assert.equal(retryDelayMs(1), 2000);
+  assert.equal(retryDelayMs(2), 4000);
+  assert.equal(retryDelayMs(0, "3"), 3000);
   assert.equal(currentTerm(new Date("2026-09-26")), "Fall 2026");
   assert.equal(currentTerm(new Date("2026-06-01")), "Summer 2026");
   assert.equal(currentTerm(new Date("2026-02-01")), "Spring 2026");
@@ -87,8 +113,32 @@ function selfCheck() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function fetchWithRetry(url, init = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      if ((res.status === 429 || res.status >= 500) && attempt < MAX_RETRIES) {
+        const wait = retryDelayMs(attempt, res.headers.get("retry-after"));
+        await res.body?.cancel?.().catch(() => {});
+        await sleep(wait);
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (attempt >= MAX_RETRIES) throw err;
+      await sleep(retryDelayMs(attempt));
+    }
+  }
+  throw lastErr;
+}
+
 async function airtable(path, init = {}) {
-  const res = await fetch(`https://api.airtable.com${path}`, {
+  const res = await fetchWithRetry(`https://api.airtable.com${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${process.env.AIRTABLE_TOKEN}`, "Content-Type": "application/json", ...(init.headers || {}) },
   });
@@ -111,9 +161,12 @@ async function main() {
   const origin = (process.env.ATLAS_ORIGIN || "https://atlas.buspark.io").replace(/\/$/, "");
   const dry = !!process.env.DRY_RUN;
 
-  const exp = await fetch(`${origin}/api/ops/airtable-export`, { headers: { Authorization: `Bearer ${process.env.DIGEST_TOKEN}` } });
+  const exp = await fetchWithRetry(`${origin}/api/ops/airtable-export`, {
+    headers: { Authorization: `Bearer ${process.env.DIGEST_TOKEN}` },
+  });
   if (!exp.ok) throw new Error(`Atlas export -> ${exp.status}`);
   const { projects } = await exp.json();
+  assertValidProjects(projects);
   console.log(`Atlas: ${projects.length} projects`);
 
   const { tables } = await airtable(`/v0/meta/bases/${base}/tables`);
@@ -150,16 +203,8 @@ async function main() {
   const toPrune = prunable(allRecords, new Set(projects.map((p) => p.id)));
   if (process.env.PRUNE) console.log(`prune: ${toPrune.length} rows not in Atlas`);
   if (dry) { console.log("DRY_RUN: nothing written"); return; }
-  if (process.env.PRUNE) {
-    for (let i = 0; i < toPrune.length; i += 10) {
-      const q = new URLSearchParams();
-      for (const r of toPrune.slice(i, i + 10)) q.append("records[]", r.recId);
-      await airtable(`/v0/${base}/${table.id}?${q}`, { method: "DELETE" });
-      await sleep(220);
-    }
-    console.log(`pruned ${toPrune.length} rows`);
-  }
 
+  // Run upserts BEFORE prunes so a mid-run failure never leaves Airtable missing rows.
   for (let i = 0; i < records.length; i += 10) {
     await airtable(`/v0/${base}/${table.id}`, {
       method: "PATCH",
@@ -168,6 +213,17 @@ async function main() {
     await sleep(220); // Airtable allows 5 requests/second per base
   }
   console.log(`wrote ${records.length} rows`);
+
+  if (process.env.PRUNE) {
+    assertValidProjects(projects);
+    for (let i = 0; i < toPrune.length; i += 10) {
+      const q = new URLSearchParams();
+      for (const r of toPrune.slice(i, i + 10)) q.append("records[]", r.recId);
+      await airtable(`/v0/${base}/${table.id}?${q}`, { method: "DELETE" });
+      await sleep(220);
+    }
+    console.log(`pruned ${toPrune.length} rows`);
+  }
 }
 
 if (process.argv.includes("--self-check")) selfCheck();
