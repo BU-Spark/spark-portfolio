@@ -209,8 +209,8 @@ select[multiple].fld {
   border-color: #16191c;
 }
 .spark-chip-filter {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--teal-deep);
+  color: var(--teal-deep);
   font-weight: 600;
 }
 .spark-sheet-grab {
@@ -236,7 +236,7 @@ select[multiple].fld {
 .spark-sheet-act {
   background: none;
   border: none;
-  color: var(--accent);
+  color: var(--teal-deep);
   font-family: var(--mono);
   font-size: 13px;
   cursor: pointer;
@@ -250,7 +250,7 @@ select[multiple].fld {
   height: 48px;
   border: none;
   border-radius: 12px;
-  background: var(--accent);
+  background: var(--teal-deep);
   color: #fff;
   font-family: var(--display);
   font-weight: 600;
@@ -295,7 +295,7 @@ select[multiple].fld {
     border-radius: 8px 8px 0 0;
   }
   .spark-filters-toggle > span:last-child {
-    color: #9a9a9a;
+    color: #666b70;
     font-size: 13px;
     transition: transform 0.15s ease;
   }
@@ -370,6 +370,14 @@ select[multiple].fld {
   .spark-sortsel,
   .spark-viewtoggle {
     display: none !important;
+  }
+
+  /* Prevent iOS Safari auto-zoom on focus (< 16px triggers zoom). */
+  .spark-search-input,
+  .fld,
+  .taginput input,
+  .atlas .pm-chip.add {
+    font-size: 16px !important;
   }
 
   /* Quick-filter chip rail. */

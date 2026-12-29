@@ -91,7 +91,7 @@ export default async function ProjectPage({
     creator: { "@type": "Organization", name: "BU Spark!" },
     keywords: projectDisciplines(project).join(", "),
   };
-  const jsonLdHtml = JSON.stringify(jsonLd);
+  const jsonLdHtml = JSON.stringify(jsonLd).replace(/</g, "\\u003c");
 
   return (
     <>

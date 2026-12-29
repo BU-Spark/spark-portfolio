@@ -2,16 +2,17 @@
 // immutable cache header (Vercel's CDN caches it, so the bucket is hit once).
 // Keeps the bucket private — no public-read policy needed.
 import { getObject, S3ConfigError } from "@/lib/s3";
+import { parseImageObjectKey } from "@/lib/upload";
 
 export async function GET(
   _req: Request,
   { params }: { params: Promise<{ key: string[] }> }
 ) {
   const { key } = await params;
-  const objectKey = key.map(decodeURIComponent).join("/");
-  // Only serve project image objects — never repurpose this proxy to stream
-  // arbitrary bucket keys (future private assets, exports, etc.).
-  if (!objectKey.startsWith("projects/")) {
+  // Strictly validate the object key against `projects/<uuid>.<ext>` before
+  // touching storage, blocking decodeURIComponent path traversal and arbitrary keys.
+  const objectKey = parseImageObjectKey(key);
+  if (!objectKey) {
     return new Response("Not found", { status: 404 });
   }
   // getObject deliberately rethrows S3ConfigError rather than returning null, so
@@ -44,6 +45,8 @@ export async function GET(
     headers: {
       "Content-Type": obj.contentType,
       "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
     },
   });
 }

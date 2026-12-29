@@ -104,11 +104,16 @@ export default function PeoplePage() {
           padding: 13px 16px; border-bottom: 1px solid var(--line-soft); color: var(--ink); text-decoration: none; }
         .pe-row:last-child { border-bottom: 0; }
         .pe-add { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 12px; align-items: end; }
+        .pe-filters { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; align-items: end; margin-bottom: 12px; max-width: 720px; }
         @media (max-width: 1100px) {
           .pe-list { display: block; }
           .pe-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 6px; }
           .pe-row > :last-child { display: none; }
           .pe-add { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 600px) {
+          .pe-filters { grid-template-columns: 1fr; }
+          .pe-row { grid-template-columns: 1fr; }
         }
       `}</style>
       <PageTitle
@@ -121,7 +126,7 @@ export default function PeoplePage() {
         }
       />
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) 240px", gap: 12, alignItems: "end", marginBottom: 12, maxWidth: 720 }}>
+      <div className="pe-filters">
         <div style={field}>
           <label htmlFor="pe-q" style={monoLabel}>Search</label>
           <input id="pe-q" type="search" className="fld" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, email or other name" />

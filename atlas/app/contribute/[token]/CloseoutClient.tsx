@@ -26,6 +26,8 @@ import WrapUpSummary from "./WrapUpSummary";
 const MAX_TEAM = 40; // LIMITS.contributors
 const MAX_CLIENTS = 10; // LIMITS.clientContacts
 const SAVE_DELAY = 1200;
+const MAX_RETRY_ATTEMPTS = 4;
+const MAX_RETRY_DELAY = 30_000;
 const RESCUE_KEY = "wrap-up-rescue";
 
 const blankRow = (): CloseoutContributor => ({ firstName: "", lastName: "", githubUsername: "", email: "" });
@@ -207,6 +209,7 @@ export default function CloseoutClient({
   };
   const ver = useRef(0);
   const savedVer = useRef(0);
+  const retryCount = useRef(0);
   const inflight = useRef<Promise<void> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const live = useRef(true); // open and not gone: autosave may run
@@ -245,13 +248,15 @@ export default function CloseoutClient({
   }, []);
 
   // ── Autosave ─────────────────────────────────────────────────────────────
-  const saveNow = useCallback(async (): Promise<void> => {
+  const saveNow = useCallback(async (manual = false): Promise<void> => {
+    if (manual) retryCount.current = 0;
     if (timer.current) clearTimeout(timer.current);
     if (inflight.current) await inflight.current;
     if (!live.current || ver.current === savedVer.current) return;
     const v = ver.current;
     const body = draftRef.current;
     setSave({ kind: "saving" });
+    let failed = false;
     const run = (async () => {
       try {
         const res = await fetch(`${endpoint}/draft`, {
@@ -264,18 +269,42 @@ export default function CloseoutClient({
         takeLead(data);
         if (!res.ok) throw new Error(data.error || `Not saved (error ${res.status}).`);
         savedVer.current = v;
+        retryCount.current = 0;
         if (ver.current === v && Array.isArray(data.problems)) setProblems(data.problems);
         setSave({ kind: "saved", at: new Date() });
       } catch (e) {
+        failed = true;
+        retryCount.current += 1;
         setSave({ kind: "error", error: e instanceof Error ? e.message : "Not saved." });
       }
     })();
     inflight.current = run;
     await run;
     inflight.current = null;
-    // Typed while it was saving: go again.
-    if (live.current && ver.current !== savedVer.current) timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
+    if (!live.current || ver.current === savedVer.current) return;
+    if (failed) {
+      // Exponential backoff capped at MAX_RETRY_ATTEMPTS so offline tabs don't spin in a tight loop.
+      if (retryCount.current <= MAX_RETRY_ATTEMPTS) {
+        const delay = Math.min(SAVE_DELAY * 2 ** retryCount.current, MAX_RETRY_DELAY);
+        timer.current = setTimeout(() => void saveNow(), delay);
+      }
+    } else {
+      // Typed while it was saving: go again.
+      timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
+    }
   }, [endpoint, markGone]);
+
+  // Resume autosave automatically when the browser regains connectivity.
+  useEffect(() => {
+    const onOnline = () => {
+      if (live.current && ver.current !== savedVer.current) {
+        retryCount.current = 0;
+        void saveNow();
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [saveNow]);
 
   // Leaving (tab close, back, or a link inside the app): send what's unsaved.
   useEffect(() => {
@@ -297,19 +326,26 @@ export default function CloseoutClient({
     };
   }, [endpoint]);
 
-  // A failing save is the one case where leaving loses work: ask first.
+  // Warn before unloading whenever edits are unsaved, in flight, or failed to save.
   useEffect(() => {
-    if (save.kind !== "error") return;
-    const h = (e: BeforeUnloadEvent) => e.preventDefault();
+    if (status !== "open" || save.kind === "gone") return;
+    const h = (e: BeforeUnloadEvent) => {
+      if (ver.current !== savedVer.current || save.kind === "saving" || save.kind === "error") {
+        e.preventDefault();
+      }
+    };
     window.addEventListener("beforeunload", h);
     return () => window.removeEventListener("beforeunload", h);
-  }, [save.kind]);
+  }, [status, save.kind]);
 
   // Editing a field clears ITS problems; the rest wait for the save's answer.
   const set = useCallback(<K extends keyof CloseoutDraft>(k: K, v: CloseoutDraft[K], clear: string = k) => {
-    setDraft((d) => ({ ...d, [k]: v }));
+    const next = { ...draftRef.current, [k]: v };
+    draftRef.current = next;
+    setDraft(next);
     setProblems((ps) => ps.filter((p) => !(p.field === clear || p.field.startsWith(`${clear}.`))));
     ver.current += 1;
+    retryCount.current = 0;
     if (timer.current) clearTimeout(timer.current);
     if (live.current) timer.current = setTimeout(() => void saveNow(), SAVE_DELAY);
   }, [saveNow]);
@@ -403,7 +439,7 @@ export default function CloseoutClient({
     : save.kind === "error" ? (
       <span style={{ color: "var(--red-ink)" }}>
         Not saved. Your edits are still here.{" "}
-        <button type="button" className="pm-tlink" onClick={() => void saveNow()}>Try again</button>
+        <button type="button" className="pm-tlink" onClick={() => void saveNow(true)}>Try again</button>
       </span>
     )
     : save.kind === "gone" ? <span style={{ color: "var(--amber-ink)" }}>{save.kept ? "Saved on this device" : "Not saved"}</span>
@@ -556,8 +592,11 @@ export default function CloseoutClient({
                   type="button"
                   className="btn btn-primary"
                   onClick={() => {
-                    setDraft((d) => ({ ...d, ...rescue.draft }));
+                    const next = { ...draftRef.current, ...rescue.draft };
+                    draftRef.current = next;
+                    setDraft(next);
                     ver.current += 1;
+                    retryCount.current = 0;
                     try { localStorage.removeItem(RESCUE_KEY); } catch { /* ignore */ }
                     setRescue(null);
                     timer.current = setTimeout(() => void saveNow(), 50);
@@ -887,10 +926,8 @@ export default function CloseoutClient({
                 `Waiting for ${plural(uploads, "upload")} to finish.`
               ) : required.length > 0 ? (
                 <>
-                  <span className="pm-phone">{plural(required.length, "Required field")} left</span>
-                  <span className="pm-desk">
-                    {plural(required.length, "Required field")} left: {anchorList(required)}. Heads-ups won&rsquo;t stop you sending.
-                  </span>
+                  {plural(required.length, "Required field")} left: {anchorList(required)}.{" "}
+                  <span className="pm-desk">Heads-ups won&rsquo;t stop you sending.</span>
                 </>
               ) : (
                 <>

@@ -32,6 +32,15 @@
   padding: 24px 14px; display: flex; flex-direction: column; gap: 4px;
   background: var(--teal-ink); color: var(--rail-text); font: 500 14px var(--body);
 }
+.spark-control .rail-bar { display: contents; }
+.spark-control .rail-drawer { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; }
+.spark-control .rail-menu-btn {
+  display: none; align-items: center; gap: 6px; height: 38px; padding: 0 12px;
+  border-radius: 6px; border: 1px solid rgba(255, 255, 255, .24);
+  background: rgba(255, 255, 255, .08); color: #fff;
+  font: 500 12px var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer;
+}
+.spark-control .rail-menu-btn:focus-visible { outline-color: var(--teal); }
 .spark-control .rail-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px 26px; text-decoration: none; color: #fff; }
 .spark-control .rail-logo {
   display: inline-flex; padding: 5px 7px; background: var(--rail-tile);
@@ -151,6 +160,42 @@
   .spark-control .rail-out { font: 500 9px var(--mono); letter-spacing: .06em; text-transform: uppercase; margin: 0; }
   .spark-control .content { padding: 28px; }
   .spark-control .sc-topbar { padding: 28px 28px 0; }
+}
+
+/* ---------- Phone: compact sticky top bar + collapsible drawer ---------- */
+@media (max-width: 760px) {
+  .spark-control { --rail-w: 0px; }
+  .spark-control.app { display: flex; flex-direction: column; min-height: 100vh; }
+  .spark-control .rail {
+    position: sticky; top: 0; z-index: 50; height: auto; width: 100%;
+    padding: 10px 16px; gap: 0; overflow: visible;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+  }
+  .spark-control .rail-bar { display: flex; align-items: center; justify-content: space-between; width: 100%; }
+  .spark-control .rail-brand { justify-content: flex-start; padding: 0; }
+  .spark-control .rail-word { display: inline; }
+  .spark-control .rail-menu-btn { display: inline-flex; }
+  .spark-control .rail-drawer {
+    display: none; width: 100%; padding-top: 12px; margin-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, .14);
+  }
+  .spark-control .rail.open .rail-drawer { display: flex; }
+  .spark-control .rail-link {
+    justify-content: space-between; height: 44px; padding: 0 12px;
+    font: 500 14px var(--body); letter-spacing: 0; text-transform: none;
+  }
+  .spark-control .rail-sub { display: inline; }
+  .spark-control .rail-tools { margin-top: 4px; }
+  .spark-control .rail-foot {
+    padding: 12px 12px 4px; align-items: flex-start;
+  }
+  .spark-control .rail-foot .nm, .spark-control .rail-foot .team { display: block; }
+  .spark-control .rail-out {
+    font: 500 14px var(--body); letter-spacing: 0; text-transform: none; margin-top: 8px;
+  }
+  .spark-control .content { padding: 20px 16px 40px; }
+  .spark-control .sc-topbar { padding: 20px 16px 0; flex-wrap: wrap; }
+  .spark-control .search { width: 100%; max-width: none; }
 }
 
 /* Links styled as buttons never carry the browser underline. */

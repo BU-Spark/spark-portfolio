@@ -2,7 +2,7 @@
 // The Spark! gallery — masthead, intro, sidebar filters, grid + list views.
 // Shipped defaults are baked in (the design-time tweaks panel is not part of
 // the product): accent #0fa392, compact density, grid default, images on.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   courseLabel,
@@ -30,6 +30,8 @@ import AuthStrip from "@/components/AuthStrip";
 import type { Project, FacetCounts, FacetKey, GallerySettings } from "@/lib/types";
 
 const ACCENT = "#0fa392";
+const ACCENT_TEXT = "#0a8576";
+const MUTED_TEXT = "#666b70";
 // Baked-in "compact" density.
 const GAP = 18;
 const MIN_CARD = 230;
@@ -91,7 +93,7 @@ function FacetGroup({
           fontSize: 10.5,
           letterSpacing: "0.14em",
           textTransform: "uppercase",
-          color: "#9a9a9a",
+          color: MUTED_TEXT,
           marginBottom: 12,
         }}
       >
@@ -154,7 +156,7 @@ function FacetGroup({
                 style={{
                   fontFamily: "var(--mono)",
                   fontSize: 11.5,
-                  color: "#b4b4b4",
+                  color: MUTED_TEXT,
                 }}
               >
                 {counts[v] || 0}
@@ -308,6 +310,38 @@ export default function Gallery({
   // Mobile-only collapse of the filter sidebar (always visible on desktop via
   // CSS). Starts closed on both server + client → no hydration mismatch.
   const [showFilters, setShowFilters] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
+  const filterSheetRef = useRef<HTMLDivElement>(null);
+  const filterChipRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 600px)");
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Mobile filter bottom sheet: Escape to close, body scroll lock, focus management.
+  useEffect(() => {
+    if (!showFilters || !isMobile) return;
+    filterSheetRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowFilters(false);
+        requestAnimationFrame(() => filterChipRef.current?.focus());
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showFilters, isMobile]);
+
+  const effectiveView = isMobile ? "grid" : view;
   const courseNames = settings.courseNames;
   const f = useFilters(projects, initialFilters, view, courseNames);
   const counts: FacetCounts = f.counts;
@@ -443,7 +477,7 @@ export default function Gallery({
                 fontSize: 12,
                 letterSpacing: "0.08em",
                 textTransform: "uppercase",
-                color: "#9a9a9a",
+                color: MUTED_TEXT,
                 whiteSpace: "nowrap",
               }}
             >
@@ -470,7 +504,7 @@ export default function Gallery({
               fontFamily: "var(--mono)",
               fontSize: 12,
               letterSpacing: "0.12em",
-              color: ACCENT,
+              color: ACCENT_TEXT,
               textTransform: "uppercase",
               marginBottom: 14,
             }}
@@ -553,7 +587,7 @@ export default function Gallery({
                       fontFamily: "var(--display)",
                       fontWeight: 700,
                       fontSize: "clamp(24px, 2.6vw, 34px)",
-                      color: ACCENT,
+                      color: ACCENT_TEXT,
                       letterSpacing: "-0.02em",
                     }}
                   >
@@ -564,7 +598,7 @@ export default function Gallery({
                       fontFamily: "var(--display)",
                       fontWeight: 600,
                       fontSize: "clamp(13px, 1.5vw, 17px)",
-                      color: "#9a9a9a",
+                      color: MUTED_TEXT,
                       letterSpacing: "-0.01em",
                     }}
                   >
@@ -596,7 +630,14 @@ export default function Gallery({
             <span>Filters{f.activeCount > 0 ? ` (${f.activeCount})` : ""}</span>
             <span aria-hidden>▾</span>
           </button>
-          <div className={`spark-filters-body${showFilters ? " open" : ""}`}>
+          <div
+            ref={filterSheetRef}
+            tabIndex={showFilters && isMobile ? -1 : undefined}
+            role={showFilters && isMobile ? "dialog" : undefined}
+            aria-modal={showFilters && isMobile ? true : undefined}
+            aria-label={showFilters && isMobile ? "Filter projects" : undefined}
+            className={`spark-filters-body${showFilters ? " open" : ""}`}
+          >
             {/* Bottom-sheet chrome (phone only via .spark-sheet-only). */}
             <div className="spark-sheet-only">
               <span className="spark-sheet-grab" />
@@ -649,7 +690,7 @@ export default function Gallery({
                     border: "none",
                     cursor: "pointer",
                     fontSize: 12.5,
-                    color: ACCENT,
+                    color: ACCENT_TEXT,
                     fontFamily: "var(--mono)",
                   }}
                 >
@@ -693,13 +734,14 @@ export default function Gallery({
                   left: 14,
                   top: "50%",
                   transform: "translateY(-50%)",
-                  color: "#aaa",
+                  color: MUTED_TEXT,
                   fontSize: 15,
                 }}
               >
                 ⌕
               </span>
               <input
+                className="spark-search-input"
                 value={f.query}
                 onChange={(e) => f.setQuery(e.target.value)}
                 aria-label="Search projects"
@@ -765,7 +807,7 @@ export default function Gallery({
                     borderLeft: v === "list" ? "1px solid #ececec" : "none",
                     cursor: "pointer",
                     background: view === v ? "#16191c" : "#fff",
-                    color: view === v ? "#fff" : "#9a9a9a",
+                    color: view === v ? "#fff" : MUTED_TEXT,
                     display: "grid",
                     placeItems: "center",
                     fontSize: 16,
@@ -782,6 +824,7 @@ export default function Gallery({
               opens the bottom sheet, the rest are one-tap discipline/sort toggles. */}
           <div className="spark-chiprail">
             <button
+              ref={filterChipRef}
               type="button"
               className="spark-chip spark-chip-filter"
               onClick={() => setShowFilters(true)}
@@ -811,7 +854,7 @@ export default function Gallery({
             style={{
               fontFamily: "var(--mono)",
               fontSize: 12,
-              color: "#9a9a9a",
+              color: MUTED_TEXT,
               marginBottom: 18,
             }}
           >
@@ -824,7 +867,7 @@ export default function Gallery({
               style={{
                 padding: "80px 0",
                 textAlign: "center",
-                color: "#9a9a9a",
+                color: MUTED_TEXT,
                 fontSize: 15,
               }}
             >
@@ -836,7 +879,7 @@ export default function Gallery({
               <button
                 onClick={f.clearAll}
                 style={{
-                  color: ACCENT,
+                  color: ACCENT_TEXT,
                   background: "none",
                   border: "none",
                   cursor: "pointer",
@@ -848,7 +891,7 @@ export default function Gallery({
                 </>
               )}
             </div>
-          ) : view === "list" ? (
+          ) : effectiveView === "list" ? (
             /* ---- LIST VIEW ---- */
             <div
               style={{
@@ -870,7 +913,7 @@ export default function Gallery({
                   fontSize: 10,
                   letterSpacing: "0.1em",
                   textTransform: "uppercase",
-                  color: "#a0a0a0",
+                  color: "#5e6368",
                 }}
               >
                 <span>Project</span>
@@ -922,6 +965,7 @@ export default function Gallery({
                         label={false}
                         badgeField={thumbBadge}
                         courseNames={courseNames}
+                        priority={i === 0}
                       />
                     </div>
                     <div style={{ minWidth: 0 }}>
@@ -995,7 +1039,7 @@ export default function Gallery({
                         fontSize: 10,
                         letterSpacing: "0.05em",
                         textTransform: "uppercase",
-                        color: "#a4a4a4",
+                        color: "#5e6368",
                         marginTop: 3,
                       }}
                     >
@@ -1031,7 +1075,7 @@ export default function Gallery({
                 gap: GAP,
               }}
             >
-              {f.filtered.map((p) => (
+              {f.filtered.map((p, i) => (
                 <Link
                   key={p.id}
                   href={`/projects/${p.id}`}
@@ -1049,7 +1093,7 @@ export default function Gallery({
                   }}
                 >
                   <div style={{ position: "relative" }}>
-                    <Thumb project={p} ratio="4 / 3" badgeField={thumbBadge} courseNames={courseNames} />
+                    <Thumb project={p} ratio="4 / 3" badgeField={thumbBadge} courseNames={courseNames} priority={i === 0} />
                     {p.featured && (
                       <FeaturedBadge
                         style={{
@@ -1091,7 +1135,7 @@ export default function Gallery({
                           fontSize: 10.5,
                           letterSpacing: "0.08em",
                           textTransform: "uppercase",
-                          color: "#9a9a9a",
+                          color: MUTED_TEXT,
                         }}
                       >
                         {projectDisciplines(p).join(" / ")} · {latestTerm(p)}

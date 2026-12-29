@@ -210,13 +210,28 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
 
   return (
     <div className="content">
+      <style>{`
+        .wb-table-wrap {
+          background: #fff;
+          border: 1px solid var(--line);
+          border-radius: 8px;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        @media (max-width: 900px) {
+          .wb-table { min-width: 820px; }
+        }
+        @media (max-width: 600px) {
+          .wb-title { font-size: 30px !important; }
+        }
+      `}</style>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 16, flexWrap: "wrap", marginBottom: 24 }}>
         <div>
           <div className="eyebrow" style={{ margin: 0 }}>
             {rows.length} project{rows.length === 1 ? "" : "s"}
             {due && ` · due ${new Date(`${due}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long" })}`}
           </div>
-          <h1 style={{ margin: "8px 0 0", font: "600 44px/1.05 var(--display)", letterSpacing: "-.02em" }}>Wrap-ups</h1>
+          <h1 className="wb-title" style={{ margin: "8px 0 0", font: "600 44px/1.05 var(--display)", letterSpacing: "-.02em" }}>Wrap-ups</h1>
         </div>
         <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
           {semesterPicker}
@@ -317,7 +332,8 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
           action: <Link href="/admin/import" className="btn btn-secondary">Add projects</Link>,
         }}
       >
-        <div role="table" aria-label={`${term} wrap-ups`} style={{ ...table, gridTemplateColumns: COLS }}>
+        <div className="wb-table-wrap">
+          <div role="table" aria-label={`${term} wrap-ups`} className="wb-table" style={{ ...table, border: 0, borderRadius: 0, overflow: "visible", gridTemplateColumns: COLS }}>
           <div role="row" style={headRow}>
             <span role="columnheader">Project</span>
             <span role="columnheader">PM</span>
@@ -358,6 +374,7 @@ function Board({ term, semesterPicker, onShots }: { term: string; semesterPicker
               }
             />
           ))}
+          </div>
         </div>
         <ConfirmDialog
           open={!!delRow}

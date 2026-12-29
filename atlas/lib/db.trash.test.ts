@@ -33,6 +33,8 @@ describe.skipIf(!URL_)("project trash (real Postgres)", () => {
       repo_url text, prod_url text, drive_url text, tech_note text, featured boolean NOT NULL DEFAULT false,
       published boolean NOT NULL DEFAULT true, visibility text NOT NULL DEFAULT 'hidden', runs jsonb NOT NULL DEFAULT '[]',
       surfaces text[] NOT NULL DEFAULT '{spark}', owner_org text NOT NULL DEFAULT 'spark', aliases text[] NOT NULL DEFAULT '{}',
+      topics text[] NOT NULL DEFAULT '{}', datasets jsonb NOT NULL DEFAULT '[]', client_url text, client_desc text,
+      code_private boolean NOT NULL DEFAULT false,
       status text NOT NULL DEFAULT 'pending', created_at timestamptz NOT NULL DEFAULT now())`);
     const u = new URL(URL_!);
     u.searchParams.set("options", `-c search_path=${SCHEMA}`);

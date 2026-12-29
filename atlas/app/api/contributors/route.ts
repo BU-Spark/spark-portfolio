@@ -3,6 +3,7 @@
 // any public payload. GET lists a project's contributors; PUT replaces the full
 // set for a project (the edit form sends the whole list). Keyed per-semester via
 // each row's `term`, since a project's team differs across runs.
+import { revalidateTag } from "next/cache";
 import { requireAdmin, requireProject, requireProjects } from "@/lib/actor";
 import { listContributors, setProjectContributors, type ContributorInput } from "@/lib/db";
 
@@ -45,6 +46,7 @@ export async function PUT(req: Request) {
   }));
 
   await setProjectContributors(projectId, clean);
+  revalidateTag("projects", { expire: 0 });
   const contributors = await listContributors(projectId);
   return Response.json({ ok: true, contributors });
 }
